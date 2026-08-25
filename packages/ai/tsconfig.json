@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "paths": {
+      "@wibez/core": ["../../packages/core/src/index.ts"]
+    }
+  },
+  "include": ["src"]
+}

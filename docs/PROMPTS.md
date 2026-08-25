@@ -1,15 +1,15 @@
-# WIBEZ — Claude Code Prompt Library
+# WIBEZ — Claude Code Prompt Library (v2)
 
-Copy-paste prompts, in build order. Each is scoped to roughly one 1–2 hour session.
+Copy-paste prompts in build order. Each is roughly one 1–2 hour session.
 
-## How to work with Claude Code on this project
+## Working with Claude Code here
 
-1. **Run `claude` from the repo root**, always. It reads `CLAUDE.md` automatically.
-2. **Plan before big changes.** Press `Shift+Tab` twice for plan mode on anything touching schema, payments or auth. Review the plan, then approve.
-3. **One task per session.** Long sessions drift. `/clear` between tasks.
-4. **Make it commit.** End prompts with "commit with a conventional commit message" — you want a clean history to bisect when the AI host misbehaves at 11pm.
-5. **Point at docs, don't re-explain.** "Follow the schema in `docs/ARCHITECTURE.md` §3" beats pasting the schema.
-6. **Correct in the same session.** If it goes the wrong way, say so immediately rather than accepting and refactoring later.
+1. **Run `claude` from the repo root**, always — it reads `CLAUDE.md` automatically.
+2. **Plan mode (`Shift+Tab` twice) for anything touching the queue state machine, payments or auth.** Review the plan, then approve.
+3. **One task per session.** `/clear` between them — long sessions drift.
+4. **End every prompt with "commit with a conventional commit message."** You want a clean history when the host misbehaves at 11pm.
+5. **Point at docs instead of re-explaining.** "Follow `docs/ARCHITECTURE.md` §4" beats pasting the formula.
+6. **Correct in the same session.** Don't accept a wrong direction and plan to refactor.
 
 ---
 
@@ -18,224 +18,370 @@ Copy-paste prompts, in build order. Each is scoped to roughly one 1–2 hour ses
 ```
 Set up a pnpm + Turborepo monorepo for WIBEZ using the layout in CLAUDE.md.
 
-Create:
-- apps/mobile: Expo SDK 57 with expo-router and TypeScript, tab navigation with
-  four tabs: Discover, Chats, Slots, Profile. Placeholder screens.
-- apps/web: Next.js 15 App Router, TypeScript, Tailwind. A landing page and a
-  /slots browse route with placeholder content.
-- apps/api: Hono on Node with TypeScript, one GET /health route, tsx watch for dev.
-- packages/core: TypeScript + Zod, exports a placeholder Slot schema.
-- packages/db: Drizzle ORM configured for Postgres, drizzle.config.ts, empty schema.
-- packages/ui: shared design tokens (colors, spacing, typography) as plain TS.
+- apps/mobile: Expo SDK 57, expo-router, TypeScript. Four tabs: Groups (the
+  default/home tab), Feed, Discover, Profile. Placeholder screens.
+- apps/web: Next.js 15 App Router, TypeScript, Tailwind. Routes: / landing,
+  /join/[token], /feed, and an /admin section with its own layout.
+- apps/api: Hono on Node, TypeScript, GET /health, tsx watch for dev.
+- packages/core: TypeScript + Zod, placeholder domain schemas.
+- packages/db: Drizzle configured for Postgres, drizzle.config.ts, empty schema.
+- packages/ui: design tokens (color, spacing, type) as plain TS.
+- packages/ai: empty package for the host agent.
 
-Wire turbo.json with dev, build, lint, typecheck and test pipelines.
-Add the scripts listed in CLAUDE.md to the root package.json.
-Root tsconfig with path aliases so apps import @wibez/core, @wibez/db, @wibez/ui.
-Add a .gitignore and a .env.example covering every var we'll need.
+turbo.json with dev, build, lint, typecheck, test pipelines.
+Root package.json scripts per CLAUDE.md. Path aliases so apps import
+@wibez/core, @wibez/db, @wibez/ui, @wibez/ai.
+.gitignore and a .env.example covering every var we'll need.
 
-Verify pnpm install and pnpm typecheck both pass, then commit.
+Verify pnpm install and pnpm typecheck pass. Commit.
 ```
 
-## P1 · Database schema
+## P0b · Migrate an existing v1 scaffold to v2
+
+*Use this instead of P0 if you already scaffolded against the v1 (slot-marketplace) plan.*
+
+```
+This repo was scaffolded against an older plan built around browsable "slots".
+CLAUDE.md and docs/ have since been rewritten for the v2 group-first architecture.
+Read CLAUDE.md and docs/ARCHITECTURE.md §2 first, then migrate the scaffold.
+
+apps/mobile — the tabs are currently discover/chats/slots/profile. Restructure to:
+- (tabs)/groups.tsx      ← the DEFAULT/home tab, replacing the slots concept
+- (tabs)/feed.tsx        ← new
+- (tabs)/discover.tsx    ← keep, but it now means "get into a group":
+                            two entry points, create-and-invite vs find-new-people
+- (tabs)/profile.tsx     ← keep
+Delete slots.tsx and chats.tsx — chat now lives inside a group, not as its own tab.
+Add placeholder routes: groups/[id].tsx, groups/[id]/members.tsx,
+groups/[id]/settings.tsx, groups/[id]/plan.tsx, feed/[postId].tsx, feed/new.tsx,
+profile/settings.tsx.
+Make Groups the initial route.
+
+apps/web — add to src/app:
+- join/[token]/page.tsx     the invite landing page
+- feed/page.tsx and feed/[id]/page.tsx
+- admin/ with its own layout.tsx, plus page.tsx (the queue),
+  requests/[id]/page.tsx, requests/[id]/quote/page.tsx,
+  bookings/page.tsx, receipts/page.tsx, reports/page.tsx
+The admin layout should be a dense, keyboard-navigable shell — not a
+mobile-responsive marketing layout.
+
+packages — add packages/ai (empty package for the host agent, wired into
+turbo.json, tsconfig paths and the workspace) alongside core, db, ui.
+
+Update any placeholder copy that still refers to slots, joining slots, or
+browsing activities.
+
+Verify pnpm install and pnpm typecheck pass. Commit with a conventional message.
+```
+
+## P1 · Schema and seed
 
 ```
 Implement the full Postgres schema from docs/ARCHITECTURE.md §3 in packages/db
-using Drizzle ORM.
+with Drizzle. Every table in that section.
 
-Requirements:
-- All monetary columns are integers named *_cents.
-- All timestamps are timestamptz.
-- Proper foreign keys, and indexes on every column we filter slots by
-  (starts_at, neighbourhood, activity_type_id, status).
-- Postgres enums for every status field.
-- users.deleted_at for soft deletes.
-- Zod schemas in packages/core derived from the Drizzle tables via drizzle-zod,
-  exported as the single source of truth for entity types.
+Rules:
+- Monetary columns are integers named *_cents.
+- All timestamps timestamptz.
+- Postgres enums for every status field, matching the doc exactly.
+- Indexes on: activity_requests(status, priority_score DESC),
+  activity_requests(group_id), group_members(user_id),
+  group_invites(token), posts(created_at DESC).
+- Soft deletes on users and posts.
+- Zod schemas in packages/core via drizzle-zod as the single source of truth.
 
-Then write packages/db/src/seed.ts creating realistic Singapore dev data:
-8 badminton venues across real neighbourhoods (Tampines, Jurong East, Toa Payoh,
-Bishan), 20 users with varied Wibez Scores, and 15 slots over the next 2 weeks
-in a mix of open/locked/completed states.
+Then packages/db/src/seed.ts, driven by a --users flag (default 50):
+- Realistic Singapore users with varied Wibez scores and valid 18+ DOBs
+- 12 groups: a mix of invite-formed and matched, 3-8 members each
+- 25 activity_requests spread across EVERY queue status so the admin console
+  has something to render in each state
+- Quotes and receipts for the booked ones
+- 20 feed posts, both recap and open_event kinds
+- One admin user
 
-Generate the migration, apply it, run the seed, and show me the row counts. Commit.
+Add pnpm db:reset. Generate the migration, apply it, seed, show row counts. Commit.
 ```
 
-## P2 · Firebase Auth end to end
+## P2 · Auth and multi-user dev
 
 ```
-Implement authentication.
+Implement authentication, built so I can create and switch between many users.
 
 apps/api:
-- Firebase Admin SDK initialised from env vars.
-- An auth middleware that verifies the Firebase ID token from the Authorization
-  header, looks up or creates the users row by firebase_uid, and puts the user on
-  the Hono context. Reject with a typed error envelope on failure.
-- POST /auth/register completing signup: display name, dob, neighbourhood.
-  Reject anyone under 18 SERVER-SIDE — never trust a client age claim.
-- GET /me returning the current user plus profile.
+- Firebase Admin SDK from env vars.
+- Auth middleware: verify the Firebase ID token, look up or create the users row
+  by firebase_uid, attach the user to the Hono context. Typed error envelope.
+- POST /auth/register: display name, dob, neighbourhood. Reject under-18
+  SERVER-SIDE — never trust a client age claim. Keep this on in dev too.
+- GET /me. requireAdmin middleware checking users.role server-side.
 
 apps/mobile:
-- Firebase Auth with phone OTP (Singapore +65 numbers).
-- An onboarding flow: phone entry → OTP → display name → date of birth →
-  neighbourhood → interests. Store the token securely with expo-secure-store.
-- An auth context and a route guard that redirects unauthenticated users.
+- Firebase Auth: phone OTP, plus email/password enabled in the dev project only.
+- Onboarding: auth → display name → DOB → neighbourhood → interests.
+  expo-secure-store for the token. Auth context and route guard.
+- A DEV-ONLY account switcher: a screen listing seeded users, tap to become one.
+  Gated on __DEV__ AND an EXPO_PUBLIC_DEV_TOOLS env flag. It must be impossible
+  to reach in a production build — write a test asserting that.
 
-packages/core:
-- A typed API client that attaches the Firebase token to every request.
+packages/core: typed API client attaching the token to every request.
 
-Use the Firebase Auth emulator for local dev so I'm not burning real SMS.
-Write tests for the age gate. Commit.
+Use the Firebase Auth emulator locally so I'm not burning SMS.
+Test the age gate and the dev-switcher gating. Commit.
 ```
 
-## P3 · Slot board
+## P3 · Groups and invite links
 
 ```
-Build the slot discovery and joining flow.
+Build groups — the home surface of the app.
 
-apps/api — all routes authenticated:
-- GET /slots with filters: activity_type, neighbourhood, date range, skill_level.
-  Ranked by relevance to the caller (neighbourhood proximity, preference match,
-  time-window overlap). Exclude any slot where a user the caller has blocked, or
-  who has blocked the caller, is confirmed. Paginated.
-- GET /slots/:id with members (display names, avatars and Wibez Scores only —
-  never expose dob, phone or email).
-- POST /slots/:id/join and POST /slots/:id/leave.
+apps/api:
+- POST /groups, GET /groups (mine), GET /groups/:id, PATCH /groups/:id
+- POST /groups/:id/invites → short unique token, expiry, max_uses.
+  GET /invites/:token (public preview: group name, avatar, member count only —
+  no member identities). POST /invites/:token/accept. DELETE to revoke.
+- Members list, leave group, remove member (owner/admin only).
+- Authorisation on every route: you must be a member to read, owner/admin to mutate.
 
-Put the join logic in apps/api/src/services/slot-membership.ts as a single
-transactional function. It must handle: capacity reached → waitlist;
-min_size reached → set slot to 'locked'; leaving a locked slot → promote the
-first waitlisted member. Concurrency-safe — two users joining the last seat
-simultaneously must not both get in. Write tests for exactly that race.
+apps/mobile:
+- Groups tab as the default landing tab. Group list with last activity.
+- Group detail shell: header, members strip, settings.
+- Create group flow, then an immediate share-invite sheet using expo-sharing.
 
-apps/mobile: Discover screen with a filterable slot list, slot detail screen with
-join/leave, and a My Slots screen. Optimistic UI with rollback on failure.
+apps/web:
+- /join/[token]: a fast, well-designed landing page. Show the group preview,
+  then app store links or a continue-in-app deep link. This is the growth path —
+  make it the best-looking page in the product.
 
-apps/web: a server-rendered /slots browse page and /slots/[id] detail page, both
-SEO-indexable with OpenGraph tags so shared links preview properly.
-
+Test: expired token, revoked token, max_uses exceeded, already-a-member.
 Commit.
 ```
 
-## P4 · Chat and groups
+## P4 · Chat
 
 ```
 Implement group chat on Firestore.
 
-When a slot transitions to 'locked', create a group and a thread row in Postgres
-and a matching Firestore collection. Do this inside the same transaction path as
-the status change.
+- Creating a group creates its threads row in Postgres and the Firestore
+  collection, in one path.
+- Chat screen: realtime messages, optimistic send, offline queue, read state,
+  typing indicators, day separators.
+- Firestore security rules: only current group_members read or write a thread.
+  Write the rules AND tests for them — a non-member must be provably denied.
+- FCM push via expo-notifications for new messages, respecting per-group mute.
+- Structure the message write path so E2E encryption can be added later without
+  a schema change.
 
-apps/mobile:
-- A chat screen with realtime messages, optimistic sending, offline queue,
-  read receipts and typing indicators.
-- A Chats tab listing threads with last message and unread count.
-- Push notifications via expo-notifications + FCM for new messages.
-
-Firestore security rules: only confirmed members of the corresponding slot or
-group can read or write a thread. Write the rules and a test for them.
-
-Also add persistent groups: users can create a named group, invite friends by
-phone number, and plan their own activities in it.
-
-Note: chat content is E2E-encrypted in a later phase — structure the message
-write path so encryption can be added without a schema change. Commit.
+Note: I need an EAS dev build for push — set up eas.json with a development
+profile and tell me the exact command to run. Commit.
 ```
 
-## P5 · The AI host
+## P5 · Requests and the priority queue
 
 ```
-Build the AI host agent in packages/ai. Read docs/ARCHITECTURE.md §4 first and
-follow its design rules exactly.
+Build the request queue. Read docs/ARCHITECTURE.md §3 and §4 first.
 
-- An agent loop using the Anthropic API with these tools and no others:
-  get_slot, get_members, propose_plan, open_vote, lock_plan,
-  find_alternative_slots, nudge_user, post_message, escalate_to_human.
-- A system prompt establishing the host as a brief, warm, useful facilitator that
-  NEVER pretends to be human, never simulates friendship, and never states a fact
-  it did not get from a tool call.
-- Four event triggers: slot locked → propose plan; 24h thread silence → nudge
-  non-voters by name with one specific question; member cancels → recompute
-  viability and either reassure, promote from waitlist, or propose a reschedule;
-  12h before start → reminder with check-in code, location pin and weather.
-- Write every action to host_actions BEFORE dispatching it.
-- Put the whole thing behind a feature flag readable at runtime without a deploy.
+packages/core/src/priority.ts — a PURE function implementing the §4 formula
+exactly. No DB access, no side effects. Unit-test it over fixture requests
+including every hard-rule override (too_late, held, needs_booking=false,
+under-50% confirmed, expired quote).
 
-Then build packages/ai/evals/: at least 8 fixture threads covering the happy path,
-a silent group, a cascade of drop-outs, a scheduling conflict, and one safety
-escalation. Each asserts on the host's chosen action, not its exact wording.
-Wire the evals into pnpm test. Commit.
+apps/api/src/services/request-queue.ts — a guarded state machine over the
+activity_requests status enum. Every transition goes through it; illegal
+transitions throw a typed error. Test the full legal-transition table.
+
+Routes:
+- POST /groups/:id/requests (create), PATCH to edit while in draft/voting
+- POST /requests/:id/votes, GET /requests/:id with tallies
+- POST /requests/:id/submit → validates, scores, sets status 'queued'
+- GET /admin/queue — ranked by priority_score desc, filters for status,
+  activity_type, date range, group. requireAdmin.
+- POST /admin/requests/:id/{review,decline,request-info,hold}
+
+A 15-minute cron recomputing priority_score so staleness moves without an event.
+
+apps/mobile: a request composer in the group (activity, candidate windows,
+headcount, budget ceiling, needs-booking toggle), a vote UI, and a live status
+card in the group showing where the request sits.
+
+Commit.
 ```
 
-## P6 · Payments
+## P6 · Admin console
 
 ```
-Implement payments with Stripe. Two rails, per docs/ARCHITECTURE.md §5.
+Build the /admin console in apps/web. This is the screen I will live in — design
+it for keyboard-driven throughput on a laptop, not as a responsive afterthought.
 
-Deposits — card pre-authorisation:
-- On join, create a PaymentIntent for deposit_cents with capture_method:'manual'.
-- On check-in, CANCEL the intent (do not capture — we want zero fees on the
-  happy path).
-- On no-show, capture it, per the published no-show policy.
+- /admin: the ranked queue. Dense table: priority, group, activity, earliest
+  window, confirmed/requested headcount, budget, age in queue, status.
+  Filters, and j/k navigation with Enter to open.
+- /admin/requests/[id]: group and members with Wibez meters, all requested
+  windows, who voted what, budget ceiling, the host's extracted summary, and a
+  viability checklist. Actions: Quote, Decline (reason required), Ask for info,
+  Hold. Every action writes an audit row.
+- /admin/bookings and /admin/receipts ledgers.
+- /admin/reports triage.
 
-Activity payment — PayNow:
-- A PayNow PaymentIntent for the activity price plus the S$2 booking fee.
-- One member pays; on success record a bookings row and email confirmations
-  to every confirmed member.
+requireAdmin server-side on every route and every server action — never rely on
+routing alone to hide it.
 
-Requirements:
-- Stripe PaymentSheet in the mobile app, Stripe Checkout on web.
-- A webhook handler in apps/api that is idempotent — Stripe retries, and double-
-  capturing a deposit is a real-money bug. Verify signatures.
-- All payment state changes go through apps/api/src/services/payments.ts.
-- Use the Stripe test clock and stripe-mock in tests. Cover: successful hold and
-  release, no-show capture, failed card, duplicate webhook delivery.
-
-Never store raw card data. We persist only stripe_ref strings. Commit.
+Seeded data should make every queue status visible. Commit.
 ```
 
-## P7 · Check-in and Wibez Score
+## P7 · The AI host
 
 ```
-Implement attendance and reliability scoring.
+Build the per-group AI host in packages/ai. Read docs/ARCHITECTURE.md §5 first
+and follow its state machine and rules exactly.
 
-- Each slot gets a 6-character check-in code, revealed to members 12h before start.
-- POST /slots/:id/checkin validates the code and a time window (30 min before to
-  60 min after start), writes an attendance row and cancels the user's deposit hold.
-- 2 hours after a slot ends, a job marks non-checked-in members as no_show and
-  captures their deposits.
-- Recompute wibez_scores on every attendance write. Display as a percentage with
-  the attended count. New users start neutral and are labelled 'New', not 0% —
-  a new user must not look like a serial flaker.
-- Surface the score on profiles and in slot member lists.
-- Report and block flows on mobile, feeding an admin triage queue on web.
+- An agent loop on the Anthropic API with these tools and no others:
+  get_group, get_members, extract_request, open_vote, tally_vote,
+  submit_request, get_request_status, relay_quote, confirm_acceptance,
+  post_message, suggest_self_serve, escalate_to_human.
+- System prompt: a brief, warm facilitator. It NEVER pretends to be human,
+  never simulates friendship, never states a fact it didn't get from a tool,
+  and NEVER says the group is booked until bookings.status = 'confirmed' —
+  only that a request is queued.
+- Triggers: booking intent in chat; 24h silence with an open vote; a vote
+  changes; request status changes in the console; 12h before the activity;
+  2h after it ends.
+- suggest_self_serve: when nothing needs booking, settle time and place and
+  then STOP TALKING. An over-eager host in a friend group is worse than none.
+- Write every action to host_actions BEFORE dispatching.
+- Feature flags: global and per-group, readable at runtime without a deploy.
 
-Write tests for score computation including the new-user edge case. Commit.
+packages/ai/evals/: 10+ fixture threads — happy path, silent group, ambiguous
+intent, no-booking-needed, headcount collapse, a declined request, a safety
+escalation. Assert on the chosen action, not the wording. Wire into pnpm test.
+
+Commit.
 ```
 
-## Prompts you'll reuse constantly
+## P8 · Quotes, payments, e-receipts
 
-**Daily start:**
 ```
-Read docs/ROADMAP.md and docs/DAILY_TASKS.md. Today is day N. Tell me what today's
-task is, check whether yesterday's work is actually complete, then start on today's.
+Implement quoting, payment and receipts. docs/ARCHITECTURE.md §6 and §7.
+
+Quote builder (/admin/requests/[id]/quote):
+- Line items {label, qty, unit_cents}, auto venue_total, S$2/head platform fee,
+  computed per_head_cents, chosen window, expiry. Live receipt preview.
+- Sending sets the request to 'quoted' and triggers the host to relay it.
+
+Payments:
+- PayNow PaymentIntent for the activity total + booking fee. One payer per
+  request in v0.1.
+- Card PaymentIntent with capture_method:'manual' for deposits: cancel on
+  attendance, capture on no-show.
+- Idempotent, signature-verified Stripe webhooks. Stripe retries — double-
+  capturing a deposit is a real-money bug. Test duplicate delivery explicitly.
+- All state changes through apps/api/src/services/payments.ts.
+
+E-receipts — follow §6 exactly:
+- Totals computed in SQL. The model receives them as pre-formatted strings and
+  writes ONLY the prose: summary, what's included, meeting instructions, refund
+  terms.
+- Before issuing, validate that every currency figure appearing in the generated
+  prose exists verbatim in the computed set. Reject and regenerate otherwise.
+  Write a test that feeds the generator a hallucinated figure and asserts rejection.
+- Render to HTML, then PDF. Email all members, post in the group thread.
+- Receipts are immutable once issued; a correction is a new receipt referencing
+  the old one.
+
+Never store card data. Commit.
+```
+
+## P9 · Feed
+
+```
+Build the feed.
+
+- POST /posts: kinds 'recap' (looking back) and 'open_event' (joinable).
+  Media upload to storage, captions, activity_type, event_at, venue, capacity.
+- GET /feed: reverse-chronological for v0.1 — no ranking algorithm yet.
+  Exclude posts from blocked users in both directions.
+- Likes, comments, event_interests.
+- An open_event that reaches capacity converts into a group, with the
+  interested users as members and a thread created.
+
+apps/mobile: feed list with media, post detail, composer with image picker,
+"I'm interested" on open events.
+apps/web: server-rendered /feed and /feed/[id] with OpenGraph and Twitter card
+tags — shared posts are the organic reach, so the preview must look good.
+
+Moderation: report a post, soft-delete, admin review queue. Commit.
+```
+
+## P10 · Wibez meter, profiles, settings
+
+```
+Implement reputation and account management.
+
+- Attendance recording per request (admin confirm or member self-report with
+  group corroboration).
+- Wibez meter: show-up rate plus conduct flags, recomputed on every attendance
+  write. New users are labelled 'New', NOT 0% — a new user must not look like a
+  serial flaker. Display as a meter with the attended count beside it.
+- Feed the group's median meter into priority scoring (already in priority.ts —
+  wire the real values).
+- Profile screen: meter, activity history, groups, mutual groups.
+- Settings: notifications (per-group and global), privacy, blocked users,
+  data export, delete account (soft-delete the user, preserve attendance rows
+  that feed other people's meters).
+
+Test the new-user labelling edge case and that deletion preserves others'
+score inputs. Commit.
+```
+
+## P11 · Matchmaking — safety first
+
+```
+Ship the safety layer BEFORE any matchmaking goes live. Both in this order.
+
+Part 1 — safety:
+- Mandatory phone verification for the matched path.
+- Verify the server-side 18+ gate end to end.
+- Report and block as hard constraints in matching: never place two users in a
+  group if either has blocked the other.
+- /admin/reports triage with a 24h SLA and an escalation path.
+- Enforce group-only first meets: minimum 4 members, public venues only.
+
+Part 2 — matchmaking:
+- A personality and interests quiz writing to the personality table.
+- match_pool join/leave/pause.
+- A batched match_run forming groups on compatibility, overlapping availability
+  and neighbourhood, respecting blocks and the 4-member minimum.
+- Placement flow and a new-group welcome where the host runs introductions.
+
+Do not enable the matched path until every item in Part 1 passes. Commit each part
+separately.
+```
+
+## Reusable
+
+**Daily opener:**
+```
+Read docs/ROADMAP.md and docs/DAILY_TASKS.md. Today is day N. Tell me today's
+task, check whether yesterday's is actually complete, then start on today's.
 ```
 
 **Debugging:**
 ```
 [paste error]
-Find the root cause before changing anything. Explain what's actually wrong, then fix
-the cause, not the symptom. Add a regression test.
+Find the root cause before changing anything. Explain what's actually wrong, fix
+the cause not the symptom, add a regression test.
 ```
 
 **Review:**
 ```
-Review the diff on this branch as a senior engineer would. Focus on: race conditions
-in slot membership, money handling, timezone bugs, and anything that trusts client
-input for age or payment amounts. Be blunt.
+Review this branch as a senior engineer. Focus on: illegal queue state
+transitions, money handling, timezone bugs, admin authorisation, and anything
+trusting client input for age, role or amounts. Be blunt.
 ```
 
-**When you're stuck on scope:**
+**Scope check:**
 ```
-I'm considering building X. Check docs/PRODUCT.md §3 and tell me whether it's in the
-MVP, deferred, or cut — and if deferred, what it would delay. Don't build it yet.
+I'm considering building X. Check docs/PRODUCT.md §9 and tell me whether it's in
+v0.1, deferred or cut — and if deferred, what shipping it now would delay.
+Don't build it yet.
 ```

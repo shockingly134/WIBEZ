@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2022"],
+    "strict": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "paths": {
+      "@wibez/core": ["./packages/core/src/index.ts"],
+      "@wibez/db": ["./packages/db/src/index.ts"],
+      "@wibez/ui": ["./packages/ui/src/index.ts"],
+      "@wibez/ai": ["./packages/ai/src/index.ts"]
+    }
+  },
+  "exclude": ["node_modules", "**/node_modules", "**/.next", "**/dist"]
+}

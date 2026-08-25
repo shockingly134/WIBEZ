@@ -1,104 +1,132 @@
-# WIBEZ — 12-Week Roadmap to Closed Beta
+# WIBEZ — 16-Week Roadmap to Closed Beta
 
-**Start: Mon 24 Aug 2026 · Target closed beta: Sun 15 Nov 2026 · Budget: 1–2 hrs/day**
+**Start: Mon 24 Aug 2026 · Closed beta: Sun 13 Dec 2026 · Budget: 1–2 hrs/day**
 
-Two tracks run in parallel. The build track is code. The **market track is you, in Singapore, talking to humans** — and it is not optional. A perfect app with an empty slot board is a dead app.
+v2 is a bigger build than v1 — a group chat, an admin console, a feed and matchmaking are four products, not one. Sixteen weeks is the honest number at 1–2 hours a day. Compressing it to twelve would mean cutting the feed or matchmaking, and you've asked for both.
+
+Two tracks run throughout. The **market track** — you, in Singapore, with real people — is not optional. The queue only has value if real groups are filling it.
 
 ---
 
-## Phase 0 · Weeks 1–2 (24 Aug – 6 Sep) — Concierge + Foundations
+## Phase 0 · Weeks 1–2 (24 Aug – 6 Sep) — Foundations + Concierge
 
-**Goal: prove the activity works by hand, and have a repo that runs on three platforms.**
+**Goal: a repo that runs on three platforms, and a manual version of the queue running on real people.**
 
-| Build track | Market track |
+| Build | Market |
 |---|---|
-| Monorepo scaffold (Turbo + pnpm) | Run **5 real badminton sessions** in one neighbourhood |
-| Expo app boots with tab nav | Recruit 15–20 people via uni groups / Reddit / existing chats |
-| Next.js site boots | Book courts manually. Collect $5 deposits by PayNow manually |
-| Postgres + Drizzle schema, migrated | Be the AI host, by hand, in a WhatsApp group, five times |
-| Firebase Auth phone OTP working end-to-end | Log every question people ask and every reason someone flakes |
+| Monorepo scaffold, Expo + Next + Hono all booting | Start **one real friend group** on WhatsApp and take their booking requests by hand |
+| Full Postgres schema from `ARCHITECTURE.md` §3 | Keep the queue in a spreadsheet: request, group, dates, headcount, budget, your decision, the quote |
+| Firebase Auth working end to end | Book at least **5 real activities** for them. Write the receipt by hand each time |
+| Seed script with 50 users, groups, requests | Log every question, every "can you also…", every reason you declined |
 
-**Exit criteria:** `pnpm dev` runs all three apps. You can log in on your phone. **5 sessions run, ≥80% show-up, ≥3 repeat attendees.**
+**Exit:** `pnpm dev` runs everything · you log in on your phone · **5 activities booked by hand, 1 group returning.**
 
-> If the market track fails here, stop and change the vertical or the neighbourhood. Do not proceed to Phase 1 on hope.
-
----
-
-## Phase 1 · Weeks 3–4 (7 – 20 Sep) — The Slot Board
-
-**Goal: a stranger can find a slot and join it.**
-
-- Slot list + detail screens on mobile; SEO-indexable browse pages on web
-- Join / leave a slot, waitlist behaviour, capacity and `min_size` enforcement
-- Onboarding: phone OTP → profile → interests → neighbourhood → 18+ attestation
-- Admin screen (web) for you to create slots without touching SQL
-- Seed the board with the real sessions you're already running
-
-**Exit criteria:** someone who is not you installs a dev build, signs up, and joins a real slot without instructions.
+> The spreadsheet you keep here becomes the admin console's column layout. Don't invent that UI later — copy it from what you actually needed.
 
 ---
 
-## Phase 2 · Weeks 5–6 (21 Sep – 4 Oct) — Groups & Chat
+## Phase 1 · Weeks 3–4 (7 – 20 Sep) — Groups & Invites
 
-**Goal: joining a slot produces a working group conversation.**
+**Goal: people can form a group and talk in it.**
 
-- Firestore chat: threads, messages, read state, typing, offline queue
-- Auto-create thread + group when a slot hits `min_size`
-- Push notifications via FCM (needs the dev build from Week 3)
-- Persistent groups — existing friend groups can form and plan their own activities
-- Report + block, wired into the matching query
+- Groups list, group detail, create group, members, group settings
+- **Invite links** — generate, share, `/join/[token]` landing on web, expiry and revoke
+- Firestore chat: realtime, optimistic send, offline queue, read state
+- FCM push (needs an EAS dev build — do it early in this phase)
+- Onboarding: auth → profile → interests → neighbourhood
 
-**Exit criteria:** a slot fills, the chat opens automatically, everyone gets a push, and the group agrees on a plan in-app instead of in WhatsApp.
+**Exit:** you create a group, send the link to a real friend, they install, join and chat. **Move your concierge group onto the app.**
+
+---
+
+## Phase 2 · Weeks 5–6 (21 Sep – 4 Oct) — Requests & the Admin Console
+
+**Goal: the queue exists, and you work it.**
+
+- Request composer in-app (manual first — the host automates it in Phase 3)
+- Vote on windows, confirm headcount
+- `priority.ts` — the pure scoring function, fully unit-tested
+- `request-queue.ts` — the guarded state machine
+- **`/admin` console**: ranked queue, request detail, viability checklist, decline with reason, ask for info, hold
+- Status relayed back into the group
+
+**Exit:** a real group submits a request in-app, it appears ranked in your console, and you resolve it there instead of in WhatsApp.
 
 ---
 
 ## Phase 3 · Weeks 7–8 (5 – 18 Oct) — The AI Host
 
-**Goal: the moat. The host converts a formed group into a met group without you.**
+**Goal: the moat. The host turns conversation into a queued request without you.**
 
-- Agent loop in `packages/ai` with the tool set from ARCHITECTURE §4
-- Trigger 1: propose a concrete plan when a slot locks
-- Trigger 2: nudge on silence · Trigger 3: handle a drop-out · Trigger 4: 12h reminder
-- `plans` + `plan_votes` + `host_actions` fully wired
-- Eval suite with fixture threads, running in CI
-- Feature flag + `escalate_to_human` queue
+- Agent loop in `packages/ai`, tool set and state machine from `ARCHITECTURE.md` §5
+- Booking-intent detection → `extract_request` → vote → submit
+- Status relay: queued, quoted, declined, booked
+- `suggest_self_serve` — recognising when no booking is needed and backing off
+- `host_actions` audit trail · `escalate_to_human` · per-group and global feature flags
+- Eval suite: 10+ fixture threads in CI, asserting on chosen actions not wording
 
-**Exit criteria:** three consecutive real slots where the group meets and **you never posted in the chat.**
-
----
-
-## Phase 4 · Weeks 9–10 (19 Oct – 1 Nov) — Money & Trust
-
-**Goal: deposits, fees and scores are real.**
-
-- Stripe card pre-auth for the $5 deposit (manual capture, cancel on check-in)
-- Stripe PayNow for activity payment + $2 booking fee
-- Check-in codes at the venue; attendance recording
-- Wibez Score computation and display
-- Booking record flow — you still book manually, the app tracks and emails confirmations
-- Refund / dispute path and no-show capture policy, written down and visible to users
-
-**Exit criteria:** a full slot runs end to end with real money: deposit held, activity paid, everyone checked in, deposits released, scores updated.
+**Exit:** three consecutive real requests reach the queue correctly and **you never posted in the group chat.**
 
 ---
 
-## Phase 5 · Weeks 11–12 (2 – 15 Nov) — Closed Beta
+## Phase 4 · Weeks 9–10 (19 Oct – 1 Nov) — Quotes, Payments, E-Receipts
 
-**Goal: 50 people, one neighbourhood, running weekly without you firefighting.**
+**Goal: money moves and receipts land.**
 
-- TestFlight + Play internal track builds
-- Sentry, analytics on the three loops, a basic ops dashboard
-- Safety runbook: report triage under 24h, incident escalation, suspension flow
-- Privacy policy, ToS, deletion flow (App Store will require these)
-- Onboard 50 beta users. Run 10+ slots per week.
+- Quote builder in the console: line items, per-head split, S$2 fee, live preview
+- PayNow PaymentIntent for the activity + fee; card pre-auth for deposits
+- Idempotent Stripe webhooks (Stripe retries — double-capturing is a real-money bug)
+- **E-receipt generation** with the prose/numbers split from `ARCHITECTURE.md` §6, plus the validation test that no invented figure survives
+- Booking record, confirmation emailed to every member and posted in the thread
 
-**Exit criteria:** the v0.1 success metrics in PRODUCT.md §9.
+**Exit:** a full request runs end to end on real money — quoted, paid, booked, receipted.
 
 ---
 
-## After the beta (do not start these early)
+## Phase 5 · Weeks 11–12 (2 – 15 Nov) — Feed, Profiles, Wibez Meter
 
-Second vertical (hawker dinners) → membership tier at a real price → personality matching validated against attendance data → in-app games → posts & stories → venue partnerships and rebates → Singpass (post-incorporation) → trip and birthday planners → second city.
+**Goal: the public face, and reputation that means something.**
+
+- Feed: recap posts and open-event posts, media upload, likes, comments
+- Open events that fill convert into a group
+- Server-rendered feed pages on web with OpenGraph — this is your organic reach
+- Attendance recording → **Wibez meter** computation and display
+- Profile: meter, history, groups
+- Settings: notifications, privacy, blocked users, data export, delete account
+
+**Exit:** a post shared outside the app brings someone in who joins a group.
+
+---
+
+## Phase 6 · Weeks 13–14 (16 – 29 Nov) — Safety, then Matchmaking
+
+**Goal: strangers can meet strangers, safely. In that order.**
+
+**Safety first — all of it ships before any matchmaking goes live:**
+- Mandatory phone verification on the matched path
+- Server-side 18+ enforcement (already there — verify it end to end)
+- Report and block, wired into matching as a hard constraint
+- `/admin/reports` triage with a 24h SLA
+- Group-only first meets, minimum 4, public venues
+
+**Then matchmaking:**
+- Personality + interests quiz
+- `match_pool`, batched `match_runs`, group formation on compatibility, availability and neighbourhood
+- Placement flow and the new-group welcome
+
+**Exit:** a matched group of strangers forms, meets in public, and nobody reports anything.
+
+---
+
+## Phase 7 · Weeks 15–16 (30 Nov – 13 Dec) — Closed Beta
+
+- TestFlight + Play internal track
+- Sentry, analytics on the request funnel, ops dashboard
+- Privacy policy, ToS, deletion flow (App Store requires these)
+- Safety runbook and an on-call plan that is realistically just you
+- Onboard 20+ groups. Work the queue daily.
+
+**Exit:** the v0.1 metrics in `PRODUCT.md` §10.
 
 ---
 
@@ -106,17 +134,18 @@ Second vertical (hawker dinners) → membership tier at a real price → persona
 
 | | |
 |---|---|
-| **Mon–Fri** | One 1–2 hr build task. Delivered at 8pm daily. |
-| **Sat** | Run a real session. Watch what breaks. |
-| **Sun** | 30 min review — update the tracker, note decisions in `docs/DECISIONS.md`, plan the week. |
+| **Mon–Fri** | One 1–2 hr build task, delivered at 8pm |
+| **Sat** | Run a real activity. Clear the queue. Watch what breaks |
+| **Sun** | 30 min review — tracker, `DECISIONS.md`, plan the week |
 
 ## Risks, ranked
 
 | Risk | Mitigation |
 |---|---|
-| **Empty slot board** | Concierge phase first; you personally guarantee supply for 12 weeks |
-| **Flaking** | Deposits + Wibez Score + AI host reminders — all three, they compound |
-| **A safety incident** | Public venues, 4+ groups, no 1:1, 24h report response, real human review |
-| **Scope creep** (your biggest personal risk) | The deferred list in PRODUCT.md §3 is a contract with yourself. New ideas go in `docs/IDEAS.md`, not into the sprint. |
-| **Burnout at week 6** | 1–2 hrs is the *cap*, not the target. A 20-minute day still counts as a day. |
-| **Regulatory surprise on deposits** | Lawyer conversation before Phase 4 ships real money |
+| **You don't clear the queue** | This is now the #1 risk. An unanswered request is a broken promise in front of a group of friends. Publish an SLA you can actually hit — 24h is fine, silence is not |
+| **Admin work doesn't scale** | It isn't supposed to yet. The console exists to make you fast, and the priority score exists to make sure the hours go to the right requests |
+| **Empty groups** | Invite links mean groups arrive pre-populated. This is why the invite path ships before matchmaking |
+| **Scope creep** | The deferred list in `PRODUCT.md` §9 is a contract. New ideas go to `IDEAS.md` |
+| **Safety incident on the matched path** | Phase 6 ships safety before matchmaking. Non-negotiable |
+| **Burnout** | 1–2 hrs is a cap, not a target. A 20-minute day still counts |
+| **Regulatory surprise on payments** | Lawyer conversation before Phase 4 ships real money |

@@ -1,15 +1,19 @@
 # Field Notes
 
-Raw observations from real sessions. This file becomes the AI host's system prompt — write it down even when it feels trivial.
+Raw observations from the manual queue. **This file becomes the AI host's system prompt** — write things down even when they feel trivial.
 
-For each session record: **who came, who flaked and why, every question asked, what you had to do manually as the organiser, and what the group chat needed that WhatsApp didn't give it.**
+For each request record: **what they asked for and in what words, what information you had to chase, how long the booking took you, what you had to decline and how you phrased it, and what the receipt needed that you hadn't planned for.**
+
+The decline wording matters most. The host will reuse your voice.
 
 ---
 
-## Session #1 — Sat 29 Aug 2026
+## Request #1 — 
 
-- Attendees:
-- Flakes and reasons:
-- Questions people asked:
-- Manual work I did as organiser:
-- What surprised me:
+- Group:
+- What they asked for (their exact words):
+- Information I had to chase:
+- Minutes to book:
+- Cost breakdown:
+- What the receipt needed:
+- Surprises:

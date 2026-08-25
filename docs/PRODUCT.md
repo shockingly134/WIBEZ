@@ -1,146 +1,137 @@
 # WIBEZ — Product Definition
 
-**Version 1.0 · 24 Aug 2026 · Owner: Shananth**
+**Version 2.0 · 24 Aug 2026 · Owner: Shananth**
+*v2 replaces the slot-marketplace model with the group + request-queue model.*
 
 ---
 
 ## 1. The one-line version
 
-> **WIBEZ is where you book a seat at an activity, not a friendship.**
-> Pick a slot — badminton Thursday 7pm, hawker dinner Saturday — and we place you in a small group of verified 18+ people, an AI host locks in the logistics, and the thing actually happens.
+> **WIBEZ is a group chat that can actually book things.**
+> Your group decides what it wants to do. The group's AI host turns that conversation into a booking request. A human reviews the queue, quotes it, books it, and the group gets an e-receipt. If nothing needs booking, the group just goes and does it.
 
-## 2. The problem, stated honestly
+## 2. Why this shape is right
 
-Two different people have the same pain, and it is *not* "I can't find friends":
+The v1 plan made **slots** the centre — a marketplace of pre-created activities you browse and join. It was wrong for two reasons:
 
-| Who | What they actually say | The real failure |
-|---|---|---|
-| **Newcomer / solo** | "I've been in SG 8 months and I still do nothing on weekends." | Meeting people requires a cold approach and risks rejection. |
-| **Existing friend group** | "Our group chat has 47 unread messages and we haven't met in 3 months." | Nobody wants to be the one who organises. Coordination is unpaid labour. |
+1. **It ignores the group.** Most activity planning happens inside an existing friend group. A marketplace can't serve them; it can only serve strangers.
+2. **It puts supply before demand.** Someone has to invent every slot before anyone can join one. That someone is you, forever.
 
-Both failures are **coordination failures, not connection failures.** Bumble BFF, Meetup and every "friend app" attacks connection. That's why they have huge signup numbers and dead group chats. WIBEZ attacks coordination.
+The v2 model inverts it. **Groups create demand; the queue converts demand into supply.** Nobody has to guess what activities to list — the groups tell you, in their own words, and the queue ranks which ones are worth your time. Your original concept doc had this exactly right ("a queue of tasks which has to be done or suggested, then if we can do it we accept it, if not we reject it"). v2 is that.
 
-**The thesis:** friendship is a by-product of repeatedly showing up to the same thing. Our job is to make showing up frictionless and near-certain. Not to make people like each other.
+**The second-order benefit:** the manual concierge work of the first month isn't throwaway. It *is* the admin console, just running on a spreadsheet. You productise your own job rather than building a separate thing.
 
-## 3. The wedge — and what we are cutting
+## 3. The five surfaces
 
-Your PDF has roughly twenty good ideas in it. Shipping twenty ideas as a solo founder is how projects die at month four. Here is the cut.
+### 🏠 Groups — the home page
+The default screen. A list of your groups; each shows recent activity and the status of any live booking request. Tapping in gives you:
 
-### ✅ In the MVP (v0.1 — closed beta)
+- **Chat** with your group
+- **Plan something** — the button that starts a request
+- **The AI host**, present in the thread, unique to that group
+- **Live request card** — where your request sits in the queue, and what it's waiting on
+- Members, invite link, group settings
 
-1. **Slot board** — browse upcoming activity slots in Singapore, filtered by activity, date, neighbourhood, price.
-2. **Join a slot** — one tap. No messaging a stranger. No swiping. No rejection.
-3. **Group formation** — when a slot hits its minimum, a group chat opens with the confirmed members.
-4. **AI host in the chat** — proposes the exact plan, answers "where do we meet", nudges silent members, handles someone dropping out, posts the reminder the night before.
-5. **Trust layer v1** — phone OTP + selfie liveness + 18+ attestation. Public venues only. First meets are group-only (minimum 4 people). In-app report + block.
-6. **Wibez Score** — a visible show-up rate. Attendance confirmed by a host check-in code at the venue.
-7. **Deposit + booking fee** — S$5 refundable deposit to hold a seat, S$2 platform fee on booked activities.
-8. **Web + mobile** — Next.js marketing/browse site for SEO and sharing, Expo app for the real product.
+### 📋 The request queue — invisible to users, everything to you
+When a group decides on something that needs booking, the AI host turns the discussion into a **structured request**: activity, candidate dates, headcount, budget ceiling, venue preference. It lands in a priority-ranked queue.
 
-### ⏸️ Deliberately deferred (v0.2 – v1.0)
+You see that queue in an admin console on your laptop. For each request you either **quote it** (enter the real costs; an e-receipt is generated and sent), **decline it** with a reason the host relays kindly, or **ask for more information**. Groups that need no booking never enter the queue at all — the host just helps them organise and gets out of the way.
 
-Board-game delivery · in-app charades and party games · posts, stories and the annual giveaway · overseas trip planning · birthday surprise planning · movie tickets · MBTI-style personality matching · the $0.50 membership · gym partnerships · Singpass verification (needs an ACRA-registered entity — see §7) · club/nightlife ticketing · expansion beyond Singapore.
+### 📱 Feed — activities and events, open to join
+An Instagram-shaped feed of activity posts: recaps from groups that did something, and open events other people can join. This is how a stranger's first contact with WIBEZ happens, and how groups recruit without you doing marketing.
 
-**Why defer them:** every one of these is a *retention or margin* feature. None of them fixes the only thing that can kill you in month one, which is **an empty slot board**. Build them when you have people showing up weekly and complaining about what's missing.
+### 🤝 Two ways to get into a group
+1. **Bring your own** — create a group, share an invite link, done. No matching, no waiting. This is the fast path and it should feel effortless.
+2. **Find new people** — a personality and interests quiz, then get placed into a formed group of compatible people. Slower, higher-stakes, and it needs a user base to work at all.
 
-### ❌ Cut permanently
+### 👤 Profile — the Wibez meter and settings
+Your Wibez meter (show-up reliability plus conduct), your activity history, the groups you're in, and account settings: notifications, privacy, blocked users, data export, delete account.
 
-- **Anything nightlife-adjacent as the launch vertical.** Clubbing has the worst safety profile, the worst flake rate, and the worst first impression for a brand-new trust product. Add it at v1.0 once your reputation system has teeth.
-- **The last line of your doc.** You know the one. It would make the product un-fundable, un-listable on the App Store, and un-defensible in any safety review. Delete it from every future version of the deck.
+## 4. How a request actually flows
 
-## 4. Pick one vertical. Start with badminton.
+```
+GROUP CHAT              AI HOST                  ADMIN QUEUE            BACK TO GROUP
+──────────              ───────                  ───────────            ─────────────
+"bowling this Sat?"  →  extracts activity,    →  ranked by priority  →  "Quoted: $14/head.
+"im in" "same"          dates, headcount,        you review, check      Tap to confirm."
+"maybe $15 max"         budget, venue           viability, quote          ↓
+                           ↓                        ↓                   one member pays
+                     runs the vote,            or decline with        e-receipt to all
+                     confirms headcount,       a real reason          booking ref in chat
+                     submits to queue                                       ↓
+                                                                     attendance → Wibez
+```
 
-Do not launch with fifteen activity types and three slots each. Launch with **one activity, one neighbourhood, one weekly cadence** and own it.
+**And the escape hatch that keeps the product honest:** if the group's plan needs no booking — a picnic, a run, someone's house — the host helps them settle time and place and never touches the queue. **Free activities must stay genuinely free and frictionless**, or the board goes quiet and there's nothing to charge for later.
 
-**Recommendation: badminton.**
+## 5. The priority queue is the product
 
-| Why badminton wins as the wedge | |
+You have limited hours. The queue's job is to spend them on the requests most likely to turn into a real, paid, happy activity. Ranking is computed, not vibes — the formula is in `ARCHITECTURE.md` §4, weighing:
+
+| Signal | Why it earns priority |
 |---|---|
-| **Fixed group size** | Doubles = exactly 4. Your matching problem becomes trivial. |
-| **Natural weekly cadence** | Retention is built into the activity, not into your notification strategy. |
-| **Court booking is a real, painful job** | ActiveSG courts genuinely are hard to get. Your $2 fee buys something people already want. |
-| **Skill level is a legible filter** | "Beginner / social / competitive" is a matching dimension people self-report honestly. |
-| **Cheap and sober** | Low stakes for a first meet with strangers. Great safety profile. |
-| **Existing WhatsApp behaviour** | SG already has hundreds of ad-hoc badminton chat groups. You're formalising a habit, not creating one. |
+| **Urgency** | A request for this Saturday beats one for next month |
+| **Commitment** | 6 of 6 confirmed beats 2 of 8 "maybes" |
+| **Group reliability** | Groups that show up get served first. This is the single strongest incentive in the product |
+| **Value** | Headcount × budget, capped so big groups don't crowd out everyone |
+| **Staleness** | Age in queue bumps priority so nothing starves |
+| **Simplicity** | Things you already know how to book outrank novel ones |
 
-Once badminton retains, the second vertical is **hawker/dinner meetups** (zero booking complexity, high frequency), then **running / East Coast**, then **hiking + uni orientation groups**, then paid/ticketed events.
+Making group reliability a *ranking* input rather than a punishment is the design choice worth defending: it means the Wibez meter buys you something visible and immediate, rather than only threatening you.
 
-## 5. The three loops
+## 6. What you can actually book
 
-Everything in the product should serve one of these. If a feature serves none, it's deferred.
+The queue accepts any request. What you **promise turnaround on** is a published list, and it starts small:
 
-```
-LOOP 1 — DISCOVERY          LOOP 2 — COORDINATION        LOOP 3 — TRUST
-Browse slots                 Group chat opens              Check in at venue
-  ↓                            ↓                             ↓
-Join (1 tap, $5 hold)        AI host proposes plan         Wibez Score updates
-  ↓                            ↓                             ↓
-Placed in group              Nudges + reschedules          Deposit returned
-  ↓                            ↓                             ↓
-──────────────────────────→ It actually happens ────────────→ Better slots unlock
-```
+**Week 1 list:** badminton and court sports, bowling, hawker and restaurant group bookings, karaoke.
 
-**Loop 2 is the moat.** Loops 1 and 3 are copyable in a quarter by anyone with funding. An AI host that reliably converts a matched group into a met group is a genuinely hard, genuinely defensible product. Spend your best engineering time there.
+Publish it in the app. Requests outside it still get reviewed, they just get a slower SLA and an honest "we can't book this one yet, but here's how you'd do it yourselves." Grow the list as you learn each vendor. This keeps focus without artificially telling groups what they're allowed to want.
 
-## 6. Money
+## 7. Money
 
-### MVP revenue (keep it boring)
-
-| Line | Amount | Notes |
+| Line | Amount | When |
 |---|---|---|
-| Booking fee | **S$2 / person / booked activity** | Charged only when WIBEZ does the booking. Free self-organised activities stay free — this is what keeps the board full. |
-| Deposit | **S$5, refundable** | Not revenue. Float + behaviour change. Returned on check-in, or credited to the next slot. |
-| Venue rebate | 10–20% where negotiated | Later. Don't chase partnerships before you have volume to sell. |
+| **Booking fee** | S$2 per person | Only when WIBEZ books it. Self-organised is free, always |
+| **Activity cost** | Pass-through at real cost | Itemised on the receipt. Never marked up silently |
+| **Deposit** | S$5 refundable, card pre-auth | Phase 4+, on bookings above a threshold |
+| Venue rebate | 10–20% where negotiated | Later, once you have volume to sell |
 
-### The deposit mechanic — read this carefully, it has a technical constraint
+**Transparency rule:** the e-receipt itemises the real venue cost and the WIBEZ fee as separate lines. A hidden margin on a $14 bowling game is how you lose a group permanently.
 
-Your instinct (a refundable deposit filters tyre-kickers) is correct and it's the single highest-leverage anti-flake mechanism you have. But:
+**E-receipts:** generated by AI for the human-readable parts — the summary, what's included, meeting instructions, refund terms — but **every number comes from the database**, never from the model. That rule is non-negotiable and it's enforced in the architecture.
 
-- **PayNow via Stripe cannot do authorisation holds.** It's a push-based transfer — money moves or it doesn't. Cost is ~1.3% per transfer.
-- To do a true *hold* (money reserved, never actually taken, released on check-in), you need a **card payment with manual capture**. Zero fee if never captured.
+## 8. Accounts, verification, and being honest about the tradeoff
 
-**So:** deposit = card pre-authorisation. Activity payment = PayNow (cheap, and what Singaporeans actually want to use). Two payment rails, two different jobs. This is designed into the architecture doc.
+For now, **signup is open and you can create as many users as you like.** That's the right call while you're building — verification gates make development miserable and there's nobody to protect yet.
 
-### Deferred revenue
+But write it down as a *temporary* state, because the moment strangers meet strangers through matchmaking, it isn't. Before the matchmaking path opens to real users:
 
-Membership at **S$0.50/month** is priced too low to be worth the billing complexity and support burden at MVP scale — the Stripe fee alone eats most of a 50-cent charge. Revisit at ~1,000 weekly actives and price it at S$4.90–S$6.90 for unlimited groups, priority slots, deeper matching and the trip/birthday planners. Your PDF already has the right feature list for it; only the price and timing need changing.
+- Phone verification becomes mandatory
+- 18+ is enforced server-side, never trusted from the client
+- First meets between matched strangers are group-only, minimum 4, public venues
+- Report and block ship *before* matchmaking, not after
+- You personally review every report within 24 hours
 
-## 7. Trust & safety — the part that decides whether this survives
+The invite-link path is much lower risk — those people already know each other — so it can open first. **Sequence matchmaking after the safety layer, not before.** This is the one place in the plan where I'd push back hard if you wanted to move faster.
 
-You're putting strangers in a room together. This section is not optional and it is not a v2 concern.
+## 9. Scope: in, deferred, cut
 
-| Layer | MVP | Later |
-|---|---|---|
-| **Identity** | Phone OTP + selfie liveness check + explicit 18+ attestation | Singpass/MyInfo (§ below), government-ID scan via Stripe Identity |
-| **Exposure** | Public venues only. Minimum 4 confirmed people for a first meet. No 1:1 matching, ever, in v1. | 1:1 unlocked only between users who've attended 3+ shared slots |
-| **Behaviour** | Wibez Score (show-up rate) + post-event 1-tap report + block | Graduated sanctions, appeal flow, shadow-limiting |
-| **Data** | Chat E2E-encrypted; plans, bookings and reports stored server-side | Independent security review before public launch |
-| **Response** | A real human (you) reviews every report within 24h | Trained moderation, on-call rota |
+### ✅ v0.1 — the closed beta
+Groups + invite links · group chat · per-group AI host · structured requests · priority queue · admin console · quotes · AI-generated e-receipts · payments · Wibez meter · profiles and settings · feed (read + post) · report and block.
 
-**On Singpass:** it *is* the trust unlock you think it is, and Bumble BFF genuinely can't claim it. But onboarding requires a **Singapore-registered entity with ACRA details**, a justified data-scope request, and — critically — **Singpass cannot be your only authentication option**, so you must build phone/email auth regardless. Treat Singpass as a Phase 3 credibility upgrade after incorporation, not an MVP dependency.
+### ⏸️ Deferred to v0.2+
+Matchmaking (weeks 13–16 — needs users and the safety layer first) · in-app games · stories · annual giveaway · board-game delivery · overseas trips · birthday planning · membership tiers · Singpass · gym and venue partnerships · agentic auto-booking · expansion beyond Singapore.
 
-**⚠️ Regulatory flag, not legal advice:** collecting deposits and paying venues on users' behalf can look like a regulated payment activity under Singapore's Payment Services Act. The safe structural pattern is to keep Stripe as the merchant of record and never hold user float in your own account for meaningful periods. Get 30 minutes with a Singapore fintech lawyer before you take real money from real strangers. I'm not a lawyer and this isn't legal advice.
+### ❌ Cut
+Nightlife as a launch vertical. The last line of the original concept doc.
 
-## 8. The thing that will actually kill you
+## 10. What "done" looks like for v0.1
 
-Not the code. **An empty slot board.**
+- **20+ active groups**, most from invite links
+- **10+ requests a week** hitting the queue
+- **Median time from request to quote under 12 hours**
+- **≥85% of quoted requests convert to a booking**
+- The AI host takes a group from "should we do something" to a submitted request **without you touching the chat**
+- Zero safety incidents; every report answered inside 24 hours
 
-A marketplace with no supply is a dead app, and no amount of Expo polish fixes it. So the first two weeks of the plan are deliberately *not* about writing much code:
-
-**Weeks 1–2, do this manually.** Organise five real badminton sessions in one neighbourhood using nothing but a WhatsApp group and a spreadsheet. Book the courts yourself. Collect $5 deposits by PayNow yourself. Show up. Watch what breaks — who flakes, what people ask, what the group chat needs from a host. You are the AI host, manually, five times.
-
-Everything you learn in those two weeks becomes the AI host's system prompt. This is not a delay; it is the highest-value engineering research you will do on this project, and it happens in parallel with the repo scaffold.
-
-**Success metric for the concierge phase:** 5 sessions run, ≥80% show-up rate, ≥3 people attend more than one session. If you can't hit that by hand, the app won't fix it — the vertical or the neighbourhood is wrong, and it's far cheaper to learn that now.
-
-## 9. What "done" looks like for v0.1
-
-A closed beta of **50 people in one Singapore neighbourhood**, where:
-
-- 10+ slots run per week
-- ≥85% of confirmed joiners check in
-- ≥40% of attendees join a second slot within 14 days
-- The AI host converts a formed group into a met group **without you touching the chat**
-- Zero safety incidents, and a report-to-response time under 24 hours
-
-Hit that and you have something real. Miss the retention number and the answer is a better vertical, not more features.
+The metric that matters most is the third one. A queue you don't clear is worse than no queue — it's a promise you broke in front of a group of friends.

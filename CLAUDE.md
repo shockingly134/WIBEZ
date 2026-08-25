@@ -1,69 +1,79 @@
 # WIBEZ
 
-Activity-first social platform for Singapore. Users book a **slot** (a group activity at a real venue and time), get placed in a small group of verified 18+ people, and an **AI host** in the group chat handles the logistics so the meetup actually happens.
+**A group chat that can actually book things.** Friend groups plan activities together; each group has its own AI host that turns the discussion into a structured booking request; requests land in a priority-ranked queue that a human admin reviews, quotes and books; the group gets an AI-generated e-receipt. Groups that need no booking just self-organise.
 
-Read `docs/PRODUCT.md` for scope and `docs/ARCHITECTURE.md` for the data model before making design decisions.
+Read `docs/PRODUCT.md` for scope and `docs/ARCHITECTURE.md` for the data model, priority formula and host state machine before making design decisions.
 
 ## Stack
 
 - **Monorepo:** pnpm workspaces + Turborepo
 - **Mobile:** Expo SDK 57, expo-router, React Native, TypeScript
-- **Web:** Next.js 15 App Router, TypeScript, Tailwind
-- **API:** Hono on Node, deployed to Cloud Run
+- **Web:** Next.js 15 App Router, TypeScript, Tailwind — landing, `/join/[token]`, feed, and the `/admin` queue console
+- **API:** Hono on Node
 - **DB:** Postgres (Neon) via Drizzle ORM
-- **Auth:** Firebase Auth (phone OTP primary, Google/Apple secondary)
+- **Auth:** Firebase Auth (phone OTP; email/password in dev only)
 - **Chat:** Firestore
 - **Push:** FCM via expo-notifications
 - **Payments:** Stripe — card pre-auth for deposits, PayNow for activity payments
-- **AI:** Anthropic API, agent lives in `packages/ai`
+- **AI:** Anthropic API; per-group host agent in `packages/ai`
 
 ## Layout
 
 ```
-apps/mobile   Expo app — the real product
-apps/web      Next.js — landing, SEO slot pages, share links, admin
+apps/mobile   Expo — tabs: Groups (home), Feed, Discover, Profile
+apps/web      Next.js — landing, /join/[token], /feed, /admin console
 apps/api      Hono — the ONLY thing that talks to Postgres
-packages/core Zod schemas, domain types, API client — imported by all apps
+packages/core Zod schemas, domain types, API client, priority.ts
 packages/db   Drizzle schema, migrations, seeds
 packages/ui   Design tokens and shared primitives
-packages/ai   AI host: prompts, tools, agent loop, evals
+packages/ai   The per-group AI host: prompts, tools, agent loop, evals
 ```
+
+## The five surfaces
+
+1. **Groups** (home) — chat, the AI host, the live request card, members, invite link
+2. **The request queue** — invisible to users; the admin console at `/admin` is where it's worked
+3. **Feed** — recap posts and joinable open events
+4. **Discover** — two doors: create a group and invite friends, or find new people (matchmaking, Phase 6)
+5. **Profile** — Wibez meter, history, settings
 
 ## Rules
 
-1. **Schemas live in `packages/core`.** Define every entity once as a Zod schema; the API validates with it and both clients import the inferred type. Never redeclare a `Slot` type in an app.
-2. **Money is always integer cents.** `price_cents`, `deposit_cents`. Never floats.
-3. **Timestamps are `timestamptz`, stored UTC, displayed in `Asia/Singapore`.** Slot times are the product — never construct a date without an explicit timezone.
-4. **Only `apps/api` touches Postgres.** Clients call the API. No direct DB access from mobile or web.
-5. **State changes to `slot_members` and `payments` go through service functions** in `apps/api/src/services/`, never inline in a route. These need transactions.
-6. **The AI host never invents facts.** Venue, time, price, booking refs come from tool calls. Every host action is written to `host_actions` before being sent.
-7. **18+ only.** Age gating is enforced server-side, never trusted from the client.
-8. **Public venues only** in v1. No 1:1 matching — first meets require 4+ confirmed members.
-9. **Never store card details.** Stripe PaymentSheet / Checkout only. We store `stripe_ref` strings.
-10. **Soft-delete users** (`deleted_at`) — attendance history feeds other users' scores.
+1. **Schemas live once, in `packages/core`.** Zod derived from Drizzle; API validates, both clients import the types.
+2. **Money is always integer cents.** Never floats.
+3. **Timestamps are `timestamptz`, stored UTC, displayed `Asia/Singapore`.**
+4. **Only `apps/api` touches Postgres.**
+5. **Every `activity_requests` status change goes through `apps/api/src/services/request-queue.ts`** as a guarded state machine. Illegal transitions throw.
+6. **`packages/core/src/priority.ts` is pure and tested.** No DB access inside it.
+7. **The AI host never invents a fact**, never promises a booking before `bookings.status = 'confirmed'`, never pretends to be human, and writes every action to `host_actions` before dispatching it.
+8. **Receipts: the model writes prose, never numbers.** Every currency figure in generated copy must appear verbatim in the SQL-computed set or the receipt is rejected. Receipts are immutable once issued.
+9. **Admin routes check `users.role = 'admin'` server-side** on every request and server action. Never rely on routing to hide the console.
+10. **18+ enforced server-side, always — including in dev.** Never disable a safety rule for convenience.
+11. **Dev-only tooling** (the account switcher, email auth) is gated on `__DEV__` **and** an env flag, with a test proving it cannot ship.
+12. **Soft-delete users and posts.** Attendance rows survive deletion — they feed other people's Wibez meters.
 
 ## Commands
 
 ```bash
-pnpm install            # install everything
-pnpm dev                # all apps in parallel
-pnpm dev --filter=api   # one app
-pnpm db:generate        # generate a Drizzle migration
-pnpm db:migrate         # apply migrations
-pnpm db:seed            # seed dev data
-pnpm test               # vitest across the monorepo
-pnpm typecheck          # tsc across the monorepo
+pnpm install
+pnpm dev                     # all apps
+pnpm dev --filter=api
+pnpm db:generate             # new Drizzle migration
+pnpm db:migrate
+pnpm db:seed --users=50      # many users for multi-user testing
+pnpm db:reset
+pnpm test                    # vitest, includes packages/ai evals
+pnpm typecheck
 pnpm lint
 ```
 
 ## Conventions
 
-- Files: `kebab-case.ts`. React components: `PascalCase.tsx`.
-- Prefer named exports. No default exports except Next.js pages and Expo routes.
-- API routes return `{ data }` or `{ error: { code, message } }`. Never bare values.
-- Write a test for every service function that moves money or changes attendance.
-- Feature-flag anything user-facing and risky, especially the AI host.
+- Files `kebab-case.ts`, components `PascalCase.tsx`. Named exports except Next pages and Expo routes.
+- API responses are `{ data }` or `{ error: { code, message } }`. Never bare values.
+- Tests required for: anything moving money, any queue transition, any authorisation check, `priority.ts`.
+- Feature-flag anything risky — the AI host has both global and per-group flags.
 
 ## What NOT to build
 
-Check `docs/PRODUCT.md` §3 first. In-app games, posts/stories, board-game delivery, trip planning, birthday planning, membership tiers, Singpass, personality matching and nightlife are all **deliberately deferred**. If a task seems to call for one of these, say so instead of building it.
+Check `docs/PRODUCT.md` §9 first. Deferred: matchmaking (Phase 6, and only after the full safety layer), in-app games, stories, giveaways, board-game delivery, trips, birthday planning, membership tiers, Singpass, venue partnerships, agentic auto-booking, expansion beyond Singapore. If a task seems to call for one, say so instead of building it.

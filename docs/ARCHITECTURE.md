@@ -1,192 +1,265 @@
 # WIBEZ — Architecture
 
-**Stack decision: Expo + Next.js + Firebase Auth + Postgres. TypeScript everywhere.**
+**v2.0 — group-first, request-queue model. Expo + Next.js + Firebase Auth + Postgres.**
 
 ---
 
-## 1. Why this shape
-
-You chose Expo + Next.js + Firebase/Postgres. Here's how those fit together without becoming two half-systems.
-
-**The split rule: Firebase owns identity and messages. Postgres owns everything you'd ever need to query, join or report on.**
-
-| Concern | Where | Why |
-|---|---|---|
-| Auth (phone OTP, Google, Apple) | **Firebase Auth** | Phone OTP is the right primary auth for Singapore, and Firebase's is the least painful to ship. Free at your scale. |
-| Push notifications | **FCM** via `expo-notifications` | The AI host lives or dies on well-timed nudges. |
-| Chat messages | **Firestore** | Realtime + offline sync + optimistic writes for free. Rebuilding this on Postgres would cost you two weeks. |
-| Users, slots, bookings, payments, scores, reports | **Postgres** (Neon or Supabase) | Relational, transactional, needs real joins. "Show every slot in Tampines on Thursday with 2+ open seats where nobody has a Wibez Score below 70" is a SQL query and a Firestore nightmare. |
-| Files (avatars, venue photos) | Supabase Storage or Cloudflare R2 | Either is fine. Pick R2 if you want cheap egress later. |
-
-**How they connect:** the client gets a Firebase ID token → sends it to your API → the API verifies it with the Firebase Admin SDK → maps `firebase_uid` to a row in `users`. Postgres is the source of truth for *who a user is to the product*; Firebase is the source of truth for *who a user is to the login system*. One join column, `users.firebase_uid`.
-
-> **Simplification escape hatch:** if the two-system split starts costing you more than it saves around Week 5, collapse to Supabase alone (Postgres + Auth + Realtime + Storage in one service) and keep FCM only for push. Chat over Supabase Realtime is very doable. Note the decision in `docs/DECISIONS.md` if you take it.
-
-## 2. Repo layout
-
-A pnpm + Turborepo monorepo. One install, one type system, shared code between app and web.
+## 1. The system in one picture
 
 ```
-wibez/
-├── apps/
-│   ├── mobile/              # Expo SDK 57, expo-router, the real product
-│   ├── web/                 # Next.js 15 App Router — landing, slot browse (SEO), share links, admin
-│   └── api/                 # Hono on Node — the only thing that touches Postgres
-├── packages/
-│   ├── core/                # Zod schemas + shared domain types + the API client. Imported by all 3 apps.
-│   ├── db/                  # Drizzle schema + migrations + seed scripts
-│   ├── ui/                  # Shared design tokens; RN primitives for mobile, minimal shared web bits
-│   └── ai/                  # AI host: prompts, tools, agent loop, evals
-├── docs/                    # These files
-├── CLAUDE.md                # Claude Code's context file — read §PROMPTS.md
-├── turbo.json
-└── pnpm-workspace.yaml
+┌─ MOBILE (Expo) ────────────┐     ┌─ WEB (Next.js) ──────────────┐
+│  Groups   Feed   Discover  │     │  Landing  /join/:token       │
+│  Profile                   │     │  Feed share pages            │
+│                            │     │  /admin ← THE QUEUE CONSOLE  │
+└──────────┬─────────────────┘     └───────────┬──────────────────┘
+           │                                   │
+           └──────────────┬────────────────────┘
+                          ▼
+              ┌─ API (Hono) ────────────┐      ┌─ Firestore ─────┐
+              │  auth · groups · queue  │      │  chat messages  │
+              │  quotes · receipts      │◄────►│  host posts     │
+              │  feed · matching        │      └─────────────────┘
+              └───────────┬─────────────┘
+                          ▼
+              ┌─ Postgres ──────────────┐      ┌─ packages/ai ───┐
+              │  the source of truth    │◄────►│  per-group      │
+              │  for everything queried │      │  AI host agent  │
+              └─────────────────────────┘      └─────────────────┘
 ```
 
-**Why a separate `apps/api` instead of Next.js route handlers:** the Expo app is a first-class client, not an afterthought. Putting the API inside Next means mobile depends on your web deployment and you'll fight CORS and cold starts. A standalone Hono service deploys to Cloud Run / Railway / Fly for a few dollars a month, serves both clients identically, and is trivially testable.
+**The split rule is unchanged:** Firebase owns identity and messages. Postgres owns anything you'd query, join, rank or report on — and the queue is nothing *but* ranking, so it is emphatically Postgres.
+
+## 2. Screens
+
+### Mobile (Expo, expo-router, 4 tabs)
+
+| Tab | Routes |
+|---|---|
+| **Groups** *(home)* | `/groups` list · `/groups/[id]` chat + host + live request card · `/groups/[id]/members` · `/groups/[id]/settings` · `/groups/[id]/plan` request composer |
+| **Feed** | `/feed` · `/feed/[postId]` · `/feed/new` composer |
+| **Discover** | `/discover` — two doors: *Create a group* (invite link) and *Find new people* (quiz → `/discover/quiz` → `/discover/matching` → placed) |
+| **Profile** | `/profile` Wibez meter + history · `/profile/settings` · `/settings/notifications` · `/settings/privacy` · `/settings/blocked` · `/settings/account` |
+
+### Web (Next.js App Router)
+
+`/` landing · `/join/[token]` **invite landing — the growth path, make it fast and beautiful** · `/feed`, `/feed/[id]` server-rendered with OpenGraph · `/admin/*` the console (role-gated).
+
+### Admin console — the screen you'll live in
+
+| Route | Job |
+|---|---|
+| `/admin` | The queue. Priority-ranked, filterable by status, activity, date, group. Keyboard-navigable — you'll process these in batches |
+| `/admin/requests/[id]` | Group and members with Wibez meters, requested windows, headcount and who confirmed, budget ceiling, viability checklist, the full host-extracted summary. Actions: **Quote · Decline · Ask for info · Hold** |
+| `/admin/requests/[id]/quote` | Line-item builder → live receipt preview → send |
+| `/admin/bookings` | Ledger of everything booked, with vendor refs |
+| `/admin/receipts` | Issued receipts, resend |
+| `/admin/reports` | Safety triage. 24h SLA |
+
+Build the queue console as a **web app you can use on a laptop with a keyboard**, not a responsive afterthought. Throughput is the whole point.
 
 ## 3. Data model
 
-The core schema. This is deliberately small — every table earns its place in one of the three loops.
-
 ```sql
 -- ── IDENTITY ────────────────────────────────────────────────
-users            id, firebase_uid (unique), phone, email, display_name,
-                 avatar_url, dob, created_at, deleted_at
-                 -- dob gates 18+. Never expose exact dob to other users.
+users            id, firebase_uid unique, phone, email, display_name,
+                 avatar_url, dob, role ('member'|'admin'),
+                 created_at, deleted_at
+                 -- dob gates 18+, enforced server-side. Never exposed to others.
 
-profiles         user_id (pk/fk), bio, neighbourhood, languages[],
-                 preferences jsonb   -- skill levels, group size, time windows
+profiles         user_id pk, bio, neighbourhood, languages[],
+                 interests[], availability jsonb
 
-verifications    user_id, kind ('phone'|'selfie'|'id'|'singpass'),
-                 status, verified_at, provider_ref
+personality      user_id pk, quiz_version, traits jsonb, vector vector(16),
+                 completed_at
+                 -- feeds matchmaking only. Optional until Phase 6.
 
--- ── SUPPLY ──────────────────────────────────────────────────
-activity_types   id, slug ('badminton'|'hawker_dinner'|...), name,
-                 default_group_size, requires_booking, icon
+verifications    user_id, kind ('phone'|'selfie'|'id'), status, verified_at
 
-venues           id, name, address, neighbourhood, lat, lng,
-                 external_ref   -- e.g. ActiveSG facility id
-                 -- MVP: public venues only. Enforce at insert.
+-- ── GROUPS ──────────────────────────────────────────────────
+groups           id, name, avatar_url, kind ('invite'|'matched'),
+                 created_by, neighbourhood, created_at, archived_at
 
-slots            id, activity_type_id, venue_id, host_user_id (nullable),
-                 starts_at, ends_at, capacity, min_size,
-                 price_cents, deposit_cents, skill_level,
-                 status ('draft'|'open'|'locked'|'confirmed'|'completed'|'cancelled'),
-                 visibility ('public'|'group_only')
-                 -- 'locked' = min_size reached, chat opened, no new joiners
+group_members    group_id, user_id, role ('owner'|'admin'|'member'),
+                 joined_at, left_at, notifications_muted
 
--- ── PARTICIPATION ───────────────────────────────────────────
-slot_members     slot_id, user_id, status ('joined'|'waitlisted'|'cancelled'
-                                          |'attended'|'no_show'),
-                 joined_at, checked_in_at, deposit_payment_id
+group_invites    id, group_id, token unique, created_by, expires_at,
+                 max_uses, use_count, revoked_at
+                 -- the primary growth mechanic. Short tokens, real expiry.
 
-groups           id, name, kind ('slot'|'persistent'), created_from_slot_id
-                 -- persistent groups = your "existing friend groups" use case
+threads          id, group_id unique, firestore_path
+                 -- PG knows the thread exists; Firestore holds the messages
 
-group_members    group_id, user_id, role ('member'|'admin'), joined_at
+-- ── THE QUEUE ───────────────────────────────────────────────
+activity_requests
+                 id, group_id, created_by, source ('host'|'manual'),
+                 activity_type, title, description,
+                 preferred_windows jsonb,      -- [{start,end,preference}]
+                 headcount_requested, headcount_confirmed,
+                 budget_per_head_cents, venue_preference, notes,
+                 needs_booking bool,           -- false → never enters the queue
+                 priority_score numeric,        -- recomputed, see §4
+                 status ('draft'|'voting'|'queued'|'under_review'|'info_needed'
+                        |'quoted'|'accepted'|'booked'|'declined'|'expired'
+                        |'self_serve'|'cancelled'),
+                 admin_id, decline_reason, held_reason,
+                 created_at, queued_at, first_touched_at, resolved_at
 
-threads          id, group_id, firestore_collection_path
-                 -- the bridge: PG knows the thread exists, Firestore holds messages
+request_votes    request_id, user_id, vote ('in'|'out'|'maybe'),
+                 window_prefs jsonb, voted_at
 
--- ── THE AI HOST ─────────────────────────────────────────────
-plans            id, thread_id, slot_id, proposal jsonb, status
-                 ('proposed'|'voting'|'locked'|'superseded'), locked_at
-                 -- "plans are stored" (your doc) even though chat is E2E
+-- ── QUOTES · BOOKINGS · RECEIPTS ────────────────────────────
+quotes           id, request_id, admin_id,
+                 line_items jsonb,             -- [{label, qty, unit_cents}]
+                 venue_total_cents, platform_fee_cents, total_cents,
+                 per_head_cents, chosen_window jsonb,
+                 expires_at, status ('sent'|'accepted'|'rejected'|'expired'),
+                 created_at
 
-plan_votes       plan_id, user_id, vote ('yes'|'no'|'maybe'), voted_at
+bookings         id, request_id, quote_id, vendor, external_ref,
+                 confirmation_url, booked_by, booked_at,
+                 status ('pending'|'confirmed'|'cancelled')
 
-host_actions     id, thread_id, kind ('propose'|'nudge'|'reschedule'
-                                     |'remind'|'summarise'),
-                 payload jsonb, created_at
-                 -- full audit trail; also your eval dataset for the agent
+receipts         id, quote_id, booking_id, receipt_no unique,
+                 html, pdf_url, generated_copy jsonb,
+                 issued_at, recipients jsonb
+                 -- generated_copy = the AI-written prose only. Never the numbers.
 
--- ── MONEY ───────────────────────────────────────────────────
-payments         id, user_id, slot_id, kind ('deposit'|'booking_fee'|'activity'),
-                 rail ('card_hold'|'paynow'), amount_cents,
-                 stripe_ref, status, captured_at, refunded_at
+payments         id, user_id, request_id, kind ('deposit'|'booking_fee'|'activity'),
+                 rail ('card_hold'|'paynow'), amount_cents, stripe_ref,
+                 status, captured_at, refunded_at
 
-bookings         id, slot_id, vendor, external_ref, status,
-                 confirmation_url, booked_by, booked_at
-                 -- MVP: you book manually, record it here. Automate in Phase 4.
+-- ── FEED ────────────────────────────────────────────────────
+posts            id, author_id, group_id nullable,
+                 kind ('recap'|'open_event'), caption,
+                 activity_type, event_at, venue_id, capacity,
+                 visibility ('public'|'groups'), created_at, deleted_at
+
+post_media       post_id, url, width, height, ordinal
+post_likes       post_id, user_id, created_at
+post_comments    id, post_id, user_id, body, created_at, deleted_at
+event_interests  post_id, user_id, status ('interested'|'joined'), created_at
+                 -- an open_event post that fills becomes a group
+
+-- ── MATCHING (Phase 6) ──────────────────────────────────────
+match_pool       user_id, activity_types[], neighbourhood, availability jsonb,
+                 status ('waiting'|'matched'|'paused'), joined_at
+match_runs       id, ran_at, pool_size, groups_formed
+match_results    run_id, user_id, group_id, score
 
 -- ── TRUST ───────────────────────────────────────────────────
-attendance       user_id, slot_id, outcome ('attended'|'no_show'|'excused'),
-                 recorded_at, method ('checkin_code'|'host_confirm')
-
-wibez_scores     user_id (pk), score int, attended_count, no_show_count,
-                 updated_at
-                 -- derived, recomputed on attendance write. Show as a %.
-
-reports          id, reporter_id, reported_user_id, slot_id, reason,
-                 detail, status ('open'|'reviewing'|'actioned'|'dismissed'),
-                 created_at, resolved_at
-
+attendance       user_id, request_id, outcome ('attended'|'no_show'|'excused'),
+                 method, recorded_at
+wibez_scores     user_id pk, score int, attended_count, no_show_count,
+                 conduct_flags int, updated_at
+reports          id, reporter_id, reported_user_id, group_id, reason, detail,
+                 status, created_at, resolved_at
 blocks           blocker_id, blocked_id, created_at
-                 -- hard constraint in the matching query
 ```
 
-**Matching in the MVP is a SQL query, not an ML model.** Rank open slots for a user by: neighbourhood distance, activity preference match, time-window overlap, skill level, and exclude anything where a blocked user is already confirmed. Add a personality/MBTI dimension only once you have attendance data to validate it against — otherwise you're tuning a model against nothing.
+**Venues** stay a small table (`id, name, address, neighbourhood, lat, lng, external_ref, bookable bool`) — the `bookable` flag drives the "what we can book" list in PRODUCT §6.
 
-## 4. The AI host — the moat, designed
+## 4. Priority scoring — the formula
 
-The AI host is an agent with a small, sharply-defined toolset, triggered by events rather than running continuously.
+Recomputed on every request write and on a 15-minute cron (staleness moves without any event).
 
-**Triggers (each fires the agent once, with the thread context):**
+```
+priority = 0.30·urgency + 0.20·commitment + 0.20·reliability
+         + 0.15·value   + 0.10·staleness  + 0.05·simplicity
 
-| Event | Host behaviour |
+urgency     = 1 − clamp(days_until_earliest_window / 21)
+commitment  = headcount_confirmed / headcount_requested
+reliability = median(group members' wibez score) / 100      -- new group → 0.60
+value       = clamp(headcount × budget_per_head_cents / 50000)
+staleness   = clamp(hours_since_queued / 72)
+simplicity  = 1.0 if activity_type is on the bookable list, else 0.3
+```
+
+**Hard rules that override the score entirely:**
+
+| Condition | Behaviour |
 |---|---|
-| Slot reaches `min_size` | Introduce itself, propose the concrete plan (time, exact meeting point, what to bring, cost split) |
-| 24h of thread silence with an unlocked plan | Nudge the members who haven't voted, by name, with one specific question |
-| A member cancels | Recompute viability. Either reassure the group, open the seat to the waitlist, or propose a reschedule |
-| 12h before start | Post the reminder with the check-in code, the exact location pin, and the weather |
-| Slot completes | Ask for the 1-tap rating, then suggest the next slot the group could do together |
+| Earliest window < 24h away | Flag `too_late`. Auto-decline with an honest message unless you override |
+| Group has an unresolved report | `held` — never auto-surfaced for booking |
+| `needs_booking = false` | Never enters the queue. Host helps them self-organise |
+| Confirmed headcount < 50% of requested | Stays in `voting`; host chases before it queues |
+| Quote unanswered past `expires_at` | Auto-`expired`, seat released, host tells the group |
 
-**Tools the agent gets (and nothing more):**
-`get_slot`, `get_members`, `propose_plan`, `open_vote`, `lock_plan`, `find_alternative_slots`, `nudge_user`, `post_message`, `escalate_to_human`.
+Put this in **one pure function** — `packages/core/src/priority.ts` — with unit tests over fixture requests. It's the highest-leverage 40 lines in the codebase, and you'll tune the weights weekly once real requests arrive.
 
-**Design rules — these matter more than the model choice:**
+## 5. The AI host — one agent instance per group
 
-1. **The host never invents a fact.** Venue, time, price and booking reference all come from tool calls against Postgres. If a tool doesn't return it, the host says it doesn't know.
-2. **The host is a facilitator, not a friend.** It should be brief, useful and slightly warm. It must never simulate friendship, roleplay a person, or pretend to be a member. Users must always know it's an AI.
-3. **Every action is written to `host_actions` before it's sent.** That table is your audit log *and* your eval set — when the host does something dumb, you have the exact input that produced it.
-4. **Escalation is a first-class outcome.** Safety concerns, payment disputes and anything the host can't resolve in two turns go to a human queue. Wire `escalate_to_human` on day one.
-5. **Evaluate it like code.** `packages/ai/evals/` with fixture threads and expected behaviours, run in CI. This is the difference between a demo and a moat.
-
-## 5. Payments
-
-Two rails, two jobs — see PRODUCT.md §6 for the reasoning.
+The host now drives a real state machine instead of just chatting, which makes it far easier to build and to evaluate.
 
 ```
-DEPOSIT (S$5)              → Stripe card PaymentIntent, capture_method: 'manual'
-                             Created at join. Never captured on check-in — just cancelled.
-                             Captured only on no-show. Zero fees on the happy path.
-
-ACTIVITY + FEE (S$2 + n)   → Stripe PayNow PaymentIntent (~1.3%)
-                             One member pays, WIBEZ books, confirmation emailed to all.
-                             Split-payment across members is a Phase 4 feature — don't
-                             build it before you've seen whether one-payer is a real problem.
+   listening ──"should we do X?"──► gathering ──enough info──► voting
+                                        ▲                        │
+                                        └───needs more───────────┤
+                                                                 ▼
+   self_serve ◄──no booking needed── decide ──needs booking──► queued
+                                                                 │
+                          ┌──────────────────────────────────────┤
+                          ▼                    ▼                 ▼
+                       quoted              info_needed        declined
+                          │                    │                 │
+                    group accepts         host asks         host relays
+                          ▼                                  kindly + suggests
+                       booked ──► reminder ──► attendance ──► recap prompt
 ```
 
-**Never store card details yourself.** Stripe PaymentSheet on mobile, Stripe Checkout on web. Your server stores only `stripe_ref` strings.
+**Tools, and nothing more:**
+`get_group`, `get_members`, `extract_request`, `open_vote`, `tally_vote`, `submit_request`, `get_request_status`, `relay_quote`, `confirm_acceptance`, `post_message`, `suggest_self_serve`, `escalate_to_human`.
 
-## 6. Environments & deployment
+**Rules:**
 
-| | Dev | Prod |
-|---|---|---|
-| Postgres | Neon branch (free) | Neon / Supabase paid tier |
-| API | `pnpm dev` on localhost | Cloud Run or Railway |
-| Web | `next dev` | Vercel |
-| Mobile | Expo Go, then a dev build once native modules land | EAS Build → TestFlight + Play internal track |
-| Firebase | separate `wibez-dev` project | `wibez-prod` project |
+1. **Never invents a fact.** Every price, venue, date and booking reference comes from a tool call. If a tool didn't return it, the host says it doesn't know.
+2. **Never promises a booking.** It submits a request. It says "I've put this in the queue" — never "you're booked" — until `bookings.status = 'confirmed'`.
+3. **Always identifiable as AI.** No roleplay, no simulated friendship, no pretending to be a member.
+4. **Every action written to `host_actions` before dispatch** — audit log and eval dataset in one.
+5. **Knows when to disappear.** If the group doesn't need booking, it settles time and place and stops talking. An over-eager host in a friend group is worse than no host.
+6. **Feature-flagged**, per-group and globally, toggleable without a deploy.
 
-**Get a dev build early.** Stripe's SDK and push notifications don't work in Expo Go — plan for `eas build --profile development` around Week 3 rather than discovering it under deadline.
+**Triggers:** booking-intent detected in chat · 24h silence with an open vote · a member changes their vote · request status changes in the admin console · 12h before the activity · 2h after it ends.
 
-## 7. Non-negotiable engineering rules
+## 6. E-receipt generation — the split that keeps it safe
 
-1. **`packages/core` holds every Zod schema.** API validates with them, both clients import the inferred types. One definition of a `Slot`, ever.
-2. **All money in integer cents.** Never a float, anywhere, for any reason.
-3. **All timestamps `timestamptz`, stored UTC, rendered in `Asia/Singapore`.** Slot times are the entire product — a timezone bug is a user meeting nobody at a court at the wrong hour.
-4. **Every state change on `slot_members` and `payments` goes through one service function.** No ad-hoc updates from route handlers. These are the tables where a race condition costs real money.
-5. **Soft-delete users** (`deleted_at`). You'll need the attendance history for other people's Wibez Scores.
-6. **Feature-flag the AI host.** You want to be able to turn it off in production in ten seconds without a deploy.
+```
+Admin enters line items  ──►  totals computed in SQL, never by the model
+                                       │
+                    ┌──────────────────┴──────────────────┐
+                    ▼                                     ▼
+        AI generates PROSE only:                  Template renders:
+        summary · what's included ·               line items · totals ·
+        meeting instructions ·                    receipt_no · dates ·
+        refund terms in plain English             group + member names
+                    └──────────────────┬──────────────────┘
+                                       ▼
+                    receipts.html → PDF → emailed + posted in the group thread
+```
+
+**The model never touches a number.** It receives the totals as already-formatted strings and writes around them. Validate before issuing: every currency figure in the generated prose must appear verbatim in the computed set, or the receipt is rejected and regenerated. Write that check as a test.
+
+## 7. Payments
+
+Unchanged from v1, and the constraint still holds: **PayNow cannot do authorisation holds** — it's a push transfer at ~1.3%. So deposits are **card pre-auths with `capture_method: 'manual'`** (free unless captured), and the activity payment plus the S$2 fee goes over **PayNow**. One member pays per request in v0.1; per-member splitting is deferred until you've seen whether one-payer is genuinely a problem.
+
+## 8. Multi-user development
+
+You asked to be able to spin up as many users as you like. Build it properly so it doesn't leak into production:
+
+- `pnpm db:seed --users=50` creates realistic Singapore users, groups, requests at every queue status, and feed posts
+- A **dev-only account switcher** in the Expo dev build — tap to become any seeded user. Gated on `__DEV__` *and* an env flag
+- Email/password auth enabled alongside phone in the dev Firebase project only, so you're not burning SMS
+- `pnpm db:reset` for a clean slate
+- **The 18+ check stays on even in dev.** Seeded users get valid DOBs. Never disable a safety rule for convenience — that's how it ships disabled
+
+## 9. Engineering rules
+
+1. **Schemas live once, in `packages/core`.** Zod, derived from Drizzle. API validates with them, both clients import the types.
+2. **Money is integer cents.** Always.
+3. **Timestamps `timestamptz`, stored UTC, rendered `Asia/Singapore`.**
+4. **Only `apps/api` touches Postgres.**
+5. **Request status transitions go through one service** — `apps/api/src/services/request-queue.ts` — as a guarded state machine. Illegal transitions throw. Test the table of legal moves.
+6. **`priority.ts` is pure and tested.** No DB access inside it.
+7. **Receipts are immutable once issued.** A correction is a new receipt referencing the old one.
+8. **Soft-delete users and posts.**
+9. **Admin routes check `role = 'admin'` server-side** on every request. Never hide the console behind routing alone.
