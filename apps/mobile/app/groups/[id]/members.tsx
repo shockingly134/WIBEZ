@@ -1,9 +1,11 @@
 import { FlatList, StyleSheet, Text, View } from "react-native";
 import { useLocalSearchParams } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
-import { Avatar, ErrorNotice, Loading, Pill, Screen } from "@/components/ui";
-import { space, t } from "@/components/theme";
+import { sgDate } from "@/lib/format";
+import { Avatar, ErrorNotice, FadeIn, ListSkeleton, Pill, Screen } from "@/components/ui";
+import { space, t, type } from "@/components/theme";
 
 /** The meter is shown because it is a ranking input, not a secret score. */
 function meterTone(score: number): "good" | "warn" | "bad" | "neutral" {
@@ -17,7 +19,7 @@ export default function MembersScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { data, error, loading, reload } = useApi(() => api.listMembers(id!), [id]);
 
-  if (loading && !data) return <Screen><Loading /></Screen>;
+  if (loading && !data) return <Screen><ListSkeleton rows={4} /></Screen>;
   if (error) return <Screen><ErrorNotice message={error} onRetry={reload} /></Screen>;
 
   return (
@@ -25,17 +27,25 @@ export default function MembersScreen() {
       <FlatList
         data={data ?? []}
         keyExtractor={(m) => m.user_id}
-        contentContainerStyle={{ padding: space.lg }}
-        ItemSeparatorComponent={() => <View style={styles.sep} />}
-        renderItem={({ item }) => (
-          <View style={styles.row}>
-            <Avatar name={item.display_name} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.name}>{item.display_name}</Text>
-              {item.role !== "member" && <Text style={styles.role}>{item.role}</Text>}
+        contentContainerStyle={{ padding: space.lg, gap: space.sm }}
+        renderItem={({ item, index }) => (
+          <FadeIn delay={Math.min(index, 8) * 35}>
+            <View style={styles.row}>
+              <Avatar name={item.display_name} url={item.avatar_url} size={44} />
+              <View style={{ flex: 1 }}>
+                <View style={styles.nameRow}>
+                  <Text style={styles.name} numberOfLines={1}>{item.display_name}</Text>
+                  {item.role === "owner" && (
+                    <Ionicons name="star" size={12} color={t.amber} />
+                  )}
+                </View>
+                <Text style={styles.meta}>
+                  {item.role === "member" ? "Joined" : item.role} {sgDate(item.joined_at)}
+                </Text>
+              </View>
+              <Pill label={String(item.wibez_score)} tone={meterTone(item.wibez_score)} />
             </View>
-            <Pill label={`Wibez ${item.wibez_score}`} tone={meterTone(item.wibez_score)} />
-          </View>
+          </FadeIn>
         )}
       />
     </Screen>
@@ -43,8 +53,11 @@ export default function MembersScreen() {
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.md },
-  sep: { height: 1, backgroundColor: t.border },
-  name: { color: t.text, fontSize: 15 },
-  role: { color: t.dim, fontSize: 12, marginTop: 2, textTransform: "capitalize" },
+  row: {
+    flexDirection: "row", alignItems: "center", gap: space.md,
+    backgroundColor: t.surface, borderRadius: 20, padding: space.md,
+  },
+  nameRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  name: { ...type.bodyMed, color: t.text, flexShrink: 1 },
+  meta: { ...type.micro, color: t.dim, marginTop: 2, textTransform: "capitalize" },
 });

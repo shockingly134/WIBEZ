@@ -493,3 +493,22 @@ export const hostActions = pgTable("host_actions", {
 }, (t) => ({
   group_idx: index("host_actions_group_idx").on(t.group_id, t.created_at),
 }));
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DEVELOPMENT SCAFFOLDING — Firestore owns chat messages (ARCHITECTURE §1).
+// This table exists only so the chat UI can be built before a Firebase project
+// is available, and the routes that read it are gated on the dev-auth flag.
+// Removed in Sprint 1 once Firestore is wired.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const devMessages = pgTable("dev_messages", {
+  id:         uuid("id").primaryKey().defaultRandom(),
+  thread_id:  uuid("thread_id").notNull().references(() => threads.id, { onDelete: "cascade" }),
+  author_id:  uuid("author_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  body:       text("body").notNull(),
+  kind:       varchar("kind", { length: 20 }).notNull().default("text"),
+  meta:       jsonb("meta").notNull().default({}),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  thread_idx: index("dev_messages_thread_idx").on(t.thread_id, t.created_at),
+}));

@@ -1,62 +1,90 @@
 import { Alert, FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
 import type { FeedPost } from "@wibez/core";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { relative, sgDate } from "@/lib/format";
-import { Avatar, Button, Card, Empty, ErrorNotice, Loading, Pill, Screen } from "@/components/ui";
-import { radius, space, t } from "@/components/theme";
+import {
+  Avatar, Button, Card, Empty, ErrorNotice, FadeIn, ListSkeleton, Pill, Screen, Touchable,
+} from "@/components/ui";
+import { radius, space, t, type } from "@/components/theme";
 
-function PostCard({ post, onLike }: { post: FeedPost; onLike: () => void }) {
+function PostCard({ post, onLike, index }: {
+  post: FeedPost; onLike: () => void; index: number;
+}) {
   const isEvent = post.kind === "open_event";
   const spotsLeft = isEvent && post.capacity !== null
     ? Math.max(0, post.capacity - post.interest_count)
     : null;
 
   return (
-    <Pressable onPress={() => router.push(`/feed/${post.id}`)}>
-      <Card style={{ gap: space.md, padding: 0, overflow: "hidden" }}>
-        <View style={styles.head}>
-          <Avatar name={post.author_name} size={36} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.author} numberOfLines={1}>
-              {post.author_name}
-              {post.group_name ? <Text style={styles.group}> · {post.group_name}</Text> : null}
-            </Text>
-            <Text style={styles.meta}>
-              {isEvent && post.event_at
-                ? `${post.activity_type ?? "Activity"} · ${sgDate(post.event_at)}`
-                : `${post.activity_type ?? "Activity"} · ${relative(post.created_at)}`}
-            </Text>
+    <FadeIn delay={Math.min(index, 6) * 45}>
+      <Card style={styles.card}>
+        <Touchable onPress={() => router.push(`/feed/${post.id}`)} haptic="none">
+          <View style={styles.head}>
+            <Avatar name={post.author_name} url={post.author_avatar} size={38} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.author} numberOfLines={1}>
+                {post.author_name}
+                {post.group_name ? <Text style={styles.group}> · {post.group_name}</Text> : null}
+              </Text>
+              <Text style={styles.meta}>
+                {isEvent && post.event_at
+                  ? `${post.activity_type ?? "Activity"} · ${sgDate(post.event_at)}`
+                  : `${post.activity_type ?? "Activity"} · ${relative(post.created_at)}`}
+              </Text>
+            </View>
+            {isEvent && (
+              <Pill
+                label={spotsLeft === 0 ? "Full" : `${spotsLeft} left`}
+                tone={spotsLeft === 0 ? "neutral" : "warn"}
+              />
+            )}
           </View>
-          {isEvent && (
-            <Pill
-              label={spotsLeft === 0 ? "Full" : `${spotsLeft} left`}
-              tone={spotsLeft === 0 ? "neutral" : "warn"}
-            />
-          )}
-        </View>
 
-        {post.media[0] ? (
-          <Image source={{ uri: post.media[0].url }} style={styles.image} />
-        ) : null}
+          {post.media[0] ? (
+            <Image source={{ uri: post.media[0].url }} style={styles.image} />
+          ) : null}
 
-        {post.caption ? (
-          <Text style={styles.caption}>{post.caption}</Text>
-        ) : null}
+          {post.caption ? <Text style={styles.caption}>{post.caption}</Text> : null}
+        </Touchable>
 
         <View style={styles.actions}>
-          <Pressable onPress={onLike} hitSlop={8}>
-            <Text style={[styles.action, post.liked_by_me && { color: t.brand }]}>
-              {post.like_count} {post.like_count === 1 ? "like" : "likes"}
+          <Pressable
+            onPress={() => {
+              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+              onLike();
+            }}
+            hitSlop={8}
+            style={styles.actionButton}
+          >
+            <Ionicons
+              name={post.liked_by_me ? "heart" : "heart-outline"}
+              size={20}
+              color={post.liked_by_me ? t.brand : t.muted}
+            />
+            <Text style={[styles.actionText, post.liked_by_me && { color: t.brand }]}>
+              {post.like_count}
             </Text>
           </Pressable>
-          <Text style={styles.action}>
-            {post.comment_count} {post.comment_count === 1 ? "comment" : "comments"}
-          </Text>
+
+          <Pressable
+            onPress={() => router.push(`/feed/${post.id}`)}
+            hitSlop={8}
+            style={styles.actionButton}
+          >
+            <Ionicons name="chatbubble-outline" size={19} color={t.muted} />
+            <Text style={styles.actionText}>{post.comment_count}</Text>
+          </Pressable>
+
+          {post.neighbourhood ? (
+            <Text style={[styles.actionText, { marginLeft: "auto" }]}>{post.neighbourhood}</Text>
+          ) : null}
         </View>
       </Card>
-    </Pressable>
+    </FadeIn>
   );
 }
 
@@ -69,37 +97,44 @@ export default function FeedScreen() {
       else await api.likePost(post.id);
       await reload();
     } catch (e) {
-      Alert.alert("Could not do that", e instanceof Error ? e.message : "Try again");
+      Alert.alert("Couldn't do that", e instanceof Error ? e.message : "Try again");
     }
   }
 
-  if (loading && !data) return <Screen><Loading /></Screen>;
+  if (loading && !data) return <Screen><ListSkeleton rows={3} /></Screen>;
   if (error) return <Screen><ErrorNotice message={error} onRetry={reload} /></Screen>;
+
+  const posts = data ?? [];
 
   return (
     <Screen>
       <FlatList
-        data={data ?? []}
+        data={posts}
         keyExtractor={(p) => p.id}
         contentContainerStyle={styles.list}
         refreshControl={
-          <RefreshControl refreshing={loading} onRefresh={reload} tintColor={t.muted} />
+          <RefreshControl refreshing={loading} onRefresh={reload} tintColor={t.dim} />
         }
-        renderItem={({ item }) => <PostCard post={item} onLike={() => toggleLike(item)} />}
+        ListHeaderComponent={
+          posts.length > 0 ? (
+            <View style={styles.header}>
+              <Text style={styles.hello}>Feed</Text>
+              <Touchable onPress={() => router.push("/feed/new")} style={styles.newButton}>
+                <Ionicons name="add" size={20} color={t.text} />
+              </Touchable>
+            </View>
+          ) : null
+        }
+        renderItem={({ item, index }) => (
+          <PostCard post={item} index={index} onLike={() => toggleLike(item)} />
+        )}
         ListEmptyComponent={
           <Empty
+            emoji="📷"
             title="Nothing here yet"
             body="Recaps from groups that went and did something show up here, along with events you can join."
             action={<Button label="Post a recap" onPress={() => router.push("/feed/new")} />}
           />
-        }
-        ListFooterComponent={
-          (data ?? []).length > 0 ? (
-            <View style={{ marginTop: space.lg }}>
-              <Button label="Post something" variant="secondary"
-                      onPress={() => router.push("/feed/new")} />
-            </View>
-          ) : null
         }
       />
     </Screen>
@@ -108,12 +143,24 @@ export default function FeedScreen() {
 
 const styles = StyleSheet.create({
   list: { padding: space.lg, gap: space.md, flexGrow: 1 },
-  head: { flexDirection: "row", alignItems: "center", gap: space.md, padding: space.lg, paddingBottom: 0 },
-  author: { color: t.text, fontSize: 15, fontWeight: "600" },
+  header: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+    marginBottom: space.xs,
+  },
+  hello: { ...type.display, color: t.text },
+  newButton: {
+    width: 38, height: 38, borderRadius: 19, backgroundColor: t.surface,
+    alignItems: "center", justifyContent: "center",
+  },
+  card: { padding: 0, overflow: "hidden" },
+  head: { flexDirection: "row", alignItems: "center", gap: space.md, padding: space.md },
+  author: { ...type.bodyMed, color: t.text },
   group: { color: t.muted, fontWeight: "400" },
-  meta: { color: t.dim, fontSize: 12, marginTop: 2 },
-  image: { width: "100%", aspectRatio: 4 / 3, backgroundColor: "#0B0B0D" },
-  caption: { color: t.text, fontSize: 14, lineHeight: 20, paddingHorizontal: space.lg },
-  actions: { flexDirection: "row", gap: space.lg, padding: space.lg, paddingTop: 0 },
-  action: { color: t.muted, fontSize: 13 },
+  meta: { ...type.micro, color: t.dim, marginTop: 2 },
+  image: { width: "100%", aspectRatio: 4 / 3, backgroundColor: t.surfaceAlt },
+  caption: { ...type.body, color: t.text, lineHeight: 21, paddingHorizontal: space.md,
+             paddingTop: space.md },
+  actions: { flexDirection: "row", alignItems: "center", gap: space.lg, padding: space.md },
+  actionButton: { flexDirection: "row", alignItems: "center", gap: 6 },
+  actionText: { ...type.small, color: t.muted },
 });

@@ -4,8 +4,8 @@ import {
 } from "react-native";
 import { router } from "expo-router";
 import { api } from "@/lib/session";
-import { Button, Card, Screen } from "@/components/ui";
-import { radius, space, t } from "@/components/theme";
+import { Avatar, Button, Card, Screen } from "@/components/ui";
+import { radius, space, t, type } from "@/components/theme";
 
 /**
  * Creating a group hands you the invite link immediately. The link is the whole
@@ -26,11 +26,10 @@ export default function NewGroupScreen() {
       });
       const url = `https://wibez.app/join/${group.invite.token}`;
       router.replace(`/groups/${group.id}`);
-      await Share.share({
-        message: `Join ${group.name} on WIBEZ: ${url}`,
-      }).catch(() => undefined);
+      await Share.share({ message: `Join ${group.name} on WIBEZ: ${url}` })
+        .catch(() => undefined);
     } catch (e) {
-      Alert.alert("Could not create the group", e instanceof Error ? e.message : "Try again");
+      Alert.alert("Couldn't create the group", e instanceof Error ? e.message : "Try again");
     } finally {
       setBusy(false);
     }
@@ -39,37 +38,32 @@ export default function NewGroupScreen() {
   return (
     <Screen>
       <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.heading}>Start a group</Text>
-        <Text style={styles.sub}>
-          Name it something your friends will recognise in a list.
-        </Text>
+        {/* The avatar previews live, so the name choice feels like a decision
+            rather than a form field. */}
+        <View style={styles.preview}>
+          <Avatar name={name.trim() || "New group"} size={76} />
+        </View>
 
-        <Card style={{ gap: space.md, marginTop: space.xl }}>
+        <Text style={styles.heading}>Start a group</Text>
+        <Text style={styles.sub}>Name it something your friends will spot in a list.</Text>
+
+        <Card style={{ gap: space.lg, marginTop: space.xl }}>
           <View>
             <Text style={styles.label}>Group name</Text>
             <TextInput
-              value={name}
-              onChangeText={setName}
-              placeholder="The Crew"
-              placeholderTextColor={t.dim}
-              style={styles.input}
-              maxLength={100}
-              autoFocus
+              value={name} onChangeText={setName}
+              placeholder="The Crew" placeholderTextColor={t.dim}
+              style={styles.input} maxLength={100} autoFocus
             />
           </View>
           <View>
-            <Text style={styles.label}>Neighbourhood (optional)</Text>
+            <Text style={styles.label}>Neighbourhood</Text>
             <TextInput
-              value={neighbourhood}
-              onChangeText={setNeighbourhood}
-              placeholder="Tampines"
-              placeholderTextColor={t.dim}
-              style={styles.input}
-              maxLength={100}
+              value={neighbourhood} onChangeText={setNeighbourhood}
+              placeholder="Tampines" placeholderTextColor={t.dim}
+              style={styles.input} maxLength={100}
             />
-            <Text style={styles.hint}>
-              Helps when we look for somewhere to book.
-            </Text>
+            <Text style={styles.hint}>Optional. Helps when we look for somewhere to book.</Text>
           </View>
         </Card>
 
@@ -87,14 +81,15 @@ export default function NewGroupScreen() {
 }
 
 const styles = StyleSheet.create({
-  content: { padding: space.lg },
-  heading: { color: t.text, fontSize: 24, fontWeight: "700", marginTop: space.md },
-  sub: { color: t.muted, fontSize: 14, marginTop: 6, lineHeight: 20 },
-  label: { color: t.muted, fontSize: 13, marginBottom: 6 },
+  content: { padding: space.lg, paddingTop: space.xl },
+  preview: { alignItems: "center", marginBottom: space.xl },
+  heading: { ...type.display, color: t.text },
+  sub: { ...type.small, color: t.muted, marginTop: 6, lineHeight: 20 },
+  label: { ...type.micro, color: t.dim, marginBottom: 8, textTransform: "uppercase" },
   input: {
-    backgroundColor: "#0B0B0D", borderWidth: 1, borderColor: t.border,
-    borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: 12,
-    color: t.text, fontSize: 15,
+    backgroundColor: t.surfaceAlt, borderRadius: radius.md,
+    paddingHorizontal: space.md, paddingVertical: 13,
+    ...type.body, color: t.text,
   },
-  hint: { color: t.dim, fontSize: 12, marginTop: 6 },
+  hint: { ...type.micro, color: t.dim, marginTop: 7, letterSpacing: 0 },
 });

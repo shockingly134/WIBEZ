@@ -1,13 +1,17 @@
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
+import { LinearGradient } from "expo-linear-gradient";
+import { Ionicons } from "@expo/vector-icons";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { sgDate } from "@/lib/format";
-import { Avatar, Button, Card, ErrorNotice, Loading, Pill, Screen } from "@/components/ui";
-import { space, t } from "@/components/theme";
+import {
+  Avatar, Card, ErrorNotice, FadeIn, Loading, Pill, Screen, SectionLabel, Touchable,
+} from "@/components/ui";
+import { avatarGradient, radius, space, t, type } from "@/components/theme";
 
 const BAND_COPY: Record<string, string> = {
-  excellent: "You turn up. Groups you are in get served first.",
+  excellent: "You turn up. Groups you're in get served first.",
   good:      "Solid. Keep showing up and this climbs.",
   fair:      "A few misses. Turning up a couple of times pulls this back.",
   poor:      "Missed a lot. Requests from your groups wait longer.",
@@ -17,9 +21,20 @@ const BAND_TONE: Record<string, "good" | "neutral" | "warn" | "bad"> = {
   excellent: "good", good: "neutral", fair: "warn", poor: "bad",
 };
 
-const OUTCOME_TONE: Record<string, "good" | "warn" | "bad"> = {
-  attended: "good", excused: "warn", no_show: "bad",
+const OUTCOME = {
+  attended: { tone: "good" as const, icon: "checkmark-circle" as const, label: "went" },
+  excused:  { tone: "warn" as const, icon: "remove-circle" as const, label: "excused" },
+  no_show:  { tone: "bad" as const,  icon: "close-circle" as const, label: "missed" },
 };
+
+function Stat({ value, label }: { value: number | string; label: string }) {
+  return (
+    <View style={styles.stat}>
+      <Text style={styles.statValue}>{value}</Text>
+      <Text style={styles.statLabel}>{label}</Text>
+    </View>
+  );
+}
 
 export default function ProfileScreen() {
   const { data, error, loading, reload } = useApi(() => api.myProfile());
@@ -32,92 +47,135 @@ export default function ProfileScreen() {
   return (
     <Screen>
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={{ paddingBottom: space.xxl }}
         refreshControl={
-          <RefreshControl refreshing={loading} onRefresh={reload} tintColor={t.muted} />
+          <RefreshControl refreshing={loading} onRefresh={reload} tintColor={t.dim} />
         }
       >
-        <View style={styles.head}>
-          <Avatar name={p.display_name} size={64} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.name}>{p.display_name}</Text>
-            {p.neighbourhood ? <Text style={styles.meta}>{p.neighbourhood}</Text> : null}
+        <LinearGradient
+          colors={[`${avatarGradient(p.display_name)[0]}26`, t.bg]}
+          style={styles.hero}
+        >
+          <View style={styles.heroTop}>
+            <View style={{ flex: 1 }} />
+            <Touchable onPress={() => router.push("/profile/settings")} style={styles.settings}>
+              <Ionicons name="options-outline" size={19} color={t.text} />
+            </Touchable>
           </View>
-        </View>
 
-        {p.bio ? <Text style={styles.bio}>{p.bio}</Text> : null}
+          <Avatar name={p.display_name} url={p.avatar_url} size={84} />
+          <Text style={styles.name}>{p.display_name}</Text>
+          {p.neighbourhood ? <Text style={styles.sub}>{p.neighbourhood}</Text> : null}
+          {p.bio ? <Text style={styles.bio}>{p.bio}</Text> : null}
+        </LinearGradient>
 
-        <Card style={{ gap: space.md }}>
-          <View style={styles.meterHead}>
-            <Text style={styles.cardTitle}>Wibez meter</Text>
-            <Pill label={p.wibez_band} tone={BAND_TONE[p.wibez_band] ?? "neutral"} />
-          </View>
-          <Text style={styles.score}>{p.wibez_score}</Text>
-          <View style={styles.bar}>
-            <View style={[styles.barFill, { width: `${p.wibez_score}%` }]} />
-          </View>
-          <Text style={styles.body}>{BAND_COPY[p.wibez_band] ?? ""}</Text>
-          <View style={styles.counts}>
-            <Text style={styles.count}>{p.attended_count} turned up</Text>
-            <Text style={styles.count}>{p.no_show_count} missed</Text>
-          </View>
-        </Card>
+        <View style={{ paddingHorizontal: space.lg, gap: space.lg }}>
+          {/* The meter is the one number that means anything here, so it gets
+              the room. The bar is the read; the digits are the detail. */}
+          <Card style={{ gap: space.md }}>
+            <View style={styles.meterHead}>
+              <SectionLabel>Wibez meter</SectionLabel>
+              <Pill label={p.wibez_band} tone={BAND_TONE[p.wibez_band] ?? "neutral"} />
+            </View>
 
-        {p.interests.length > 0 && (
-          <Card style={{ gap: space.sm }}>
-            <Text style={styles.cardTitle}>Into</Text>
-            <View style={styles.chips}>
-              {p.interests.map((i) => <Pill key={i} label={i} />)}
+            <View style={styles.meterRow}>
+              <Text style={styles.score}>{p.wibez_score}</Text>
+              <Text style={styles.scoreMax}>/ 100</Text>
+            </View>
+
+            <View style={styles.barTrack}>
+              <LinearGradient
+                colors={[t.brand, t.brandDeep]}
+                start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+                style={[styles.barFill, { width: `${p.wibez_score}%` }]}
+              />
+            </View>
+
+            <Text style={styles.blurb}>{BAND_COPY[p.wibez_band] ?? ""}</Text>
+
+            <View style={styles.stats}>
+              <Stat value={p.attended_count} label="turned up" />
+              <View style={styles.statDivider} />
+              <Stat value={p.no_show_count} label="missed" />
+              <View style={styles.statDivider} />
+              <Stat value={p.history.length} label="activities" />
             </View>
           </Card>
-        )}
 
-        <View style={{ gap: space.sm }}>
-          <Text style={styles.sectionLabel}>What you have been to</Text>
-          {p.history.length === 0 ? (
-            <Text style={styles.quiet}>
-              Nothing yet. Your meter starts at {p.wibez_score} and moves once you go to something.
-            </Text>
-          ) : (
-            p.history.slice(0, 20).map((h) => (
-              <Card key={`${h.id}-${h.recorded_at}`} style={styles.historyRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.historyTitle} numberOfLines={1}>{h.title}</Text>
-                  <Text style={styles.meta}>{h.group_name} · {sgDate(h.recorded_at)}</Text>
-                </View>
-                <Pill label={h.outcome.replace("_", " ")}
-                      tone={OUTCOME_TONE[h.outcome] ?? "neutral"} />
-              </Card>
-            ))
+          {p.interests.length > 0 && (
+            <View style={{ gap: space.sm }}>
+              <SectionLabel>Into</SectionLabel>
+              <View style={styles.chips}>
+                {p.interests.map((i) => <Pill key={i} label={i} />)}
+              </View>
+            </View>
           )}
-        </View>
 
-        <Button label="Settings" variant="secondary"
-                onPress={() => router.push("/profile/settings")} />
+          <View style={{ gap: space.sm }}>
+            <SectionLabel>What you&apos;ve been to</SectionLabel>
+            {p.history.length === 0 ? (
+              <Text style={styles.quiet}>
+                Nothing yet. Your meter starts at {p.wibez_score} and moves once you go
+                to something.
+              </Text>
+            ) : (
+              p.history.slice(0, 20).map((h, i) => {
+                const o = OUTCOME[h.outcome as keyof typeof OUTCOME] ?? OUTCOME.attended;
+                return (
+                  <FadeIn key={`${h.id}-${h.recorded_at}`} delay={Math.min(i, 6) * 40}>
+                    <Card style={styles.historyRow}>
+                      <Ionicons
+                        name={o.icon} size={20}
+                        color={{ good: t.green, warn: t.amber, bad: t.red }[o.tone]}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.historyTitle} numberOfLines={1}>{h.title}</Text>
+                        <Text style={styles.historyMeta}>
+                          {h.group_name} · {sgDate(h.recorded_at)}
+                        </Text>
+                      </View>
+                    </Card>
+                  </FadeIn>
+                );
+              })
+            )}
+          </View>
+        </View>
       </ScrollView>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { padding: space.lg, gap: space.lg },
-  head: { flexDirection: "row", alignItems: "center", gap: space.lg },
-  name: { color: t.text, fontSize: 22, fontWeight: "700" },
-  meta: { color: t.dim, fontSize: 13, marginTop: 2 },
-  bio: { color: t.muted, fontSize: 14, lineHeight: 20 },
-  cardTitle: { color: t.text, fontSize: 15, fontWeight: "600" },
-  meterHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  score: { color: t.text, fontSize: 40, fontWeight: "800", lineHeight: 44 },
-  bar: { height: 6, borderRadius: 999, backgroundColor: "#1F1F23", overflow: "hidden" },
-  barFill: { height: "100%", backgroundColor: t.brand },
-  body: { color: t.muted, fontSize: 14, lineHeight: 20 },
-  counts: { flexDirection: "row", gap: space.lg },
-  count: { color: t.dim, fontSize: 13 },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
-  sectionLabel: { color: t.dim, fontSize: 12, textTransform: "uppercase", letterSpacing: 1 },
-  quiet: { color: t.dim, fontSize: 14, lineHeight: 20 },
-  historyRow: {
-    flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.md,
+  hero: { alignItems: "center", paddingBottom: space.xl },
+  heroTop: { flexDirection: "row", alignSelf: "stretch", paddingHorizontal: space.lg,
+             paddingTop: space.md, marginBottom: space.sm },
+  settings: {
+    width: 38, height: 38, borderRadius: 19, backgroundColor: t.surface,
+    alignItems: "center", justifyContent: "center",
   },
-  historyTitle: { color: t.text, fontSize: 14 },
+  name: { ...type.display, color: t.text, marginTop: space.md },
+  sub: { ...type.small, color: t.dim, marginTop: 4 },
+  bio: { ...type.small, color: t.muted, marginTop: space.md, textAlign: "center",
+         paddingHorizontal: space.xxl, lineHeight: 20 },
+
+  meterHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  meterRow: { flexDirection: "row", alignItems: "baseline", gap: 6 },
+  score: { fontSize: 46, fontWeight: "800", color: t.text, letterSpacing: -1.5, lineHeight: 50 },
+  scoreMax: { ...type.small, color: t.dim },
+  barTrack: { height: 7, borderRadius: 999, backgroundColor: t.surfaceAlt, overflow: "hidden" },
+  barFill: { height: "100%", borderRadius: 999 },
+  blurb: { ...type.small, color: t.muted, lineHeight: 19 },
+
+  stats: { flexDirection: "row", alignItems: "center", marginTop: space.xs },
+  stat: { flex: 1, alignItems: "center", gap: 2 },
+  statValue: { ...type.title, color: t.text },
+  statLabel: { ...type.micro, color: t.dim },
+  statDivider: { width: StyleSheet.hairlineWidth, height: 26, backgroundColor: t.border },
+
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
+  quiet: { ...type.small, color: t.dim, lineHeight: 20 },
+  historyRow: { flexDirection: "row", alignItems: "center", gap: space.md, padding: space.md },
+  historyTitle: { ...type.small, color: t.text },
+  historyMeta: { ...type.micro, color: t.dim, marginTop: 2 },
 });

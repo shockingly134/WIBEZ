@@ -4,7 +4,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { Button, Card, ErrorNotice, Loading, Screen } from "@/components/ui";
-import { space, t } from "@/components/theme";
+import { space, t, type } from "@/components/theme";
 
 export default function GroupSettingsScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -88,9 +88,9 @@ export default function GroupSettingsScreen() {
         <View style={{ gap: space.sm }}>
           <Button label="Members" variant="secondary"
                   onPress={() => router.push(`/groups/${id}/members`)} />
-          <Button label="Leave group" variant="ghost" onPress={confirmLeave} />
+          <Button label="Leave group" variant="danger" onPress={confirmLeave} />
           {g.my_role === "owner" && (
-            <Button label="Archive group" variant="ghost" onPress={confirmArchive} />
+            <Button label="Archive group" variant="danger" onPress={confirmArchive} />
           )}
         </View>
       </ScrollView>
@@ -100,8 +100,8 @@ export default function GroupSettingsScreen() {
 
 const styles = StyleSheet.create({
   content: { padding: space.lg, gap: space.lg },
-  heading: { color: t.text, fontSize: 24, fontWeight: "700" },
+  heading: { ...type.display, color: t.text },
   row: { flexDirection: "row", alignItems: "flex-start", gap: space.md },
-  label: { color: t.text, fontSize: 15 },
-  hint: { color: t.dim, fontSize: 12, marginTop: 4, lineHeight: 17 },
+  label: { ...type.bodyMed, color: t.text },
+  hint: { ...type.small, color: t.dim, marginTop: 5, lineHeight: 19 },
 });

@@ -4,7 +4,7 @@ import { router } from "expo-router";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { Button, Card, Screen } from "@/components/ui";
-import { radius, space, t } from "@/components/theme";
+import { radius, space, t, type } from "@/components/theme";
 import { sgDate } from "@/lib/format";
 
 const ACTIVITIES = ["badminton", "bowling", "karaoke", "dining", "bouldering", "futsal"];
@@ -144,32 +144,32 @@ export default function NewPostScreen() {
 
 const styles = StyleSheet.create({
   content: { padding: space.lg },
-  heading: { color: t.text, fontSize: 24, fontWeight: "700", marginBottom: space.lg },
+  heading: { ...type.display, color: t.text, marginBottom: space.lg },
   tabs: { flexDirection: "row", gap: space.sm },
   tab: {
-    flex: 1, paddingVertical: 10, borderRadius: radius.md,
-    borderWidth: 1, borderColor: t.border, alignItems: "center",
+    flex: 1, paddingVertical: 11, borderRadius: radius.md,
+    backgroundColor: t.surfaceAlt, alignItems: "center",
   },
-  tabOn: { backgroundColor: t.brand, borderColor: t.brand },
-  tabText: { color: t.muted, fontSize: 14 },
-  tabTextOn: { color: t.text, fontWeight: "600" },
-  hint: { color: t.dim, fontSize: 12, marginTop: space.sm, marginBottom: space.lg, lineHeight: 17 },
-  label: { color: t.muted, fontSize: 13, marginBottom: 8 },
+  tabOn: { backgroundColor: t.brand },
+  tabText: { ...type.smallMed, color: t.muted },
+  tabTextOn: { color: "#fff" },
+  hint: { ...type.micro, color: t.dim, letterSpacing: 0, marginTop: space.sm, marginBottom: space.lg, lineHeight: 17 },
+  label: { ...type.micro, color: t.dim, marginBottom: 8, textTransform: "uppercase" },
   input: {
-    backgroundColor: "#0B0B0D", borderWidth: 1, borderColor: t.border,
-    borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: 12,
-    color: t.text, fontSize: 15,
+    backgroundColor: t.surfaceAlt, borderRadius: radius.md,
+    paddingHorizontal: space.md, paddingVertical: 13,
+    ...type.body, color: t.text,
   },
   multiline: { minHeight: 88, textAlignVertical: "top" },
   readonly: { justifyContent: "center" },
-  readonlyText: { color: t.muted, fontSize: 15 },
+  readonlyText: { ...type.body, color: t.muted },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
   chip: {
-    paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999,
-    borderWidth: 1, borderColor: t.border,
+    paddingHorizontal: 13, paddingVertical: 8, borderRadius: 999,
+    backgroundColor: t.surfaceAlt,
   },
-  chipOn: { backgroundColor: t.brand, borderColor: t.brand },
-  chipText: { color: t.muted, fontSize: 13 },
-  chipTextOn: { color: t.text, fontWeight: "600" },
+  chipOn: { backgroundColor: t.brand },
+  chipText: { ...type.smallMed, color: t.muted },
+  chipTextOn: { color: "#fff" },
   inline: { flexDirection: "row", gap: space.md },
 });

@@ -19,8 +19,8 @@ export default function RootLayout() {
       <Stack
         screenOptions={{
           headerStyle: { backgroundColor: t.bg },
+          headerTitleStyle: { fontWeight: "700" },
           headerTintColor: t.text,
-          headerTitleStyle: { fontWeight: "600" },
           contentStyle: { backgroundColor: t.bg },
           headerShadowVisible: false,
         }}
@@ -28,6 +28,10 @@ export default function RootLayout() {
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="groups/new" options={{ title: "New group", presentation: "modal" }} />
         <Stack.Screen name="groups/[id]/index" options={{ title: "" }} />
+        <Stack.Screen
+          name="groups/[id]/chat"
+          options={{ title: "", headerBackTitle: "Back" }}
+        />
         <Stack.Screen name="groups/[id]/members" options={{ title: "Members" }} />
         <Stack.Screen name="groups/[id]/plan" options={{ title: "Plan something" }} />
         <Stack.Screen name="groups/[id]/settings" options={{ title: "Group settings" }} />

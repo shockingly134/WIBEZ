@@ -1,19 +1,25 @@
-import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
+import { LinearGradient } from "expo-linear-gradient";
+import { Ionicons } from "@expo/vector-icons";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { REQUEST_STATUS_COPY, money, sgDate } from "@/lib/format";
-import { Button, Card, ErrorNotice, Loading, Pill, Screen } from "@/components/ui";
-import { radius, space, t } from "@/components/theme";
+import {
+  Avatar, Button, Card, ErrorNotice, Loading, Pill, Screen, SectionLabel, Touchable,
+} from "@/components/ui";
+import { radius, space, t, type } from "@/components/theme";
 
-type Vote = { user_id: string; vote: string; display_name: string };
+type Vote = { user_id: string; vote: string; display_name: string; avatar_url?: string | null };
 type Quote = {
   venue_total_cents: number; platform_fee_cents: number;
   total_cents: number; per_head_cents: number; expires_at: string; status: string;
 } | null;
 
-const VOTE_TONE: Record<string, "good" | "warn" | "neutral"> = {
-  in: "good", maybe: "warn", out: "neutral",
+const VOTE = {
+  in:    { tone: "good" as const, icon: "checkmark" as const, label: "In" },
+  maybe: { tone: "warn" as const, icon: "help" as const, label: "Maybe" },
+  out:   { tone: "neutral" as const, icon: "close" as const, label: "Out" },
 };
 
 export default function RequestScreen() {
@@ -26,15 +32,19 @@ export default function RequestScreen() {
   const r = data!;
   const votes = (r.votes ?? []) as Vote[];
   const quote = r.quote as Quote;
-  const canVote = ["draft", "voting", "queued"].includes(r.status);
+  const myVote = votes.find((v) => v.user_id === (r as any).__me);
+  const canVote = ["draft", "voting", "queued", "info_needed"].includes(r.status);
   const canSubmit = ["draft", "voting"].includes(r.status);
+  const pct = Math.min(100, Math.round(
+    (r.headcount_confirmed / Math.max(1, r.headcount_requested)) * 100,
+  ));
 
   async function cast(vote: "in" | "out" | "maybe") {
     try {
       await api.vote(id!, vote);
       await reload();
     } catch (e) {
-      Alert.alert("Could not save your vote", e instanceof Error ? e.message : "Try again");
+      Alert.alert("Couldn't save your vote", e instanceof Error ? e.message : "Try again");
     }
   }
 
@@ -43,15 +53,11 @@ export default function RequestScreen() {
       const res = await api.submitRequest(id!);
       await reload();
       if (res.request.status === "self_serve") {
-        Alert.alert(
-          "All yours",
-          "Nothing to book here — settle a time between you and go. This one stays free.",
-        );
+        Alert.alert("All yours",
+          "Nothing to book here — settle a time between you and go. This one stays free.");
       } else if (res.request.status === "voting") {
-        Alert.alert(
-          "Not enough of you yet",
-          "Fewer than half the group has said they are in. Chase them and try again.",
-        );
+        Alert.alert("Not enough of you yet",
+          "Fewer than half the group has said they're in. Chase them and try again.");
       }
     } catch (e) {
       // The honest refusals — too_late and an unresolved report — arrive here.
@@ -64,7 +70,7 @@ export default function RequestScreen() {
       await api.acceptQuote(id!);
       await reload();
     } catch (e) {
-      Alert.alert("Could not accept", e instanceof Error ? e.message : "Try again");
+      Alert.alert("Couldn't accept", e instanceof Error ? e.message : "Try again");
     }
   }
 
@@ -73,38 +79,48 @@ export default function RequestScreen() {
       <ScrollView
         contentContainerStyle={styles.content}
         refreshControl={
-          <RefreshControl refreshing={loading} onRefresh={reload} tintColor={t.muted} />
+          <RefreshControl refreshing={loading} onRefresh={reload} tintColor={t.dim} />
         }
       >
         <View style={styles.head}>
-          <Text style={styles.title}>{r.title}</Text>
           <Pill label={REQUEST_STATUS_COPY[r.status] ?? r.status} tone="brand" />
+          <Text style={styles.title}>{r.title}</Text>
+          <Text style={styles.sub}>{r.activity_type}</Text>
         </View>
-        <Text style={styles.sub}>{r.activity_type}</Text>
 
         {r.decline_reason ? (
-          <Card style={{ borderColor: "rgba(248,113,113,0.35)" }}>
-            <Text style={styles.declineLabel}>Why we could not do this one</Text>
+          <Card tone="red" style={{ gap: 6 }}>
+            <Text style={styles.declineLabel}>Why we couldn&apos;t do this one</Text>
             <Text style={styles.decline}>{r.decline_reason}</Text>
           </Card>
         ) : null}
 
         {quote && ["quoted", "accepted", "booked"].includes(r.status) ? (
-          <Card style={{ gap: space.sm }}>
-            <Text style={styles.cardTitle}>The price</Text>
-            <View style={styles.line}>
-              <Text style={styles.lineLabel}>Venue</Text>
-              <Text style={styles.lineValue}>{money(quote.venue_total_cents)}</Text>
+          <LinearGradient
+            colors={[t.brandSoft, "rgba(201,24,74,0.06)"]}
+            style={styles.quote}
+          >
+            <SectionLabel>The price</SectionLabel>
+            <View style={styles.perHeadRow}>
+              <Text style={styles.perHead}>{money(quote.per_head_cents)}</Text>
+              <Text style={styles.perHeadLabel}>each</Text>
             </View>
-            <View style={styles.line}>
-              <Text style={styles.lineLabel}>WIBEZ fee</Text>
-              <Text style={styles.lineValue}>{money(quote.platform_fee_cents)}</Text>
+
+            <View style={styles.lines}>
+              <View style={styles.line}>
+                <Text style={styles.lineLabel}>Venue</Text>
+                <Text style={styles.lineValue}>{money(quote.venue_total_cents)}</Text>
+              </View>
+              <View style={styles.line}>
+                <Text style={styles.lineLabel}>WIBEZ fee</Text>
+                <Text style={styles.lineValue}>{money(quote.platform_fee_cents)}</Text>
+              </View>
+              <View style={[styles.line, styles.total]}>
+                <Text style={styles.totalLabel}>Total</Text>
+                <Text style={styles.totalValue}>{money(quote.total_cents)}</Text>
+              </View>
             </View>
-            <View style={[styles.line, styles.total]}>
-              <Text style={styles.totalLabel}>Total</Text>
-              <Text style={styles.totalValue}>{money(quote.total_cents)}</Text>
-            </View>
-            <Text style={styles.perHead}>{money(quote.per_head_cents)} each</Text>
+
             {r.status === "quoted" && (
               <>
                 <Text style={styles.expiry}>
@@ -113,26 +129,46 @@ export default function RequestScreen() {
                 <Button label="Accept and pay" onPress={acceptQuote} />
               </>
             )}
-          </Card>
+          </LinearGradient>
         ) : null}
 
         <Card style={{ gap: space.md }}>
-          <Text style={styles.cardTitle}>Who is in</Text>
-          <Text style={styles.count}>
-            {r.headcount_confirmed} of {r.headcount_requested}
-          </Text>
-          {votes.map((v) => (
-            <View key={v.user_id} style={styles.line}>
-              <Text style={styles.lineLabel}>{v.display_name}</Text>
-              <Pill label={v.vote} tone={VOTE_TONE[v.vote] ?? "neutral"} />
-            </View>
-          ))}
+          <View style={styles.cardHead}>
+            <SectionLabel>Who&apos;s in</SectionLabel>
+            <Text style={styles.count}>
+              {r.headcount_confirmed}<Text style={styles.countOf}> / {r.headcount_requested}</Text>
+            </Text>
+          </View>
+
+          <View style={styles.barTrack}>
+            <View style={[styles.barFill, { width: `${pct}%` }]} />
+          </View>
+
+          <View style={{ gap: space.sm, marginTop: space.xs }}>
+            {votes.map((v) => {
+              const info = VOTE[v.vote as keyof typeof VOTE] ?? VOTE.out;
+              return (
+                <View key={v.user_id} style={styles.voter}>
+                  <Avatar name={v.display_name} url={v.avatar_url} size={28} />
+                  <Text style={styles.voterName} numberOfLines={1}>{v.display_name}</Text>
+                  <Pill label={info.label} tone={info.tone} />
+                </View>
+              );
+            })}
+            {votes.length === 0 && (
+              <Text style={styles.quiet}>Nobody has said yet.</Text>
+            )}
+          </View>
+
           {canVote && (
             <View style={styles.voteRow}>
               {(["in", "maybe", "out"] as const).map((v) => (
-                <Pressable key={v} onPress={() => cast(v)} style={styles.voteButton}>
-                  <Text style={styles.voteText}>{v}</Text>
-                </Pressable>
+                <Touchable key={v} onPress={() => cast(v)} style={{ flex: 1 }} haptic="medium">
+                  <View style={styles.voteButton}>
+                    <Ionicons name={VOTE[v].icon} size={16} color={t.text} />
+                    <Text style={styles.voteText}>{VOTE[v].label}</Text>
+                  </View>
+                </Touchable>
               ))}
             </View>
           )}
@@ -140,44 +176,67 @@ export default function RequestScreen() {
 
         {r.preferred_windows.length > 0 && (
           <Card style={{ gap: space.sm }}>
-            <Text style={styles.cardTitle}>When</Text>
+            <SectionLabel>When</SectionLabel>
             {r.preferred_windows.map((w, i) => (
-              <Text key={i} style={styles.lineLabel}>{sgDate(w.start)}</Text>
+              <View key={i} style={styles.window}>
+                <Text style={styles.windowRank}>{i + 1}</Text>
+                <Text style={styles.windowText}>{sgDate(w.start)}</Text>
+              </View>
             ))}
           </Card>
         )}
 
-        {canSubmit && (
-          <Button label="Send it" onPress={send} />
-        )}
-        <Button label="Back to the group" variant="ghost"
-                onPress={() => router.push(`/groups/${r.group_id}`)} />
+        <View style={{ gap: space.sm }}>
+          {canSubmit && <Button label="Send it" onPress={send} />}
+          <Button label="Back to the group" variant="ghost"
+                  onPress={() => router.push(`/groups/${r.group_id}`)} />
+        </View>
       </ScrollView>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { padding: space.lg, gap: space.lg },
-  head: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm },
-  title: { color: t.text, fontSize: 22, fontWeight: "700", flex: 1 },
-  sub: { color: t.muted, fontSize: 14, marginTop: -space.md },
-  cardTitle: { color: t.text, fontSize: 15, fontWeight: "600" },
+  content: { padding: space.lg, gap: space.lg, paddingBottom: space.xxl },
+  head: { gap: space.sm },
+  title: { ...type.display, color: t.text },
+  sub: { ...type.small, color: t.dim, textTransform: "capitalize" },
+
+  quote: { borderRadius: radius.lg, padding: space.lg, gap: space.md },
+  perHeadRow: { flexDirection: "row", alignItems: "baseline", gap: 6 },
+  perHead: { fontSize: 40, fontWeight: "800", color: t.text, letterSpacing: -1.2 },
+  perHeadLabel: { ...type.small, color: t.muted },
+  lines: { gap: 7 },
   line: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  lineLabel: { color: t.muted, fontSize: 14 },
-  lineValue: { color: t.text, fontSize: 14 },
-  total: { borderTopWidth: 1, borderTopColor: t.border, paddingTop: space.sm, marginTop: 2 },
-  totalLabel: { color: t.text, fontSize: 15, fontWeight: "600" },
-  totalValue: { color: t.text, fontSize: 15, fontWeight: "700" },
-  perHead: { color: t.brand, fontSize: 14, fontWeight: "600" },
-  expiry: { color: t.dim, fontSize: 12, lineHeight: 17 },
-  count: { color: t.text, fontSize: 20, fontWeight: "700" },
-  voteRow: { flexDirection: "row", gap: space.sm, marginTop: space.sm },
+  lineLabel: { ...type.small, color: t.muted },
+  lineValue: { ...type.small, color: t.text },
+  total: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.border,
+           paddingTop: 8, marginTop: 2 },
+  totalLabel: { ...type.bodyMed, color: t.text },
+  totalValue: { ...type.bodyMed, color: t.text },
+  expiry: { ...type.micro, color: t.dim, lineHeight: 16 },
+
+  cardHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  count: { ...type.title, color: t.text },
+  countOf: { ...type.small, color: t.dim, fontWeight: "400" },
+  barTrack: { height: 6, borderRadius: 999, backgroundColor: t.surfaceAlt, overflow: "hidden" },
+  barFill: { height: "100%", backgroundColor: t.brand, borderRadius: 999 },
+
+  voter: { flexDirection: "row", alignItems: "center", gap: space.md },
+  voterName: { ...type.small, color: t.text, flex: 1 },
+  quiet: { ...type.small, color: t.dim },
+
+  voteRow: { flexDirection: "row", gap: space.sm, marginTop: space.xs },
   voteButton: {
-    flex: 1, paddingVertical: 10, borderRadius: radius.md,
-    borderWidth: 1, borderColor: t.border, alignItems: "center",
+    flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6,
+    paddingVertical: 11, borderRadius: radius.md, backgroundColor: t.surfaceAlt,
   },
-  voteText: { color: t.text, fontSize: 14, textTransform: "capitalize" },
-  declineLabel: { color: t.red, fontSize: 12, marginBottom: 6 },
-  decline: { color: t.text, fontSize: 14, lineHeight: 20 },
+  voteText: { ...type.smallMed, color: t.text },
+
+  window: { flexDirection: "row", alignItems: "center", gap: space.md },
+  windowRank: { ...type.micro, color: t.brand, width: 14 },
+  windowText: { ...type.small, color: t.text },
+
+  declineLabel: { ...type.micro, color: t.red },
+  decline: { ...type.small, color: t.text, lineHeight: 20 },
 });

@@ -7,6 +7,7 @@ export * from "./dev-auth";
 export * from "./priority";
 export * from "./receipt";
 export * from "./wibez";
+export * from "./chat";
 export * from "./client";
 export * from "./text";
 export * from "./types";

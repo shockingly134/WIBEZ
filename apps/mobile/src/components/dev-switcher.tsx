@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
 import { DEV_AUTH_ENABLED, api, currentDevUser, setDevUser } from "@/lib/session";
-import { Card } from "./ui";
-import { space, t } from "./theme";
+import { Avatar, Card } from "./ui";
+import { space, t, type } from "./theme";
 
 type SeededUser = { id: string; display_name: string; wibez_score: number };
 
@@ -36,7 +36,7 @@ export function DevAccountSwitcher() {
   if (!DEV_AUTH_ENABLED) return null;
 
   return (
-    <Card style={{ gap: space.md, borderColor: t.amber }}>
+    <Card tone="amber" style={{ gap: space.md }}>
       <Text style={styles.title}>Dev: become someone else</Text>
       <Text style={styles.body}>
         Development builds only. Never present in a release build.
@@ -51,9 +51,12 @@ export function DevAccountSwitcher() {
           }}
           style={styles.row}
         >
-          <Text style={[styles.rowText, current === u.id && { color: t.amber }]}>
-            {u.display_name}
-          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flex: 1 }}>
+            <Avatar name={u.display_name} size={26} />
+            <Text style={[styles.rowText, current === u.id && { color: t.amber }]}>
+              {u.display_name}
+            </Text>
+          </View>
           <Text style={styles.meta}>Wibez {u.wibez_score}</Text>
         </Pressable>
       ))}
@@ -67,9 +70,9 @@ export function DevAccountSwitcher() {
 }
 
 const styles = StyleSheet.create({
-  title: { color: t.amber, fontSize: 14, fontWeight: "700" },
-  body: { color: t.muted, fontSize: 13, lineHeight: 18 },
+  title: { ...type.bodyMed, color: t.amber },
+  body: { ...type.small, color: t.muted, lineHeight: 19 },
   row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  rowText: { color: t.text, fontSize: 14 },
-  meta: { color: t.dim, fontSize: 12 },
+  rowText: { ...type.small, color: t.text },
+  meta: { ...type.micro, color: t.dim },
 });

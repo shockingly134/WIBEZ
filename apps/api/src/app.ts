@@ -11,6 +11,7 @@ import { adminRoutes } from "./routes/admin";
 import { safetyRoutes } from "./routes/safety";
 import { profileRoutes } from "./routes/profile";
 import { feedRoutes } from "./routes/feed";
+import { chatRoutes } from "./routes/chat";
 
 export function createApp() {
   const app = new Hono();
@@ -50,6 +51,7 @@ export function createApp() {
   app.route("/", safetyRoutes);
   app.route("/", profileRoutes);
   app.route("/", feedRoutes);
+  app.route("/", chatRoutes);
   app.route("/admin", adminRoutes);
 
   /** Every thrown HttpError becomes `{ error: { code, message } }`. */

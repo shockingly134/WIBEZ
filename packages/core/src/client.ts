@@ -9,6 +9,7 @@ import type { Group } from "./schemas/group";
 import type { GroupMember } from "./schemas/group-member";
 import type { ActivityRequest, CreateActivityRequest, Vote } from "./schemas/activity-request";
 import type { PrivateUser, RegisterUser, UserRole } from "./schemas/user";
+import type { ChatMessage } from "./chat";
 
 export type ApiEnvelope<T> =
   | { data: T; error?: never }
@@ -235,6 +236,19 @@ export function createClient(opts: ClientOptions) {
       request<{ status: null }>("DELETE", `/posts/${id}/interest`),
     convertEvent: (id: string) =>
       request<{ group: Group; member_count: number }>("POST", `/posts/${id}/convert`),
+
+    // ── chat ──────────────────────────────────────────────────────────────
+    // Firestore owns messages in production; these hit the development
+    // transport and are only reachable while dev auth is on.
+    messages: (groupId: string, opts: { before?: string; limit?: number } = {}) => {
+      const q = new URLSearchParams();
+      for (const [k, v] of Object.entries(opts)) if (v !== undefined) q.set(k, String(v));
+      const query = q.toString();
+      return request<ChatMessage[]>(
+        "GET", `/groups/${groupId}/messages${query ? `?${query}` : ""}`);
+    },
+    sendMessage: (groupId: string, body: string) =>
+      request<ChatMessage>("POST", `/groups/${groupId}/messages`, { body }),
 
     // ── the console ───────────────────────────────────────────────────────
     admin: {

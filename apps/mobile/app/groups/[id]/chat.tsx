@@ -1,0 +1,333 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable,
+  StyleSheet, Text, TextInput, View,
+} from "react-native";
+import { Stack, router, useLocalSearchParams } from "expo-router";
+import { LinearGradient } from "expo-linear-gradient";
+import { Ionicons } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
+import { dayLabel, groupMessages, type ChatMessage } from "@wibez/core";
+import { api } from "@/lib/session";
+import { chat } from "@/lib/chat";
+import { useApi } from "@/lib/use-api";
+import { Avatar, Empty, Loading, Screen } from "@/components/ui";
+import { radius, space, t, type } from "@/components/theme";
+
+type Row = ReturnType<typeof groupMessages>[number] & { pending?: boolean; failed?: boolean };
+
+const clock = (iso: string) =>
+  new Date(iso).toLocaleTimeString("en-SG", {
+    hour: "numeric", minute: "2-digit", timeZone: "Asia/Singapore",
+  });
+
+/** A centred note. Joins, status changes — things that are not anyone's words. */
+function SystemNote({ body }: { body: string }) {
+  return (
+    <View style={styles.systemWrap}>
+      <Text style={styles.systemText}>{body}</Text>
+    </View>
+  );
+}
+
+function DayDivider({ label }: { label: string }) {
+  return (
+    <View style={styles.dayWrap}>
+      <Text style={styles.dayText}>{label}</Text>
+    </View>
+  );
+}
+
+function Bubble({ row, mine }: { row: Row; mine: boolean }) {
+  const { message, firstOfBurst, lastOfBurst } = row;
+  const isHost = message.kind === "host";
+
+  /** Square off the corner that faces the previous bubble in a burst. */
+  const corners = mine
+    ? { borderBottomRightRadius: lastOfBurst ? radius.lg : 6,
+        borderTopRightRadius: firstOfBurst ? radius.lg : 6 }
+    : { borderBottomLeftRadius: lastOfBurst ? radius.lg : 6,
+        borderTopLeftRadius: firstOfBurst ? radius.lg : 6 };
+
+  const meta = (
+    <View style={styles.metaRow}>
+      <Text style={[styles.time, mine && { color: "rgba(255,255,255,0.72)" }]}>
+        {clock(message.created_at)}
+      </Text>
+      {mine && (
+        <Ionicons
+          name={row.pending ? "time-outline" : row.failed ? "alert-circle" : "checkmark-done"}
+          size={13}
+          color={row.failed ? t.red : "rgba(255,255,255,0.72)"}
+        />
+      )}
+    </View>
+  );
+
+  return (
+    <View style={[
+      styles.bubbleRow,
+      mine ? { justifyContent: "flex-end" } : { justifyContent: "flex-start" },
+      { marginTop: firstOfBurst ? space.md : 2 },
+    ]}>
+      {!mine && (
+        <View style={styles.gutter}>
+          {lastOfBurst && (
+            <Avatar name={message.author_name} url={message.avatar_url} size={28} />
+          )}
+        </View>
+      )}
+
+      <View style={{ maxWidth: "76%" }}>
+        {!mine && firstOfBurst && (
+          <Text style={[styles.author, isHost && { color: t.brand }]}>
+            {isHost ? `${message.author_name} · host` : message.author_name}
+          </Text>
+        )}
+
+        {mine ? (
+          <LinearGradient
+            colors={[t.brand, t.brandDeep]}
+            start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+            style={[styles.bubble, corners, row.pending && { opacity: 0.6 }]}
+          >
+            <Text style={styles.bodyMine}>{message.body}</Text>
+            {meta}
+          </LinearGradient>
+        ) : (
+          <View style={[
+            styles.bubble,
+            corners,
+            { backgroundColor: isHost ? t.brandSoft : t.surface },
+          ]}>
+            <Text style={styles.body}>{message.body}</Text>
+            {meta}
+          </View>
+        )}
+      </View>
+    </View>
+  );
+}
+
+export default function ChatScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const group = useApi(() => api.getGroup(id!), [id]);
+  const me = useApi(() => api.me(), []);
+
+  const [messages, setMessages] = useState<ChatMessage[] | null>(null);
+  const [pending, setPending] = useState<ChatMessage[]>([]);
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const listRef = useRef<FlatList<Row>>(null);
+
+  useEffect(() => {
+    if (!id) return;
+    return chat.subscribe(id, (next) => {
+      setMessages(next);
+      // Anything the server has confirmed is no longer pending.
+      setPending((p) => p.filter((m) => !next.some((n) => n.body === m.body
+        && n.author_id === m.author_id)));
+    });
+  }, [id]);
+
+  const send = useCallback(async () => {
+    const body = draft.trim();
+    if (body.length === 0 || !id || !me.data) return;
+
+    const optimistic: ChatMessage = {
+      id: `pending-${Date.now()}`,
+      thread_id: "",
+      author_id: me.data.id,
+      author_name: me.data.display_name,
+      avatar_url: me.data.avatar_url,
+      body,
+      kind: "text",
+      meta: {},
+      created_at: new Date().toISOString(),
+    };
+
+    setDraft("");
+    setPending((p) => [...p, optimistic]);
+    setSending(true);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+
+    try {
+      const saved = await chat.send(id, body);
+      setMessages((m) => [...(m ?? []), saved]);
+      setPending((p) => p.filter((x) => x.id !== optimistic.id));
+      setError(null);
+    } catch (e) {
+      setPending((p) => p.filter((x) => x.id !== optimistic.id));
+      setDraft(body);
+      setError(e instanceof Error ? e.message : "Could not send that");
+    } finally {
+      setSending(false);
+    }
+  }, [draft, id, me.data]);
+
+  if (!messages || !me.data) return <Screen><Loading /></Screen>;
+
+  const all = [...messages, ...pending];
+  const rows: Row[] = groupMessages(all).map((r) => ({
+    ...r,
+    pending: pending.some((p) => p.id === r.message.id),
+  }));
+
+  return (
+    <Screen>
+      {/* The group is the title, and tapping it goes back to the group — the
+          convention every chat app already taught people. */}
+      <Stack.Screen
+        options={{
+          headerTitle: () => (
+            <Pressable
+              onPress={() => router.push(`/groups/${id}`)}
+              style={styles.headerTitle}
+            >
+              <Avatar name={group.data?.name ?? "Group"} url={group.data?.avatar_url} size={32} />
+              <View>
+                <Text style={styles.headerName} numberOfLines={1}>
+                  {group.data?.name ?? ""}
+                </Text>
+                <Text style={styles.headerMeta}>
+                  {group.data?.member_count ?? 0} members
+                </Text>
+              </View>
+            </Pressable>
+          ),
+        }}
+      />
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        keyboardVerticalOffset={92}
+      >
+        <FlatList
+          ref={listRef}
+          data={rows}
+          keyExtractor={(r) => r.message.id}
+          contentContainerStyle={styles.list}
+          onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
+          ListHeaderComponent={
+            <View style={styles.intro}>
+              <Avatar name={group.data?.name ?? "Group"} size={56} />
+              <Text style={styles.introTitle}>{group.data?.name ?? ""}</Text>
+              <Text style={styles.introBody}>
+                This is the start of the group. Decide what you want to do — if it needs
+                booking, say so and it goes in the queue.
+              </Text>
+            </View>
+          }
+          ListEmptyComponent={
+            <Empty
+              emoji="👋"
+              title="Nobody has said anything yet"
+              body="Someone has to go first. It may as well be you."
+            />
+          }
+          renderItem={({ item }) => (
+            <>
+              {item.dayBreak && <DayDivider label={dayLabel(item.message.created_at)} />}
+              {item.message.kind === "system"
+                ? <SystemNote body={item.message.body} />
+                : <Bubble row={item} mine={item.message.author_id === me.data!.id} />}
+            </>
+          )}
+        />
+
+        {error && (
+          <Pressable onPress={() => setError(null)} style={styles.errorBar}>
+            <Text style={styles.errorText}>{error}</Text>
+          </Pressable>
+        )}
+
+        <View style={styles.composer}>
+          <Pressable
+            style={styles.plan}
+            onPress={() => router.push(`/groups/${id}/plan`)}
+            hitSlop={6}
+          >
+            <Ionicons name="add" size={22} color={t.muted} />
+          </Pressable>
+
+          <TextInput
+            value={draft}
+            onChangeText={setDraft}
+            placeholder="Message"
+            placeholderTextColor={t.dim}
+            style={styles.input}
+            multiline
+            maxLength={4000}
+          />
+
+          <Pressable
+            onPress={send}
+            disabled={draft.trim().length === 0 || sending}
+            style={[styles.send, draft.trim().length === 0 && { opacity: 0.35 }]}
+            hitSlop={6}
+          >
+            {sending
+              ? <ActivityIndicator size="small" color="#fff" />
+              : <Ionicons name="arrow-up" size={20} color="#fff" />}
+          </Pressable>
+        </View>
+      </KeyboardAvoidingView>
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  headerTitle: { flexDirection: "row", alignItems: "center", gap: space.sm },
+  headerName: { ...type.bodyMed, color: t.text, maxWidth: 190 },
+  headerMeta: { fontSize: 11, color: t.dim, marginTop: 1 },
+
+  list: { paddingHorizontal: space.md, paddingVertical: space.lg, flexGrow: 1 },
+
+  intro: { alignItems: "center", paddingHorizontal: space.xl, paddingBottom: space.xxl, gap: space.sm },
+  introTitle: { ...type.title, color: t.text, marginTop: space.sm },
+  introBody: { ...type.small, color: t.dim, textAlign: "center", lineHeight: 19 },
+
+  dayWrap: { alignItems: "center", marginVertical: space.lg },
+  dayText: {
+    ...type.micro, color: t.dim, backgroundColor: t.surface,
+    paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.pill, overflow: "hidden",
+  },
+
+  systemWrap: { alignItems: "center", marginVertical: space.sm },
+  systemText: { ...type.small, color: t.dim, textAlign: "center", paddingHorizontal: space.xl },
+
+  bubbleRow: { flexDirection: "row", alignItems: "flex-end", gap: space.sm },
+  gutter: { width: 28 },
+  author: { ...type.micro, color: t.muted, marginBottom: 4, marginLeft: 2 },
+  bubble: { borderRadius: radius.lg, paddingHorizontal: 13, paddingVertical: 9 },
+  body: { ...type.body, color: t.text, lineHeight: 21 },
+  bodyMine: { ...type.body, color: "#fff", lineHeight: 21 },
+  metaRow: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end",
+             gap: 4, marginTop: 3 },
+  time: { fontSize: 10, color: t.dim },
+
+  errorBar: { backgroundColor: t.redSoft, paddingVertical: space.sm, paddingHorizontal: space.lg },
+  errorText: { ...type.small, color: t.red, textAlign: "center" },
+
+  composer: {
+    flexDirection: "row", alignItems: "flex-end", gap: space.sm,
+    paddingHorizontal: space.md, paddingTop: space.sm, paddingBottom: space.lg,
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.border,
+    backgroundColor: t.bg,
+  },
+  plan: {
+    width: 38, height: 38, borderRadius: 19, backgroundColor: t.surfaceAlt,
+    alignItems: "center", justifyContent: "center",
+  },
+  input: {
+    flex: 1, minHeight: 38, maxHeight: 130,
+    backgroundColor: t.surfaceAlt, borderRadius: radius.lg,
+    paddingHorizontal: 14, paddingTop: 9, paddingBottom: 9,
+    ...type.body, color: t.text,
+  },
+  send: {
+    width: 38, height: 38, borderRadius: 19, backgroundColor: t.brand,
+    alignItems: "center", justifyContent: "center",
+  },
+});

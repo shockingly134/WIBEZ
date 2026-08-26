@@ -1,58 +1,249 @@
 import type { ReactNode } from "react";
+import { useEffect, useRef } from "react";
 import {
-  ActivityIndicator, Pressable, StyleSheet, Text, View, type ViewStyle,
+  ActivityIndicator, Animated, Easing, Image, Pressable, StyleSheet,
+  Text, View, type ViewStyle,
 } from "react-native";
-import { radius, space, t } from "./theme";
+import { LinearGradient } from "expo-linear-gradient";
+import * as Haptics from "expo-haptics";
+import { avatarGradient, initials, radius, space, t, type } from "./theme";
 
 export function Screen({ children }: { children: ReactNode }) {
   return <View style={styles.screen}>{children}</View>;
 }
 
-export function Card({ children, style }: { children: ReactNode; style?: ViewStyle }) {
-  return <View style={[styles.card, style]}>{children}</View>;
+/**
+ * The default container. No border by default — spacing and the surface step do
+ * the separating. `outlined` exists for the rare case where a hairline is
+ * genuinely doing a job.
+ */
+export function Card({
+  children, style, outlined, tone,
+}: {
+  children: ReactNode; style?: ViewStyle; outlined?: boolean;
+  tone?: "brand" | "amber" | "green" | "red";
+}) {
+  const toneBg = tone && { brand: t.brandSoft, amber: t.amberSoft,
+                           green: t.greenSoft, red: t.redSoft }[tone];
+  return (
+    <View style={[
+      styles.card,
+      outlined && { borderWidth: StyleSheet.hairlineWidth, borderColor: t.border },
+      toneBg ? { backgroundColor: toneBg } : null,
+      style,
+    ]}>
+      {children}
+    </View>
+  );
 }
 
-export function Button({
-  label, onPress, variant = "primary", disabled,
+/** A press that acknowledges itself. Scale plus a light tap, nothing more. */
+export function Touchable({
+  children, onPress, style, haptic = "light", disabled,
 }: {
-  label: string;
-  onPress: () => void;
-  variant?: "primary" | "secondary" | "ghost";
-  disabled?: boolean;
+  children: ReactNode; onPress: () => void; style?: ViewStyle;
+  haptic?: "light" | "medium" | "none"; disabled?: boolean;
 }) {
+  const scale = useRef(new Animated.Value(1)).current;
+
+  const spring = (to: number) =>
+    Animated.spring(scale, { toValue: to, useNativeDriver: true, speed: 40, bounciness: 4 }).start();
+
   return (
     <Pressable
-      onPress={onPress}
       disabled={disabled}
-      style={({ pressed }) => [
-        styles.button,
-        variant === "primary" && styles.buttonPrimary,
-        variant === "secondary" && styles.buttonSecondary,
-        variant === "ghost" && styles.buttonGhost,
-        (pressed || disabled) && { opacity: disabled ? 0.4 : 0.7 },
-      ]}
+      onPressIn={() => spring(0.975)}
+      onPressOut={() => spring(1)}
+      onPress={() => {
+        if (haptic !== "none") {
+          void Haptics.impactAsync(
+            haptic === "medium"
+              ? Haptics.ImpactFeedbackStyle.Medium
+              : Haptics.ImpactFeedbackStyle.Light,
+          ).catch(() => undefined);
+        }
+        onPress();
+      }}
     >
-      <Text style={[styles.buttonLabel, variant === "ghost" && { color: t.brand }]}>
-        {label}
-      </Text>
+      <Animated.View style={[{ transform: [{ scale }] }, disabled && { opacity: 0.5 }, style]}>
+        {children}
+      </Animated.View>
     </Pressable>
   );
 }
 
-export function Pill({ label, tone = "neutral" }: {
-  label: string;
-  tone?: "neutral" | "brand" | "good" | "warn" | "bad";
+export function Button({
+  label, onPress, variant = "primary", disabled, icon, full = true,
+}: {
+  label: string; onPress: () => void;
+  variant?: "primary" | "secondary" | "ghost" | "danger";
+  disabled?: boolean; icon?: ReactNode; full?: boolean;
 }) {
-  const tones = {
-    neutral: { bg: "#1F1F23", fg: t.muted },
-    brand:   { bg: "rgba(255,77,109,0.15)", fg: t.brand },
-    good:    { bg: "rgba(52,211,153,0.15)", fg: t.green },
-    warn:    { bg: "rgba(255,183,3,0.15)", fg: t.amber },
-    bad:     { bg: "rgba(248,113,113,0.15)", fg: t.red },
-  }[tone];
+  const body = (
+    <View style={[styles.buttonInner, !full && { alignSelf: "flex-start" }]}>
+      {icon}
+      <Text style={[
+        styles.buttonLabel,
+        variant === "ghost" && { color: t.muted },
+        variant === "danger" && { color: t.red },
+      ]}>
+        {label}
+      </Text>
+    </View>
+  );
+
+  if (variant === "primary") {
+    return (
+      <Touchable onPress={onPress} disabled={disabled} haptic="medium">
+        <LinearGradient
+          colors={[t.brand, t.brandDeep]}
+          start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+          style={styles.button}
+        >
+          {body}
+        </LinearGradient>
+      </Touchable>
+    );
+  }
+
   return (
-    <View style={[styles.pill, { backgroundColor: tones.bg }]}>
-      <Text style={[styles.pillLabel, { color: tones.fg }]}>{label}</Text>
+    <Touchable onPress={onPress} disabled={disabled}>
+      <View style={[
+        styles.button,
+        variant === "secondary" && { backgroundColor: t.surfaceAlt },
+        (variant === "ghost" || variant === "danger") && styles.buttonBare,
+      ]}>
+        {body}
+      </View>
+    </Touchable>
+  );
+}
+
+export function Pill({ label, tone = "neutral", solid }: {
+  label: string;
+  tone?: "neutral" | "brand" | "good" | "warn" | "bad" | "info";
+  solid?: boolean;
+}) {
+  const map = {
+    neutral: [t.surfaceAlt, t.muted],
+    brand:   [t.brandSoft, t.brand],
+    good:    [t.greenSoft, t.green],
+    warn:    [t.amberSoft, t.amber],
+    bad:     [t.redSoft, t.red],
+    info:    [t.blueSoft, t.blue],
+  }[tone] as [string, string];
+
+  return (
+    <View style={[
+      styles.pill,
+      { backgroundColor: solid ? map[1] : map[0] },
+    ]}>
+      <Text style={[styles.pillLabel, { color: solid ? t.bg : map[1] }]}>{label}</Text>
+    </View>
+  );
+}
+
+export function SectionLabel({ children }: { children: ReactNode }) {
+  return <Text style={styles.sectionLabel}>{children}</Text>;
+}
+
+/**
+ * Avatars are gradient-filled and derived from the name, so a person is
+ * recognisable at a glance in a member strip without any uploaded image.
+ */
+export function Avatar({ name, url, size = 44, ring }: {
+  name: string; url?: string | null; size?: number; ring?: boolean;
+}) {
+  const box = {
+    width: size, height: size, borderRadius: size / 2,
+    ...(ring ? { borderWidth: 2, borderColor: t.bg } : null),
+  };
+
+  if (url) {
+    return <Image source={{ uri: url }} style={[{ overflow: "hidden" as const }, box]} />;
+  }
+
+  return (
+    <LinearGradient
+      colors={[...avatarGradient(name)]}
+      start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+      style={[styles.avatar, box]}
+    >
+      <Text style={{
+        color: "#fff", fontWeight: "700",
+        fontSize: size * 0.36, letterSpacing: 0.2,
+      }}>
+        {initials(name)}
+      </Text>
+    </LinearGradient>
+  );
+}
+
+/** Overlapping avatars, the way every group app shows a membership at a glance. */
+export function AvatarStack({ people, max = 5, size = 32 }: {
+  people: { id: string; display_name: string; avatar_url?: string | null }[];
+  max?: number; size?: number;
+}) {
+  const shown = people.slice(0, max);
+  const rest = people.length - shown.length;
+  return (
+    <View style={styles.stack}>
+      {shown.map((p, i) => (
+        <View key={p.id} style={{ marginLeft: i === 0 ? 0 : -size * 0.22, zIndex: max - i }}>
+          <Avatar name={p.display_name} url={p.avatar_url} size={size} ring />
+        </View>
+      ))}
+      {rest > 0 && (
+        <View style={[
+          styles.stackRest,
+          { width: size, height: size, borderRadius: size / 2, marginLeft: -size * 0.22 },
+        ]}>
+          <Text style={styles.stackRestText}>+{rest}</Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** A skeleton beats a spinner: it says what is about to appear. */
+export function Skeleton({ height = 16, width = "100%", radius: r = radius.sm, style }: {
+  height?: number; width?: number | `${number}%`; radius?: number; style?: ViewStyle;
+}) {
+  const pulse = useRef(new Animated.Value(0.4)).current;
+  useEffect(() => {
+    const loop = Animated.loop(Animated.sequence([
+      Animated.timing(pulse, { toValue: 0.9, duration: 800, useNativeDriver: true,
+                               easing: Easing.inOut(Easing.quad) }),
+      Animated.timing(pulse, { toValue: 0.4, duration: 800, useNativeDriver: true,
+                               easing: Easing.inOut(Easing.quad) }),
+    ]));
+    loop.start();
+    return () => loop.stop();
+  }, [pulse]);
+
+  return (
+    <Animated.View style={[
+      { height, width, borderRadius: r, backgroundColor: t.surfaceAlt, opacity: pulse },
+      style,
+    ]} />
+  );
+}
+
+export function ListSkeleton({ rows = 3 }: { rows?: number }) {
+  return (
+    <View style={{ padding: space.lg, gap: space.md }}>
+      {Array.from({ length: rows }, (_, i) => (
+        <View key={i} style={styles.card}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
+            <Skeleton height={44} width={44} radius={22} />
+            <View style={{ flex: 1, gap: 8 }}>
+              <Skeleton height={14} width="55%" />
+              <Skeleton height={11} width="35%" />
+            </View>
+          </View>
+          <Skeleton height={12} width="80%" style={{ marginTop: space.md }} />
+        </View>
+      ))}
     </View>
   );
 }
@@ -65,15 +256,16 @@ export function Loading() {
   );
 }
 
-/**
- * Empty states carry the product's voice — an empty screen is where a new user
- * decides whether this thing is for them.
- */
-export function Empty({ title, body, action }: {
-  title: string; body: string; action?: ReactNode;
+export function Empty({ emoji, title, body, action }: {
+  emoji?: string; title: string; body: string; action?: ReactNode;
 }) {
   return (
     <View style={styles.centre}>
+      {emoji ? (
+        <View style={styles.emptyBadge}>
+          <Text style={{ fontSize: 30 }}>{emoji}</Text>
+        </View>
+      ) : null}
       <Text style={styles.emptyTitle}>{title}</Text>
       <Text style={styles.emptyBody}>{body}</Text>
       {action ? <View style={{ marginTop: space.xl, alignSelf: "stretch" }}>{action}</View> : null}
@@ -84,46 +276,73 @@ export function Empty({ title, body, action }: {
 export function ErrorNotice({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
     <View style={styles.error}>
+      <Text style={styles.errorTitle}>That didn&apos;t work</Text>
       <Text style={styles.errorText}>{message}</Text>
-      {onRetry ? <Button label="Try again" variant="secondary" onPress={onRetry} /> : null}
+      {onRetry ? (
+        <View style={{ marginTop: space.md }}>
+          <Button label="Try again" variant="secondary" onPress={onRetry} />
+        </View>
+      ) : null}
     </View>
   );
 }
 
-export function Avatar({ name, size = 40 }: { name: string; size?: number }) {
-  const initials = name.split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+/** Fades and lifts children in on mount. Staggered by index in a list. */
+export function FadeIn({ children, delay = 0, style }: {
+  children: ReactNode; delay?: number; style?: ViewStyle;
+}) {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(v, {
+      toValue: 1, duration: 320, delay, useNativeDriver: true,
+      easing: Easing.out(Easing.cubic),
+    }).start();
+  }, [v, delay]);
+
   return (
-    <View style={[styles.avatar, { width: size, height: size, borderRadius: size / 2 }]}>
-      <Text style={[styles.avatarText, { fontSize: size * 0.36 }]}>{initials}</Text>
-    </View>
+    <Animated.View style={[
+      { opacity: v, transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }] },
+      style,
+    ]}>
+      {children}
+    </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: t.bg },
-  card: {
-    backgroundColor: t.surface, borderRadius: radius.lg,
-    borderWidth: 1, borderColor: t.border, padding: space.lg,
+  card: { backgroundColor: t.surface, borderRadius: radius.lg, padding: space.lg },
+
+  button: { borderRadius: radius.md, paddingVertical: 15, paddingHorizontal: space.lg },
+  buttonBare: { backgroundColor: "transparent", paddingVertical: 11 },
+  buttonInner: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm },
+  buttonLabel: { ...type.bodyMed, color: t.text },
+
+  pill: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: radius.pill, alignSelf: "flex-start" },
+  pillLabel: { ...type.micro },
+
+  sectionLabel: { ...type.label, color: t.dim, textTransform: "uppercase" },
+
+  avatar: { alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  stack: { flexDirection: "row", alignItems: "center" },
+  stackRest: {
+    backgroundColor: t.surfaceAlt, alignItems: "center", justifyContent: "center",
+    borderWidth: 2, borderColor: t.bg,
   },
-  button: {
-    paddingVertical: 14, paddingHorizontal: space.lg,
-    borderRadius: radius.md, alignItems: "center",
-  },
-  buttonPrimary:   { backgroundColor: t.brand },
-  buttonSecondary: { backgroundColor: "#1F1F23" },
-  buttonGhost:     { backgroundColor: "transparent", paddingVertical: 10 },
-  buttonLabel:     { color: t.text, fontWeight: "600", fontSize: 15 },
-  pill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, alignSelf: "flex-start" },
-  pillLabel: { fontSize: 11, fontWeight: "600" },
+  stackRestText: { ...type.micro, color: t.muted },
+
   centre: { flex: 1, alignItems: "center", justifyContent: "center", padding: space.xl },
-  emptyTitle: { color: t.text, fontSize: 17, fontWeight: "600", marginBottom: 6 },
-  emptyBody: { color: t.muted, fontSize: 14, textAlign: "center", lineHeight: 20 },
-  error: {
-    margin: space.lg, padding: space.lg, borderRadius: radius.md,
-    borderWidth: 1, borderColor: "rgba(248,113,113,0.35)",
-    backgroundColor: "rgba(248,113,113,0.08)", gap: space.md,
+  emptyBadge: {
+    width: 64, height: 64, borderRadius: 32, backgroundColor: t.surface,
+    alignItems: "center", justifyContent: "center", marginBottom: space.lg,
   },
-  errorText: { color: t.red, fontSize: 14 },
-  avatar: { backgroundColor: "#26262B", alignItems: "center", justifyContent: "center" },
-  avatarText: { color: t.muted, fontWeight: "600" },
+  emptyTitle: { ...type.heading, color: t.text, marginBottom: 6, textAlign: "center" },
+  emptyBody: { ...type.body, color: t.muted, textAlign: "center", lineHeight: 21, maxWidth: 300 },
+
+  error: {
+    margin: space.lg, padding: space.lg, borderRadius: radius.lg,
+    backgroundColor: t.redSoft,
+  },
+  errorTitle: { ...type.bodyMed, color: t.red, marginBottom: 4 },
+  errorText: { ...type.small, color: t.muted, lineHeight: 19 },
 });

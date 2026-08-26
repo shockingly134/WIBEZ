@@ -5,7 +5,7 @@ import {
 import { router, useLocalSearchParams } from "expo-router";
 import { api } from "@/lib/session";
 import { Button, Card, Screen } from "@/components/ui";
-import { radius, space, t } from "@/components/theme";
+import { radius, space, t, type } from "@/components/theme";
 import { sgDate } from "@/lib/format";
 
 /**
@@ -178,32 +178,32 @@ export default function PlanScreen() {
 
 const styles = StyleSheet.create({
   content: { padding: space.lg },
-  heading: { color: t.text, fontSize: 24, fontWeight: "700", marginBottom: space.lg },
-  label: { color: t.muted, fontSize: 13, marginBottom: 8 },
-  hint: { color: t.dim, fontSize: 12, marginTop: 6, lineHeight: 17 },
+  heading: { ...type.display, color: t.text, marginBottom: space.lg },
+  label: { ...type.micro, color: t.dim, marginBottom: 8, textTransform: "uppercase" },
+  hint: { ...type.micro, color: t.dim, marginTop: 7, letterSpacing: 0, lineHeight: 17 },
   input: {
-    backgroundColor: "#0B0B0D", borderWidth: 1, borderColor: t.border,
-    borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: 12,
-    color: t.text, fontSize: 15,
+    backgroundColor: t.surfaceAlt, borderRadius: radius.md,
+    paddingHorizontal: space.md, paddingVertical: 13,
+    ...type.body, color: t.text,
   },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
   chip: {
-    paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999,
-    borderWidth: 1, borderColor: t.border,
+    paddingHorizontal: 13, paddingVertical: 8, borderRadius: 999,
+    backgroundColor: t.surfaceAlt,
   },
-  chipOn: { backgroundColor: t.brand, borderColor: t.brand },
-  chipText: { color: t.muted, fontSize: 13 },
-  chipTextOn: { color: t.text, fontWeight: "600" },
+  chipOn: { backgroundColor: t.brand },
+  chipText: { ...type.smallMed, color: t.muted },
+  chipTextOn: { color: "#fff" },
   window: {
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
-    paddingHorizontal: space.md, paddingVertical: 12,
-    borderRadius: radius.md, borderWidth: 1, borderColor: t.border,
+    paddingHorizontal: space.md, paddingVertical: 13,
+    borderRadius: radius.md, backgroundColor: t.surfaceAlt,
   },
-  windowOn: { borderColor: t.brand },
-  windowText: { color: t.muted, fontSize: 14 },
-  windowTextOn: { color: t.text },
-  windowRank: { color: t.brand, fontSize: 12, fontWeight: "700" },
+  windowOn: { backgroundColor: t.brandSoft },
+  windowText: { ...type.small, color: t.muted },
+  windowTextOn: { color: t.text, fontWeight: "600" },
+  windowRank: { ...type.micro, color: t.brand },
   inline: { flexDirection: "row", gap: space.md },
   switchRow: { flexDirection: "row", alignItems: "flex-start", gap: space.md },
-  switchLabel: { color: t.text, fontSize: 15 },
+  switchLabel: { ...type.bodyMed, color: t.text },
 });

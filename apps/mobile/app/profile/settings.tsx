@@ -3,7 +3,7 @@ import { router } from "expo-router";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { Button, Card, Loading, Screen } from "@/components/ui";
-import { space, t } from "@/components/theme";
+import { space, t, type } from "@/components/theme";
 import { DevAccountSwitcher } from "@/components/dev-switcher";
 
 export default function SettingsScreen() {
@@ -89,7 +89,7 @@ export default function SettingsScreen() {
             are built partly from them, and quietly rewriting someone else&apos;s history
             is not ours to do.
           </Text>
-          <Button label="Delete my account" variant="ghost" onPress={confirmDelete} />
+          <Button label="Delete my account" variant="danger" onPress={confirmDelete} />
         </Card>
 
         <Text style={styles.legal}>
@@ -102,10 +102,10 @@ export default function SettingsScreen() {
 
 const styles = StyleSheet.create({
   content: { padding: space.lg, gap: space.lg },
-  heading: { color: t.text, fontSize: 24, fontWeight: "700" },
-  cardTitle: { color: t.text, fontSize: 15, fontWeight: "600" },
-  body: { color: t.muted, fontSize: 14, lineHeight: 20 },
+  heading: { ...type.display, color: t.text },
+  cardTitle: { ...type.heading, color: t.text },
+  body: { ...type.small, color: t.muted, lineHeight: 20 },
   row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  rowText: { color: t.text, fontSize: 14 },
-  legal: { color: t.dim, fontSize: 12, textAlign: "center", marginTop: space.lg },
+  rowText: { ...type.small, color: t.text },
+  legal: { ...type.micro, color: t.dim, letterSpacing: 0, textAlign: "center", marginTop: space.lg },
 });
