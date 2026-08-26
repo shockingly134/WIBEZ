@@ -8,6 +8,7 @@ export const GroupSchema = z.object({
   avatar_url:    z.string().url().nullable(),
   kind:          GroupKindSchema,
   created_by:    z.string().uuid(),
+  host_enabled:  z.boolean(),
   neighbourhood: z.string().max(100).nullable(),
   created_at:    z.string().datetime({ offset: true }),
   archived_at:   z.string().datetime({ offset: true }).nullable(),

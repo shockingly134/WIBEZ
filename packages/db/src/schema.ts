@@ -1,51 +1,495 @@
 import {
-  pgTable, pgEnum, uuid, varchar, text, boolean,
-  numeric, jsonb, timestamp,
+  pgTable, pgEnum, uuid, varchar, text, boolean, integer, smallint,
+  numeric, jsonb, timestamp, date, doublePrecision,
+  primaryKey, uniqueIndex, index,
 } from "drizzle-orm/pg-core";
 
-export const bookingRequestStatusEnum = pgEnum("booking_request_status", [
-  "draft", "submitted", "quoted", "confirmed", "declined", "cancelled",
+// ─────────────────────────────────────────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const userRoleEnum = pgEnum("user_role", ["member", "admin"]);
+
+export const verificationKindEnum = pgEnum("verification_kind", ["phone", "selfie", "id"]);
+export const verificationStatusEnum = pgEnum("verification_status", [
+  "pending", "verified", "rejected",
 ]);
 
-export const groups = pgTable("groups", {
+export const groupKindEnum = pgEnum("group_kind", ["invite", "matched"]);
+export const memberRoleEnum = pgEnum("member_role", ["owner", "admin", "member"]);
+
+export const requestSourceEnum = pgEnum("request_source", ["host", "manual"]);
+
+/**
+ * The 13 queue states. `held` is not in the ARCHITECTURE §3 column list but is
+ * required by the §4 hard rule "group has an unresolved report → held", and is
+ * what `held_reason` records.
+ */
+export const requestStatusEnum = pgEnum("request_status", [
+  "draft", "voting", "queued", "under_review", "info_needed", "quoted",
+  "accepted", "booked", "declined", "expired", "self_serve", "cancelled", "held",
+]);
+
+export const voteEnum = pgEnum("vote", ["in", "out", "maybe"]);
+
+export const quoteStatusEnum = pgEnum("quote_status", [
+  "sent", "accepted", "rejected", "expired",
+]);
+export const bookingStatusEnum = pgEnum("booking_status", [
+  "pending", "confirmed", "cancelled",
+]);
+
+export const paymentKindEnum = pgEnum("payment_kind", ["deposit", "booking_fee", "activity"]);
+export const paymentRailEnum = pgEnum("payment_rail", ["card_hold", "paynow"]);
+export const paymentStatusEnum = pgEnum("payment_status", [
+  "pending", "authorized", "captured", "failed", "refunded", "cancelled",
+]);
+
+export const postKindEnum = pgEnum("post_kind", ["recap", "open_event"]);
+export const postVisibilityEnum = pgEnum("post_visibility", ["public", "groups"]);
+export const eventInterestStatusEnum = pgEnum("event_interest_status", [
+  "interested", "joined",
+]);
+
+export const matchPoolStatusEnum = pgEnum("match_pool_status", [
+  "waiting", "matched", "paused",
+]);
+
+export const attendanceOutcomeEnum = pgEnum("attendance_outcome", [
+  "attended", "no_show", "excused",
+]);
+export const attendanceMethodEnum = pgEnum("attendance_method", ["admin", "self", "qr"]);
+
+export const reportStatusEnum = pgEnum("report_status", [
+  "open", "investigating", "resolved", "dismissed",
+]);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// IDENTITY
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** `dob` gates 18+, enforced server-side. Never exposed to other users. */
+export const users = pgTable("users", {
   id:           uuid("id").primaryKey().defaultRandom(),
-  name:         varchar("name", { length: 100 }).notNull(),
+  firebase_uid: varchar("firebase_uid", { length: 128 }).notNull(),
+  phone:        varchar("phone", { length: 20 }),
+  email:        varchar("email", { length: 320 }),
+  display_name: varchar("display_name", { length: 60 }).notNull(),
   avatar_url:   text("avatar_url"),
-  kind:         varchar("kind", { length: 20 }).notNull().default("invite"),
-  created_by:   uuid("created_by").notNull(),
-  neighbourhood: varchar("neighbourhood", { length: 100 }),
+  dob:          date("dob").notNull(),
+  role:         userRoleEnum("role").notNull().default("member"),
   created_at:   timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  archived_at:  timestamp("archived_at", { withTimezone: true }),
+  deleted_at:   timestamp("deleted_at", { withTimezone: true }),
+}, (t) => ({
+  firebase_uid_key: uniqueIndex("users_firebase_uid_key").on(t.firebase_uid),
+  phone_key:        uniqueIndex("users_phone_key").on(t.phone),
+  role_idx:         index("users_role_idx").on(t.role),
+}));
+
+export const profiles = pgTable("profiles", {
+  user_id:       uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  bio:           text("bio"),
+  neighbourhood: varchar("neighbourhood", { length: 100 }),
+  languages:     text("languages").array().notNull().default([]),
+  interests:     text("interests").array().notNull().default([]),
+  availability:  jsonb("availability").notNull().default({}),
+}, (t) => ({
+  neighbourhood_idx: index("profiles_neighbourhood_idx").on(t.neighbourhood),
+}));
+
+/**
+ * Feeds matchmaking only. Unused until v0.2.
+ *
+ * ARCHITECTURE §3 specifies `vector vector(16)`. It is stored as jsonb until
+ * matchmaking is actually built: pgvector is fine on Neon but not on a stock
+ * Homebrew Postgres 16, and making local dev depend on an extension nothing
+ * reads until v0.2 is a bad trade. The v0.2 migration swaps the column type.
+ */
+export const personality = pgTable("personality", {
+  user_id:      uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  quiz_version: smallint("quiz_version").notNull(),
+  traits:       jsonb("traits").notNull().default({}),
+  vector:       jsonb("vector"),
+  completed_at: timestamp("completed_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const verifications = pgTable("verifications", {
+  id:          uuid("id").primaryKey().defaultRandom(),
+  user_id:     uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  kind:        verificationKindEnum("kind").notNull(),
+  status:      verificationStatusEnum("status").notNull().default("pending"),
+  verified_at: timestamp("verified_at", { withTimezone: true }),
+  created_at:  timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  user_kind_key: uniqueIndex("verifications_user_kind_key").on(t.user_id, t.kind),
+}));
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VENUES — `bookable` drives the "what we can book" list (PRODUCT §6)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const venues = pgTable("venues", {
+  id:            uuid("id").primaryKey().defaultRandom(),
+  name:          varchar("name", { length: 200 }).notNull(),
+  address:       varchar("address", { length: 500 }).notNull(),
+  neighbourhood: varchar("neighbourhood", { length: 100 }),
+  lat:           doublePrecision("lat"),
+  lng:           doublePrecision("lng"),
+  activity_type: varchar("activity_type", { length: 50 }).notNull(),
+  external_ref:  varchar("external_ref", { length: 200 }),
+  bookable:      boolean("bookable").notNull().default(false),
+  created_at:    timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  bookable_idx: index("venues_bookable_idx").on(t.bookable, t.activity_type),
+}));
+
+// ─────────────────────────────────────────────────────────────────────────────
+// GROUPS
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const groups = pgTable("groups", {
+  id:            uuid("id").primaryKey().defaultRandom(),
+  name:          varchar("name", { length: 100 }).notNull(),
+  avatar_url:    text("avatar_url"),
+  kind:          groupKindEnum("kind").notNull().default("invite"),
+  created_by:    uuid("created_by").notNull().references(() => users.id),
+  neighbourhood: varchar("neighbourhood", { length: 100 }),
+  host_enabled:  boolean("host_enabled").notNull().default(true),
+  created_at:    timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  archived_at:   timestamp("archived_at", { withTimezone: true }),
+}, (t) => ({
+  created_by_idx: index("groups_created_by_idx").on(t.created_by),
+}));
 
 export const groupMembers = pgTable("group_members", {
-  group_id:    uuid("group_id").notNull().references(() => groups.id, { onDelete: "cascade" }),
-  user_id:     uuid("user_id").notNull(),
-  role:        varchar("role", { length: 20 }).notNull().default("member"),
-  verified_18: boolean("verified_18").notNull().default(false),
-  joined_at:   timestamp("joined_at", { withTimezone: true }).notNull().defaultNow(),
-  left_at:     timestamp("left_at", { withTimezone: true }),
-});
+  group_id:            uuid("group_id").notNull().references(() => groups.id, { onDelete: "cascade" }),
+  user_id:             uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  role:                memberRoleEnum("role").notNull().default("member"),
+  notifications_muted: boolean("notifications_muted").notNull().default(false),
+  joined_at:           timestamp("joined_at", { withTimezone: true }).notNull().defaultNow(),
+  left_at:             timestamp("left_at", { withTimezone: true }),
+}, (t) => ({
+  pk:           primaryKey({ columns: [t.group_id, t.user_id] }),
+  user_idx:     index("group_members_user_idx").on(t.user_id),
+}));
 
-export const messages = pgTable("messages", {
+/** The primary growth mechanic. Short tokens, real expiry. */
+export const groupInvites = pgTable("group_invites", {
+  id:         uuid("id").primaryKey().defaultRandom(),
+  group_id:   uuid("group_id").notNull().references(() => groups.id, { onDelete: "cascade" }),
+  token:      varchar("token", { length: 32 }).notNull(),
+  created_by: uuid("created_by").notNull().references(() => users.id),
+  expires_at: timestamp("expires_at", { withTimezone: true }).notNull(),
+  max_uses:   integer("max_uses").notNull().default(20),
+  use_count:  integer("use_count").notNull().default(0),
+  revoked_at: timestamp("revoked_at", { withTimezone: true }),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  token_key: uniqueIndex("group_invites_token_key").on(t.token),
+  group_idx: index("group_invites_group_idx").on(t.group_id),
+}));
+
+/** Postgres knows the thread exists; Firestore holds the messages. */
+export const threads = pgTable("threads", {
   id:             uuid("id").primaryKey().defaultRandom(),
   group_id:       uuid("group_id").notNull().references(() => groups.id, { onDelete: "cascade" }),
   firestore_path: text("firestore_path").notNull(),
   created_at:     timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  group_key: uniqueIndex("threads_group_key").on(t.group_id),
+}));
+
+// ─────────────────────────────────────────────────────────────────────────────
+// THE QUEUE
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const activityRequests = pgTable("activity_requests", {
+  id:                    uuid("id").primaryKey().defaultRandom(),
+  group_id:              uuid("group_id").notNull().references(() => groups.id, { onDelete: "cascade" }),
+  created_by:            uuid("created_by").notNull().references(() => users.id),
+  source:                requestSourceEnum("source").notNull().default("manual"),
+  activity_type:         varchar("activity_type", { length: 50 }).notNull(),
+  title:                 varchar("title", { length: 140 }).notNull(),
+  description:           text("description"),
+  /** [{ start, end, preference }] */
+  preferred_windows:     jsonb("preferred_windows").notNull().default([]),
+  headcount_requested:   integer("headcount_requested").notNull(),
+  headcount_confirmed:   integer("headcount_confirmed").notNull().default(0),
+  budget_per_head_cents: integer("budget_per_head_cents"),
+  venue_preference:      varchar("venue_preference", { length: 200 }),
+  notes:                 text("notes"),
+  /** false → never enters the queue; the host helps them self-organise */
+  needs_booking:         boolean("needs_booking").notNull().default(true),
+  /** recomputed on every write and by the 15-min cron — see ARCHITECTURE §4 */
+  priority_score:        numeric("priority_score", { precision: 6, scale: 5 }).notNull().default("0"),
+  status:                requestStatusEnum("status").notNull().default("draft"),
+  admin_id:              uuid("admin_id").references(() => users.id),
+  decline_reason:        text("decline_reason"),
+  held_reason:           text("held_reason"),
+  created_at:            timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  queued_at:             timestamp("queued_at", { withTimezone: true }),
+  first_touched_at:      timestamp("first_touched_at", { withTimezone: true }),
+  resolved_at:           timestamp("resolved_at", { withTimezone: true }),
+  updated_at:            timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  group_idx:    index("activity_requests_group_idx").on(t.group_id),
+  /** the console's main read: open requests, highest score first */
+  queue_idx:    index("activity_requests_queue_idx").on(t.status, t.priority_score),
+  activity_idx: index("activity_requests_activity_idx").on(t.activity_type),
+}));
+
+export const requestVotes = pgTable("request_votes", {
+  request_id:   uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
+  user_id:      uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  vote:         voteEnum("vote").notNull(),
+  window_prefs: jsonb("window_prefs").notNull().default([]),
+  voted_at:     timestamp("voted_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  pk:          primaryKey({ columns: [t.request_id, t.user_id] }),
+  request_idx: index("request_votes_request_idx").on(t.request_id),
+}));
+
+// ─────────────────────────────────────────────────────────────────────────────
+// QUOTES · BOOKINGS · RECEIPTS · PAYMENTS — money is always integer cents
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const quotes = pgTable("quotes", {
+  id:                 uuid("id").primaryKey().defaultRandom(),
+  request_id:         uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
+  admin_id:           uuid("admin_id").notNull().references(() => users.id),
+  /** [{ label, qty, unit_cents }] */
+  line_items:         jsonb("line_items").notNull().default([]),
+  venue_total_cents:  integer("venue_total_cents").notNull(),
+  platform_fee_cents: integer("platform_fee_cents").notNull(),
+  total_cents:        integer("total_cents").notNull(),
+  per_head_cents:     integer("per_head_cents").notNull(),
+  chosen_window:      jsonb("chosen_window").notNull(),
+  expires_at:         timestamp("expires_at", { withTimezone: true }).notNull(),
+  status:             quoteStatusEnum("status").notNull().default("sent"),
+  created_at:         timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  request_idx: index("quotes_request_idx").on(t.request_id),
+  expiry_idx:  index("quotes_expiry_idx").on(t.status, t.expires_at),
+}));
+
+export const bookings = pgTable("bookings", {
+  id:               uuid("id").primaryKey().defaultRandom(),
+  request_id:       uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
+  quote_id:         uuid("quote_id").notNull().references(() => quotes.id),
+  venue_id:         uuid("venue_id").references(() => venues.id),
+  vendor:           varchar("vendor", { length: 200 }).notNull(),
+  external_ref:     varchar("external_ref", { length: 200 }),
+  confirmation_url: text("confirmation_url"),
+  booked_by:        uuid("booked_by").notNull().references(() => users.id),
+  booked_at:        timestamp("booked_at", { withTimezone: true }),
+  status:           bookingStatusEnum("status").notNull().default("pending"),
+  created_at:       timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  request_idx: index("bookings_request_idx").on(t.request_id),
+}));
+
+/** Immutable once issued. A correction is a new receipt referencing the old. */
+export const receipts = pgTable("receipts", {
+  id:          uuid("id").primaryKey().defaultRandom(),
+  quote_id:    uuid("quote_id").notNull().references(() => quotes.id),
+  booking_id:  uuid("booking_id").notNull().references(() => bookings.id),
+  receipt_no:  varchar("receipt_no", { length: 32 }).notNull(),
+  supersedes:  uuid("supersedes"),
+  html:        text("html").notNull(),
+  pdf_url:     text("pdf_url"),
+  /** the AI-written prose only. Never the numbers. */
+  generated_copy: jsonb("generated_copy").notNull().default({}),
+  issued_at:   timestamp("issued_at", { withTimezone: true }).notNull().defaultNow(),
+  recipients:  jsonb("recipients").notNull().default([]),
+}, (t) => ({
+  receipt_no_key: uniqueIndex("receipts_receipt_no_key").on(t.receipt_no),
+  booking_idx:    index("receipts_booking_idx").on(t.booking_id),
+}));
+
+export const payments = pgTable("payments", {
+  id:           uuid("id").primaryKey().defaultRandom(),
+  user_id:      uuid("user_id").notNull().references(() => users.id),
+  request_id:   uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
+  kind:         paymentKindEnum("kind").notNull(),
+  rail:         paymentRailEnum("rail").notNull(),
+  amount_cents: integer("amount_cents").notNull(),
+  stripe_ref:   varchar("stripe_ref", { length: 255 }),
+  status:       paymentStatusEnum("status").notNull().default("pending"),
+  captured_at:  timestamp("captured_at", { withTimezone: true }),
+  refunded_at:  timestamp("refunded_at", { withTimezone: true }),
+  created_at:   timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  stripe_ref_key: uniqueIndex("payments_stripe_ref_key").on(t.stripe_ref),
+  request_idx:    index("payments_request_idx").on(t.request_id),
+}));
+
+/**
+ * Stripe retries. Every processed event id lands here first, so a replay is a
+ * no-op instead of a double capture.
+ */
+export const stripeEvents = pgTable("stripe_events", {
+  id:           varchar("id", { length: 255 }).primaryKey(),
+  type:         varchar("type", { length: 100 }).notNull(),
+  processed_at: timestamp("processed_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-export const bookingRequests = pgTable("booking_requests", {
-  id:             uuid("id").primaryKey().defaultRandom(),
-  group_id:       uuid("group_id").notNull().references(() => groups.id, { onDelete: "cascade" }),
-  created_by:     uuid("created_by").notNull(),
-  payload:        jsonb("payload").notNull().default({}),
-  priority_score: numeric("priority_score", { precision: 5, scale: 4 }).notNull().default("0"),
-  status:         bookingRequestStatusEnum("status").notNull().default("draft"),
-  submitted_at:   timestamp("submitted_at", { withTimezone: true }),
-  quoted_at:      timestamp("quoted_at", { withTimezone: true }),
-  confirmed_at:   timestamp("confirmed_at", { withTimezone: true }),
-  declined_at:    timestamp("declined_at", { withTimezone: true }),
-  cancelled_at:   timestamp("cancelled_at", { withTimezone: true }),
-  created_at:     timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+// ─────────────────────────────────────────────────────────────────────────────
+// FEED
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const posts = pgTable("posts", {
+  id:            uuid("id").primaryKey().defaultRandom(),
+  author_id:     uuid("author_id").notNull().references(() => users.id),
+  group_id:      uuid("group_id").references(() => groups.id, { onDelete: "set null" }),
+  kind:          postKindEnum("kind").notNull(),
+  caption:       text("caption"),
+  activity_type: varchar("activity_type", { length: 50 }),
+  event_at:      timestamp("event_at", { withTimezone: true }),
+  venue_id:      uuid("venue_id").references(() => venues.id),
+  capacity:      integer("capacity"),
+  visibility:    postVisibilityEnum("visibility").notNull().default("public"),
+  created_at:    timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  deleted_at:    timestamp("deleted_at", { withTimezone: true }),
+}, (t) => ({
+  feed_idx:   index("posts_feed_idx").on(t.visibility, t.created_at),
+  author_idx: index("posts_author_idx").on(t.author_id),
+}));
+
+export const postMedia = pgTable("post_media", {
+  id:      uuid("id").primaryKey().defaultRandom(),
+  post_id: uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+  url:     text("url").notNull(),
+  width:   integer("width"),
+  height:  integer("height"),
+  ordinal: smallint("ordinal").notNull().default(0),
+}, (t) => ({
+  post_idx: index("post_media_post_idx").on(t.post_id, t.ordinal),
+}));
+
+export const postLikes = pgTable("post_likes", {
+  post_id:    uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+  user_id:    uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.post_id, t.user_id] }),
+}));
+
+export const postComments = pgTable("post_comments", {
+  id:         uuid("id").primaryKey().defaultRandom(),
+  post_id:    uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+  user_id:    uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  body:       text("body").notNull(),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  deleted_at: timestamp("deleted_at", { withTimezone: true }),
+}, (t) => ({
+  post_idx: index("post_comments_post_idx").on(t.post_id, t.created_at),
+}));
+
+/** An open_event post that fills becomes a group. */
+export const eventInterests = pgTable("event_interests", {
+  post_id:    uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
+  user_id:    uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  status:     eventInterestStatusEnum("status").notNull().default("interested"),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.post_id, t.user_id] }),
+}));
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MATCHING — v0.2. Tables exist from day one so the schema never churns again.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const matchPool = pgTable("match_pool", {
+  user_id:        uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  activity_types: text("activity_types").array().notNull().default([]),
+  neighbourhood:  varchar("neighbourhood", { length: 100 }),
+  availability:   jsonb("availability").notNull().default({}),
+  status:         matchPoolStatusEnum("status").notNull().default("waiting"),
+  joined_at:      timestamp("joined_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const matchRuns = pgTable("match_runs", {
+  id:            uuid("id").primaryKey().defaultRandom(),
+  ran_at:        timestamp("ran_at", { withTimezone: true }).notNull().defaultNow(),
+  pool_size:     integer("pool_size").notNull(),
+  groups_formed: integer("groups_formed").notNull(),
+});
+
+export const matchResults = pgTable("match_results", {
+  run_id:   uuid("run_id").notNull().references(() => matchRuns.id, { onDelete: "cascade" }),
+  user_id:  uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  group_id: uuid("group_id").references(() => groups.id, { onDelete: "set null" }),
+  score:    numeric("score", { precision: 6, scale: 5 }).notNull(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.run_id, t.user_id] }),
+}));
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TRUST
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Survives user deletion — these rows feed other people's Wibez meters. */
+export const attendance = pgTable("attendance", {
+  id:          uuid("id").primaryKey().defaultRandom(),
+  user_id:     uuid("user_id").notNull(),
+  request_id:  uuid("request_id").notNull().references(() => activityRequests.id),
+  outcome:     attendanceOutcomeEnum("outcome").notNull(),
+  method:      attendanceMethodEnum("method").notNull().default("admin"),
+  recorded_at: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  user_request_key: uniqueIndex("attendance_user_request_key").on(t.user_id, t.request_id),
+  user_idx:         index("attendance_user_idx").on(t.user_id),
+}));
+
+export const wibezScores = pgTable("wibez_scores", {
+  user_id:        uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  score:          integer("score").notNull().default(60),
+  attended_count: integer("attended_count").notNull().default(0),
+  no_show_count:  integer("no_show_count").notNull().default(0),
+  conduct_flags:  integer("conduct_flags").notNull().default(0),
   updated_at:     timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const reports = pgTable("reports", {
+  id:               uuid("id").primaryKey().defaultRandom(),
+  reporter_id:      uuid("reporter_id").notNull().references(() => users.id),
+  reported_user_id: uuid("reported_user_id").notNull().references(() => users.id),
+  group_id:         uuid("group_id").references(() => groups.id, { onDelete: "set null" }),
+  reason:           varchar("reason", { length: 50 }).notNull(),
+  detail:           text("detail"),
+  status:           reportStatusEnum("status").notNull().default("open"),
+  created_at:       timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  resolved_at:      timestamp("resolved_at", { withTimezone: true }),
+}, (t) => ({
+  /** the 24h SLA queue, and the §4 `held` hard rule reads this */
+  open_idx:     index("reports_open_idx").on(t.status, t.created_at),
+  reported_idx: index("reports_reported_idx").on(t.reported_user_id),
+}));
+
+export const blocks = pgTable("blocks", {
+  blocker_id: uuid("blocker_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  blocked_id: uuid("blocked_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.blocker_id, t.blocked_id] }),
+}));
+
+// ─────────────────────────────────────────────────────────────────────────────
+// AI HOST — every action written here BEFORE dispatch (ARCHITECTURE §5 rule 4).
+// Audit log and eval dataset in one.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const hostActions = pgTable("host_actions", {
+  id:            uuid("id").primaryKey().defaultRandom(),
+  group_id:      uuid("group_id").notNull().references(() => groups.id, { onDelete: "cascade" }),
+  request_id:    uuid("request_id").references(() => activityRequests.id, { onDelete: "set null" }),
+  tool:          varchar("tool", { length: 50 }).notNull(),
+  input:         jsonb("input").notNull().default({}),
+  output:        jsonb("output"),
+  host_state:    varchar("host_state", { length: 30 }).notNull(),
+  dispatched_at: timestamp("dispatched_at", { withTimezone: true }),
+  error:         text("error"),
+  created_at:    timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  group_idx: index("host_actions_group_idx").on(t.group_id, t.created_at),
+}));
