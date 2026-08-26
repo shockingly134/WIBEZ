@@ -1,19 +1,11 @@
 import { serve } from "@hono/node-server";
-import { Hono } from "hono";
-import { logger } from "hono/logger";
+import { createApp } from "./app";
+import { env } from "./env";
 
-const app = new Hono();
+const app = createApp();
 
-app.use(logger());
-
-app.get("/health", (c) => {
-  return c.json({ data: { status: "ok", timestamp: new Date().toISOString() } });
-});
-
-const port = Number(process.env.PORT) || 3001;
-
-serve({ fetch: app.fetch, port }, () => {
-  console.log(`API running on http://localhost:${port}`);
+serve({ fetch: app.fetch, port: env.PORT }, () => {
+  console.log(`API running on http://localhost:${env.PORT}`);
 });
 
 export default app;

@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "WIBEZ – Find Your Crew in Singapore",
-  description: "Activity-first social platform. Book a slot, meet real people.",
+  description: "A group chat that can actually book things.",
 };
 
 export default function RootLayout({

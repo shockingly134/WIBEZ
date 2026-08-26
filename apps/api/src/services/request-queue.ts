@@ -1,0 +1,66 @@
+import type { RequestStatus } from "@wibez/core";
+import { sql } from "../db";
+import { HttpError, badRequest, forbidden, notFound } from "../http";
+
+/**
+ * Thin wrapper over the Postgres state machine.
+ *
+ * Postgres is authoritative (DECISIONS.md, 2026-08-25): `transition_request()`
+ * owns the legal-transition table and the actor rules. This file adds no rules
+ * of its own — it only maps the plpgsql error codes onto API errors. If you
+ * find yourself writing an `if` about which transition is legal, it belongs in
+ * a migration, not here.
+ */
+
+/** Error codes raised by `transition_request()`. */
+const CODES = {
+  DIRECT_WRITE:  "P0001",
+  NOT_FOUND:     "P0002",
+  ACTOR:         "P0003",
+  ILLEGAL:       "P0004",
+  ADMIN:         "P0005",
+} as const;
+
+function toHttpError(err: unknown): HttpError {
+  const code = (err as { code?: string })?.code;
+  const message = (err as { message?: string })?.message ?? "Queue transition failed";
+  switch (code) {
+    case CODES.NOT_FOUND: return notFound("request_not_found", message);
+    case CODES.ACTOR:     return forbidden("actor_not_permitted", message);
+    case CODES.ADMIN:     return forbidden("admin_required", message);
+    case CODES.ILLEGAL:   return badRequest("illegal_transition", message);
+    case CODES.DIRECT_WRITE:
+      return new HttpError(500, "direct_status_write", message);
+    default: return new HttpError(500, "queue_error", message);
+  }
+}
+
+export type TransitionOptions = {
+  /** null means the system (cron). Only system-scope moves accept it. */
+  actorId: string | null;
+  /** stored as decline_reason or held_reason where the target status uses one */
+  reason?: string | null;
+};
+
+export async function transitionRequest(
+  requestId: string,
+  to: RequestStatus,
+  { actorId, reason = null }: TransitionOptions,
+) {
+  try {
+    const [row] = await sql`
+      SELECT * FROM transition_request(
+        ${requestId}::uuid, ${to}::request_status, ${actorId}::uuid, ${reason})`;
+    return row!;
+  } catch (err) {
+    throw toHttpError(err);
+  }
+}
+
+/** The moves available from `from`, for rendering console actions. */
+export async function legalTransitions(from: RequestStatus) {
+  return sql`
+    SELECT to_status::text AS to_status, actor_scope, note
+    FROM request_transitions WHERE from_status = ${from}::request_status
+    ORDER BY to_status`;
+}

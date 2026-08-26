@@ -1,0 +1,270 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import { RequestStatusSchema } from "@wibez/core";
+import { sql } from "../db";
+import { badRequest, notFound, ok } from "../http";
+import { requireAdmin, requireAuth } from "../middleware/auth";
+import { legalTransitions, transitionRequest } from "../services/request-queue";
+import { priorityInputFor, recomputeOpenRequests, recomputePriority } from "../services/priority";
+
+/**
+ * The console — CLAUDE.md rule 9. `requireAdmin` runs on every route in this
+ * router; routing alone never protects it.
+ */
+export const adminRoutes = new Hono();
+adminRoutes.use("*", requireAuth, requireAdmin);
+
+const OPEN_STATUSES = [
+  "queued", "under_review", "info_needed", "quoted", "accepted", "held",
+] as const;
+
+/** The queue. Priority-ranked, filterable — the screen you live in. */
+adminRoutes.get("/queue", async (c) => {
+  const q = c.req.query();
+  const statuses = q.status ? q.status.split(",") : [...OPEN_STATUSES];
+  const rows = await sql`
+    SELECT r.id, r.title, r.activity_type, r.status, r.priority_score,
+           r.headcount_requested, r.headcount_confirmed, r.budget_per_head_cents,
+           r.preferred_windows, r.needs_booking,
+           r.created_at, r.queued_at, r.first_touched_at,
+           g.id AS group_id, g.name AS group_name, g.neighbourhood,
+           (SELECT count(*)::int FROM group_members m
+             WHERE m.group_id = g.id AND m.left_at IS NULL) AS member_count,
+           (SELECT round(percentile_cont(0.5) WITHIN GROUP (ORDER BY w.score))::int
+              FROM group_members m JOIN wibez_scores w ON w.user_id = m.user_id
+             WHERE m.group_id = g.id AND m.left_at IS NULL) AS group_reliability,
+           EXISTS (SELECT 1 FROM venues v
+                    WHERE v.activity_type = r.activity_type AND v.bookable) AS is_bookable,
+           (extract(epoch FROM (now() - coalesce(r.queued_at, r.created_at)))/3600)
+             ::float8 AS hours_waiting
+    FROM activity_requests r
+    JOIN groups g ON g.id = r.group_id
+    WHERE r.status::text = ANY(${statuses})
+      ${q.activity_type ? sql`AND r.activity_type = ${q.activity_type}` : sql``}
+      ${q.group_id ? sql`AND r.group_id = ${q.group_id}::uuid` : sql``}
+    ORDER BY r.priority_score DESC, r.created_at ASC
+    LIMIT ${Number(q.limit ?? 100)}`;
+  return ok(c, rows);
+});
+
+/** Counts per status, for the console's filter chips. */
+adminRoutes.get("/queue/summary", async (c) => {
+  const rows = await sql`
+    SELECT status::text AS status, count(*)::int AS count
+    FROM activity_requests GROUP BY status ORDER BY status`;
+  const [{ median_hours }] = await sql`
+    SELECT coalesce(round(percentile_cont(0.5) WITHIN GROUP (
+      ORDER BY extract(epoch FROM (first_touched_at - queued_at))/3600))::numeric, 0)
+      AS median_hours
+    FROM activity_requests WHERE first_touched_at IS NOT NULL AND queued_at IS NOT NULL`;
+  return ok(c, { by_status: rows, median_hours_to_first_touch: Number(median_hours) });
+});
+
+/** Everything needed to make a decision, on one screen. */
+adminRoutes.get("/requests/:id", async (c) => {
+  const id = c.req.param("id");
+  const [req] = await sql`
+    SELECT r.*, g.name AS group_name, g.neighbourhood, g.kind AS group_kind
+    FROM activity_requests r JOIN groups g ON g.id = r.group_id
+    WHERE r.id = ${id}::uuid`;
+  if (!req) throw notFound("request_not_found", "No such request");
+
+  const members = await sql`
+    SELECT u.id, u.display_name, u.avatar_url, gm.role,
+           coalesce(w.score, 60) AS wibez_score,
+           coalesce(w.attended_count, 0) AS attended_count,
+           coalesce(w.no_show_count, 0) AS no_show_count,
+           (SELECT vote::text FROM request_votes v
+             WHERE v.request_id = r.id AND v.user_id = u.id) AS vote
+    FROM group_members gm
+    JOIN users u ON u.id = gm.user_id
+    LEFT JOIN wibez_scores w ON w.user_id = u.id
+    CROSS JOIN (SELECT ${id}::uuid AS id) r
+    WHERE gm.group_id = ${req.group_id} AND gm.left_at IS NULL
+    ORDER BY gm.joined_at`;
+
+  const quotes = await sql`
+    SELECT * FROM quotes WHERE request_id = ${id}::uuid ORDER BY created_at DESC`;
+  const openReports = await sql`
+    SELECT rep.id, rep.reason, rep.status, rep.created_at, u.display_name AS reported
+    FROM reports rep JOIN users u ON u.id = rep.reported_user_id
+    JOIN group_members gm ON gm.user_id = rep.reported_user_id
+    WHERE gm.group_id = ${req.group_id} AND gm.left_at IS NULL
+      AND rep.status IN ('open', 'investigating')`;
+
+  const priority = await priorityInputFor(id);
+  const venues = await sql`
+    SELECT id, name, address, neighbourhood, bookable FROM venues
+    WHERE activity_type = ${req.activity_type} ORDER BY bookable DESC, name`;
+
+  return ok(c, {
+    request: req,
+    members,
+    quotes,
+    open_reports: openReports,
+    venues,
+    /** what the console may offer as actions from here */
+    actions: await legalTransitions(req.status),
+    priority_input: priority,
+  });
+});
+
+/** Quote · Decline · Ask for info · Hold — all one guarded transition. */
+adminRoutes.post("/requests/:id/transition", async (c) => {
+  const actor = c.get("actor");
+  const parsed = z.object({
+    to: RequestStatusSchema,
+    reason: z.string().max(2000).optional(),
+  }).safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) throw badRequest("invalid_body", "to must be a request status");
+
+  const row = await transitionRequest(c.req.param("id"), parsed.data.to, {
+    actorId: actor.id,
+    reason: parsed.data.reason ?? null,
+  });
+  await recomputePriority(row.id as string);
+  return ok(c, row);
+});
+
+const LineItem = z.object({
+  label: z.string().min(1).max(120),
+  qty: z.number().int().positive(),
+  /** integer cents, always — CLAUDE.md rule 2 */
+  unit_cents: z.number().int().nonnegative(),
+});
+
+/** S$2 per head, PRODUCT §7. Itemised separately, never folded into the venue cost. */
+export const PLATFORM_FEE_PER_HEAD_CENTS = 200;
+
+/**
+ * Builds a quote. Every total is computed here from integer cents and written
+ * to the row — the model never sees a number it could round.
+ */
+adminRoutes.post("/requests/:id/quote", async (c) => {
+  const actor = c.get("actor");
+  const id = c.req.param("id");
+  const parsed = z.object({
+    line_items: z.array(LineItem).min(1),
+    chosen_window: z.object({
+      start: z.string().datetime({ offset: true }),
+      end: z.string().datetime({ offset: true }),
+    }),
+    headcount: z.number().int().positive().optional(),
+    ttl_hours: z.number().int().min(1).max(336).optional(),
+  }).safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) {
+    throw badRequest("invalid_body", parsed.error.issues.map((i) => i.message).join("; "));
+  }
+  const b = parsed.data;
+
+  const [req] = await sql`SELECT * FROM activity_requests WHERE id = ${id}::uuid`;
+  if (!req) throw notFound("request_not_found", "No such request");
+
+  const headcount = b.headcount ?? req.headcount_confirmed ?? req.headcount_requested;
+  if (headcount < 1) throw badRequest("no_headcount", "Nobody has confirmed yet");
+
+  const venueTotal = b.line_items.reduce((sum, li) => sum + li.qty * li.unit_cents, 0);
+  const platformFee = PLATFORM_FEE_PER_HEAD_CENTS * headcount;
+  const total = venueTotal + platformFee;
+  // Rounded up so the group never collects less than the bill.
+  const perHead = Math.ceil(total / headcount);
+
+  const expires = new Date(Date.now() + (b.ttl_hours ?? 48) * 3_600_000);
+
+  const [quote] = await sql`
+    INSERT INTO quotes (request_id, admin_id, line_items, venue_total_cents,
+                        platform_fee_cents, total_cents, per_head_cents,
+                        chosen_window, expires_at)
+    VALUES (${id}::uuid, ${actor.id}, ${JSON.stringify(b.line_items)}, ${venueTotal},
+            ${platformFee}, ${total}, ${perHead},
+            ${JSON.stringify(b.chosen_window)}, ${expires.toISOString()})
+    RETURNING *`;
+
+  // A quote only means anything once the request says so.
+  if (req.status !== "quoted") {
+    if (req.status === "queued") {
+      await transitionRequest(id, "under_review", { actorId: actor.id });
+    }
+    await transitionRequest(id, "quoted", { actorId: actor.id });
+  }
+  await recomputePriority(id);
+
+  return ok(c, quote, 201);
+});
+
+/** Confirms the booking and moves the request to `booked`. */
+adminRoutes.post("/requests/:id/book", async (c) => {
+  const actor = c.get("actor");
+  const id = c.req.param("id");
+  const parsed = z.object({
+    vendor: z.string().min(1).max(200),
+    external_ref: z.string().max(200).optional(),
+    confirmation_url: z.string().url().optional(),
+    venue_id: z.string().uuid().optional(),
+  }).safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) throw badRequest("invalid_body", "vendor is required");
+  const b = parsed.data;
+
+  const [quote] = await sql`
+    SELECT id FROM quotes WHERE request_id = ${id}::uuid AND status = 'accepted'
+    ORDER BY created_at DESC LIMIT 1`;
+  if (!quote) throw badRequest("no_accepted_quote", "The group has not accepted a quote yet");
+
+  const [booking] = await sql`
+    INSERT INTO bookings (request_id, quote_id, venue_id, vendor, external_ref,
+                          confirmation_url, booked_by, booked_at, status)
+    VALUES (${id}::uuid, ${quote.id}, ${b.venue_id ?? null}, ${b.vendor},
+            ${b.external_ref ?? null}, ${b.confirmation_url ?? null},
+            ${actor.id}, NOW(), 'confirmed')
+    RETURNING *`;
+
+  const request = await transitionRequest(id, "booked", { actorId: actor.id });
+  return ok(c, { booking, request }, 201);
+});
+
+/** Safety triage, 24h SLA — PRODUCT §8. */
+adminRoutes.get("/reports", async (c) => {
+  const rows = await sql`
+    SELECT rep.*, reporter.display_name AS reporter_name,
+           reported.display_name AS reported_name, g.name AS group_name,
+           (extract(epoch FROM (now() - rep.created_at))/3600)::float8 AS hours_open
+    FROM reports rep
+    JOIN users reporter ON reporter.id = rep.reporter_id
+    JOIN users reported ON reported.id = rep.reported_user_id
+    LEFT JOIN groups g ON g.id = rep.group_id
+    WHERE rep.status IN ('open', 'investigating')
+    ORDER BY rep.created_at ASC`;
+  return ok(c, rows);
+});
+
+adminRoutes.post("/reports/:id/resolve", async (c) => {
+  const parsed = z.object({
+    status: z.enum(["investigating", "resolved", "dismissed"]),
+  }).safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) throw badRequest("invalid_body", "status is required");
+
+  const [row] = await sql`
+    UPDATE reports SET status = ${parsed.data.status},
+      resolved_at = ${parsed.data.status === "investigating" ? null : new Date().toISOString()}
+    WHERE id = ${c.req.param("id")}::uuid RETURNING *`;
+  if (!row) throw notFound("report_not_found", "No such report");
+  return ok(c, row);
+});
+
+adminRoutes.get("/bookings", async (c) => {
+  const rows = await sql`
+    SELECT b.*, r.title, r.activity_type, g.name AS group_name,
+           q.total_cents, q.per_head_cents
+    FROM bookings b
+    JOIN activity_requests r ON r.id = b.request_id
+    JOIN groups g ON g.id = r.group_id
+    JOIN quotes q ON q.id = b.quote_id
+    ORDER BY b.booked_at DESC NULLS LAST`;
+  return ok(c, rows);
+});
+
+/** The 15-minute cron, exposed so it can be driven by a scheduler or by hand. */
+adminRoutes.post("/priority/recompute", async (c) => {
+  const count = await recomputeOpenRequests();
+  return ok(c, { recomputed: count });
+});

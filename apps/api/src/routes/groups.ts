@@ -1,0 +1,217 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import { sql } from "../db";
+import { badRequest, conflict, forbidden, notFound, ok } from "../http";
+import { requireAuth } from "../middleware/auth";
+import {
+  DEFAULT_INVITE_MAX_USES, DEFAULT_INVITE_TTL_DAYS,
+  inviteToken, membershipOf, requireGroupAdmin, requireMember,
+} from "../services/groups";
+
+export const groupRoutes = new Hono();
+groupRoutes.use("*", requireAuth);
+
+const CreateGroup = z.object({
+  name: z.string().min(1).max(100),
+  neighbourhood: z.string().max(100).optional(),
+  avatar_url: z.string().url().optional(),
+});
+
+const UpdateGroup = z.object({
+  name: z.string().min(1).max(100).optional(),
+  neighbourhood: z.string().max(100).nullable().optional(),
+  avatar_url: z.string().url().nullable().optional(),
+  host_enabled: z.boolean().optional(),
+});
+
+async function parse<T extends z.ZodTypeAny>(schema: T, body: unknown): Promise<z.infer<T>> {
+  const r = schema.safeParse(body);
+  if (!r.success) {
+    throw badRequest("invalid_body", r.error.issues.map((i) => i.message).join("; "));
+  }
+  return r.data;
+}
+
+/** Your groups, each with its live request — this is the home screen's payload. */
+groupRoutes.get("/", async (c) => {
+  const actor = c.get("actor");
+  const rows = await sql`
+    SELECT g.id, g.name, g.avatar_url, g.kind, g.neighbourhood, g.host_enabled,
+           g.created_at, g.archived_at, gm.role AS my_role,
+           (SELECT count(*)::int FROM group_members m
+             WHERE m.group_id = g.id AND m.left_at IS NULL) AS member_count,
+           (SELECT row_to_json(x) FROM (
+              SELECT r.id, r.title, r.activity_type, r.status, r.priority_score
+              FROM activity_requests r
+              WHERE r.group_id = g.id
+                AND r.status NOT IN ('declined','expired','cancelled','booked','self_serve')
+              ORDER BY r.created_at DESC LIMIT 1
+            ) x) AS live_request
+    FROM groups g
+    JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = ${actor.id} AND gm.left_at IS NULL
+    WHERE g.archived_at IS NULL
+    ORDER BY g.created_at DESC`;
+  return ok(c, rows);
+});
+
+/** Creating a group also creates its thread and its first invite link. */
+groupRoutes.post("/", async (c) => {
+  const actor = c.get("actor");
+  const body = await parse(CreateGroup, await c.req.json().catch(() => ({})));
+
+  const [group] = await sql`
+    INSERT INTO groups (name, kind, created_by, neighbourhood, avatar_url)
+    VALUES (${body.name}, 'invite', ${actor.id},
+            ${body.neighbourhood ?? null}, ${body.avatar_url ?? null})
+    RETURNING *`;
+
+  await sql`INSERT INTO group_members (group_id, user_id, role)
+            VALUES (${group!.id}, ${actor.id}, 'owner')`;
+  await sql`INSERT INTO threads (group_id, firestore_path)
+            VALUES (${group!.id}, ${`groups/${group!.id}/messages`})`;
+
+  const expires = new Date(Date.now() + DEFAULT_INVITE_TTL_DAYS * 86_400_000);
+  const [invite] = await sql`
+    INSERT INTO group_invites (group_id, token, created_by, expires_at, max_uses)
+    VALUES (${group!.id}, ${inviteToken()}, ${actor.id}, ${expires.toISOString()}, ${DEFAULT_INVITE_MAX_USES})
+    RETURNING token, expires_at, max_uses, use_count`;
+
+  return ok(c, { ...group, my_role: "owner", member_count: 1, invite }, 201);
+});
+
+groupRoutes.get("/:id", async (c) => {
+  const actor = c.get("actor");
+  const id = c.req.param("id");
+  const role = await requireMember(id, actor);
+
+  const [group] = await sql`
+    SELECT g.*,
+      (SELECT count(*)::int FROM group_members m
+        WHERE m.group_id = g.id AND m.left_at IS NULL) AS member_count,
+      (SELECT firestore_path FROM threads t WHERE t.group_id = g.id) AS firestore_path
+    FROM groups g WHERE g.id = ${id}::uuid`;
+  return ok(c, { ...group, my_role: role });
+});
+
+groupRoutes.patch("/:id", async (c) => {
+  const actor = c.get("actor");
+  const id = c.req.param("id");
+  await requireGroupAdmin(id, actor);
+  const body = await parse(UpdateGroup, await c.req.json().catch(() => ({})));
+  if (Object.keys(body).length === 0) throw badRequest("empty_update", "Nothing to update");
+
+  const [group] = await sql`
+    UPDATE groups SET ${sql(body as Record<string, unknown>)} WHERE id = ${id}::uuid RETURNING *`;
+  return ok(c, group);
+});
+
+groupRoutes.post("/:id/archive", async (c) => {
+  const actor = c.get("actor");
+  const id = c.req.param("id");
+  const role = await requireMember(id, actor);
+  if (role !== "owner" && role !== "platform_admin") {
+    throw forbidden("owner_required", "Only the group owner can archive it");
+  }
+  const [group] = await sql`
+    UPDATE groups SET archived_at = NOW() WHERE id = ${id}::uuid RETURNING *`;
+  return ok(c, group);
+});
+
+groupRoutes.get("/:id/members", async (c) => {
+  const actor = c.get("actor");
+  const id = c.req.param("id");
+  await requireMember(id, actor);
+  const rows = await sql`
+    SELECT gm.user_id, gm.role, gm.joined_at, gm.notifications_muted,
+           u.display_name, u.avatar_url,
+           coalesce(w.score, 60) AS wibez_score
+    FROM group_members gm
+    JOIN users u ON u.id = gm.user_id
+    LEFT JOIN wibez_scores w ON w.user_id = gm.user_id
+    WHERE gm.group_id = ${id}::uuid AND gm.left_at IS NULL
+    ORDER BY gm.joined_at`;
+  return ok(c, rows);
+});
+
+/** Leaving is a soft departure — `left_at`, never a delete. */
+groupRoutes.delete("/:id/members/me", async (c) => {
+  const actor = c.get("actor");
+  const id = c.req.param("id");
+  const role = await membershipOf(id, actor.id);
+  if (!role) throw notFound("not_a_member", "You are not in this group");
+
+  if (role === "owner") {
+    const [{ others }] = await sql`
+      SELECT count(*)::int AS others FROM group_members
+      WHERE group_id = ${id}::uuid AND left_at IS NULL AND user_id <> ${actor.id}::uuid`;
+    if (others > 0) {
+      throw conflict("owner_must_transfer", "Hand ownership to someone else before leaving");
+    }
+  }
+
+  await sql`UPDATE group_members SET left_at = NOW()
+            WHERE group_id = ${id}::uuid AND user_id = ${actor.id}::uuid`;
+  return ok(c, { left: true });
+});
+
+groupRoutes.patch("/:id/members/me", async (c) => {
+  const actor = c.get("actor");
+  const id = c.req.param("id");
+  await requireMember(id, actor);
+  const body = await parse(
+    z.object({ notifications_muted: z.boolean() }),
+    await c.req.json().catch(() => ({})),
+  );
+  const [row] = await sql`
+    UPDATE group_members SET notifications_muted = ${body.notifications_muted}
+    WHERE group_id = ${id}::uuid AND user_id = ${actor.id}::uuid
+    RETURNING user_id, role, notifications_muted`;
+  return ok(c, row);
+});
+
+// ── invites ─────────────────────────────────────────────────────────────────
+
+groupRoutes.get("/:id/invites", async (c) => {
+  const actor = c.get("actor");
+  const id = c.req.param("id");
+  await requireGroupAdmin(id, actor);
+  const rows = await sql`
+    SELECT id, token, expires_at, max_uses, use_count, revoked_at, created_at
+    FROM group_invites WHERE group_id = ${id}::uuid
+    ORDER BY created_at DESC`;
+  return ok(c, rows);
+});
+
+groupRoutes.post("/:id/invites", async (c) => {
+  const actor = c.get("actor");
+  const id = c.req.param("id");
+  await requireGroupAdmin(id, actor);
+  const body = await parse(
+    z.object({
+      ttl_days: z.number().int().min(1).max(90).optional(),
+      max_uses: z.number().int().min(1).max(500).optional(),
+    }),
+    await c.req.json().catch(() => ({})),
+  );
+
+  const expires = new Date(Date.now() + (body.ttl_days ?? DEFAULT_INVITE_TTL_DAYS) * 86_400_000);
+  const [invite] = await sql`
+    INSERT INTO group_invites (group_id, token, created_by, expires_at, max_uses)
+    VALUES (${id}::uuid, ${inviteToken()}, ${actor.id}, ${expires.toISOString()},
+            ${body.max_uses ?? DEFAULT_INVITE_MAX_USES})
+    RETURNING *`;
+  return ok(c, invite, 201);
+});
+
+groupRoutes.post("/:id/invites/:inviteId/revoke", async (c) => {
+  const actor = c.get("actor");
+  const id = c.req.param("id");
+  await requireGroupAdmin(id, actor);
+  const [invite] = await sql`
+    UPDATE group_invites SET revoked_at = NOW()
+    WHERE id = ${c.req.param("inviteId")}::uuid AND group_id = ${id}::uuid
+      AND revoked_at IS NULL
+    RETURNING *`;
+  if (!invite) throw notFound("invite_not_found", "No such active invite");
+  return ok(c, invite);
+});

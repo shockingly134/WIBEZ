@@ -49,9 +49,6 @@ export default function TabLayout() {
           ),
         }}
       />
-      {/* Hide legacy redirects from the tab bar */}
-      <Tabs.Screen name="(tabs)/chats"  options={{ href: null }} />
-      <Tabs.Screen name="(tabs)/slots"  options={{ href: null }} />
     </Tabs>
   );
 }
