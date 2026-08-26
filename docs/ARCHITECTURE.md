@@ -71,7 +71,7 @@ profiles         user_id pk, bio, neighbourhood, languages[],
 
 personality      user_id pk, quiz_version, traits jsonb, vector vector(16),
                  completed_at
-                 -- feeds matchmaking only. Optional until Phase 6.
+                 -- feeds matchmaking only. Unused until v0.2.
 
 verifications    user_id, kind ('phone'|'selfie'|'id'), status, verified_at
 
@@ -140,7 +140,7 @@ post_comments    id, post_id, user_id, body, created_at, deleted_at
 event_interests  post_id, user_id, status ('interested'|'joined'), created_at
                  -- an open_event post that fills becomes a group
 
--- ── MATCHING (Phase 6) ──────────────────────────────────────
+-- ── MATCHING (v0.2 — tables seeded in Sprint 0, unread until then) ──
 match_pool       user_id, activity_types[], neighbourhood, availability jsonb,
                  status ('waiting'|'matched'|'paused'), joined_at
 match_runs       id, ran_at, pool_size, groups_formed
@@ -258,7 +258,7 @@ You asked to be able to spin up as many users as you like. Build it properly so 
 2. **Money is integer cents.** Always.
 3. **Timestamps `timestamptz`, stored UTC, rendered `Asia/Singapore`.**
 4. **Only `apps/api` touches Postgres.**
-5. **Request status transitions go through one service** — `apps/api/src/services/request-queue.ts` — as a guarded state machine. Illegal transitions throw. Test the table of legal moves.
+5. **Postgres owns the request state machine.** The legal-transition table and the role checks live in the `transition_request()` plpgsql function; the `booking_request_status_guard` trigger raises on any status write that does not come through it. `apps/api/src/services/request-queue.ts` is a thin typed wrapper — it calls the function and maps `P0001`–`P0005` to API error codes, and holds no rules of its own. Accept the tradeoffs: every rule change is a migration, and transition tests require a live `DATABASE_URL` in CI. Test the full table of legal moves.
 6. **`priority.ts` is pure and tested.** No DB access inside it.
 7. **Receipts are immutable once issued.** A correction is a new receipt referencing the old one.
 8. **Soft-delete users and posts.**

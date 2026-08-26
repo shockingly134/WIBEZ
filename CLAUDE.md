@@ -34,7 +34,7 @@ packages/ai   The per-group AI host: prompts, tools, agent loop, evals
 1. **Groups** (home) — chat, the AI host, the live request card, members, invite link
 2. **The request queue** — invisible to users; the admin console at `/admin` is where it's worked
 3. **Feed** — recap posts and joinable open events
-4. **Discover** — two doors: create a group and invite friends, or find new people (matchmaking, Phase 6)
+4. **Discover** — two doors: create a group and invite friends, or find new people (matchmaking, **v0.2** — do not build it)
 5. **Profile** — Wibez meter, history, settings
 
 ## Rules
@@ -43,7 +43,7 @@ packages/ai   The per-group AI host: prompts, tools, agent loop, evals
 2. **Money is always integer cents.** Never floats.
 3. **Timestamps are `timestamptz`, stored UTC, displayed `Asia/Singapore`.**
 4. **Only `apps/api` touches Postgres.**
-5. **Every `activity_requests` status change goes through `apps/api/src/services/request-queue.ts`** as a guarded state machine. Illegal transitions throw.
+5. **Postgres owns the queue state machine.** Every `activity_requests` status change goes through the `transition_request()` plpgsql function; the `booking_request_status_guard` trigger rejects any other write. `apps/api/src/services/request-queue.ts` is a thin typed wrapper that calls it and maps `P0001`–`P0005` to API error codes — it holds no transition rules. Rule changes are migrations; transition tests need a live `DATABASE_URL`.
 6. **`packages/core/src/priority.ts` is pure and tested.** No DB access inside it.
 7. **The AI host never invents a fact**, never promises a booking before `bookings.status = 'confirmed'`, never pretends to be human, and writes every action to `host_actions` before dispatching it.
 8. **Receipts: the model writes prose, never numbers.** Every currency figure in generated copy must appear verbatim in the SQL-computed set or the receipt is rejected. Receipts are immutable once issued.
@@ -76,4 +76,4 @@ pnpm lint
 
 ## What NOT to build
 
-Check `docs/PRODUCT.md` §9 first. Deferred: matchmaking (Phase 6, and only after the full safety layer), in-app games, stories, giveaways, board-game delivery, trips, birthday planning, membership tiers, Singpass, venue partnerships, agentic auto-booking, expansion beyond Singapore. If a task seems to call for one, say so instead of building it.
+Check `docs/PRODUCT.md` §9 first. Deferred: matchmaking (**v0.2**, after the beta and only after the full safety layer), in-app games, stories, giveaways, board-game delivery, trips, birthday planning, membership tiers, Singpass, venue partnerships, agentic auto-booking, expansion beyond Singapore. If a task seems to call for one, say so instead of building it.

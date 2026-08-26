@@ -2,7 +2,7 @@
 
 **Rule: new ideas come here, not into the current sprint.** Review this file on Sundays only.
 
-Already parked — see `PRODUCT.md` §9 for the reasoning. (Matchmaking is **not** here: it's planned for Phase 6, weeks 13–14, after the safety layer.)
+Already parked — see `PRODUCT.md` §9 for the reasoning. (Matchmaking is **not** here either: it is cut from v0.1 and planned for **v0.2, after the beta**. Its safety prerequisites still ship inside v0.1, in Sprint 6.)
 
 - In-app games (charades and similar) during or between meetups
 - Stories (ephemeral) and the annual "best post" giveaway — the feed itself is in v0.1, these are not

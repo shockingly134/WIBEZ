@@ -335,6 +335,8 @@ score inputs. Commit.
 
 ## P11 · Matchmaking — safety first
 
+> **v0.1 uses the safety half of this prompt only** (report, block, `/admin/reports` 24h triage, phone verification, server-side 18+). The matching half is v0.2, after the beta — see `DECISIONS.md`, 2026-08-25.
+
 ```
 Ship the safety layer BEFORE any matchmaking goes live. Both in this order.
 
