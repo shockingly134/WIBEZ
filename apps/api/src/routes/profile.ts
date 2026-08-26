@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { wibezBand } from "@wibez/core";
+import { text, wibezBand } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
@@ -41,7 +41,7 @@ profileRoutes.get("/me/profile", async (c) => {
 profileRoutes.patch("/me/profile", async (c) => {
   const actor = c.get("actor");
   const parsed = z.object({
-    display_name: z.string().min(1).max(60).optional(),
+    display_name: text(60).optional(),
     avatar_url: z.string().url().nullable().optional(),
     bio: z.string().max(500).nullable().optional(),
     neighbourhood: z.string().max(100).nullable().optional(),

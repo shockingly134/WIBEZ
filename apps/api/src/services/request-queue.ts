@@ -21,7 +21,13 @@ const CODES = {
   ADMIN:         "P0005",
 } as const;
 
-function toHttpError(err: unknown): HttpError {
+/**
+ * Maps the plpgsql error codes onto API errors. Exported because routes that
+ * call `transition_request()` inside their own transaction — quoting and
+ * booking, where the row and the status move have to stand or fall together —
+ * need the same mapping.
+ */
+export function toQueueError(err: unknown): HttpError {
   const code = (err as { code?: string })?.code;
   const message = (err as { message?: string })?.message ?? "Queue transition failed";
   switch (code) {
@@ -53,7 +59,7 @@ export async function transitionRequest(
         ${requestId}::uuid, ${to}::request_status, ${actorId}::uuid, ${reason})`;
     return row!;
   } catch (err) {
-    throw toHttpError(err);
+    throw toQueueError(err);
   }
 }
 

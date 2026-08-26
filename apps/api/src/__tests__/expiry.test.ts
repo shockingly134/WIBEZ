@@ -21,7 +21,7 @@ afterAll(async () => {
 async function quotedRequest() {
   const r = await post(owner, `/groups/${groupId}/requests`, {
     activity_type: "badminton", title: "Expiry test",
-    preferred_windows: [{ start: daysFromNow(7), end: daysFromNow(7), preference: 0 }],
+    preferred_windows: [{ start: daysFromNow(7), end: daysFromNow(7.1), preference: 0 }],
     headcount_requested: 2, budget_per_head_cents: 1500,
   });
   const id = r.body.data.id as string;
@@ -31,7 +31,7 @@ async function quotedRequest() {
   await post(admin, `/admin/requests/${id}/transition`, { to: "under_review" });
   await post(admin, `/admin/requests/${id}/quote`, {
     line_items: [{ label: "Court", qty: 1, unit_cents: 4200 }],
-    chosen_window: { start: daysFromNow(7), end: daysFromNow(7) },
+    chosen_window: { start: daysFromNow(7), end: daysFromNow(7.1) },
   });
   return id;
 }
@@ -73,7 +73,7 @@ describe("expiring a request whose window has passed", () => {
   it("takes a queued request out of the queue once every window is behind us", async () => {
     const r = await post(owner, `/groups/${groupId}/requests`, {
       activity_type: "badminton", title: "Past window",
-      preferred_windows: [{ start: daysFromNow(7), end: daysFromNow(7), preference: 0 }],
+      preferred_windows: [{ start: daysFromNow(7), end: daysFromNow(7.1), preference: 0 }],
       headcount_requested: 2,
     });
     const id = r.body.data.id;

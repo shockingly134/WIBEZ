@@ -80,7 +80,7 @@ describe("an open report holds the queue", () => {
   it("blocks submission while a report against a member is open", async () => {
     const req = await post(a, `/groups/${groupId}/requests`, {
       activity_type: "badminton", title: "Held request",
-      preferred_windows: [{ start: daysFromNow(7), end: daysFromNow(7), preference: 0 }],
+      preferred_windows: [{ start: daysFromNow(7), end: daysFromNow(7.1), preference: 0 }],
       headcount_requested: 2,
     });
     const id = req.body.data.id;

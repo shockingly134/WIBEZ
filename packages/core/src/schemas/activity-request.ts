@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { text } from "../text";
 
 /**
  * The 13 queue states. Mirrors the `request_status` Postgres enum — the
@@ -15,6 +16,9 @@ export const PreferredWindowSchema = z.object({
   start:      z.string().datetime({ offset: true }),
   end:        z.string().datetime({ offset: true }),
   preference: z.number().int().min(0).max(2).default(1),
+}).refine((w) => Date.parse(w.end) > Date.parse(w.start), {
+  message: "A window has to end after it starts",
+  path: ["end"],
 });
 
 export const ActivityRequestSchema = z.object({
@@ -22,8 +26,8 @@ export const ActivityRequestSchema = z.object({
   group_id:              z.string().uuid(),
   created_by:            z.string().uuid(),
   source:                RequestSourceSchema,
-  activity_type:         z.string().min(1).max(50),
-  title:                 z.string().min(1).max(140),
+  activity_type:         text(50),
+  title:                 text(140),
   description:           z.string().nullable(),
   preferred_windows:     z.array(PreferredWindowSchema),
   headcount_requested:   z.number().int().positive(),

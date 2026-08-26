@@ -77,8 +77,29 @@ inviteRoutes.post("/:token/accept", requireAuth, async (c) => {
     throw conflict("already_a_member", "You are already in this group");
   }
 
-  // One transaction: rejoining must not burn a use if the counter update fails.
+  /**
+   * The cap is re-checked inside the transaction, against a locked row.
+   *
+   * Checking it on the copy read above was enough right up until two people
+   * opened the link at the same moment, at which point a one-use invite let
+   * both of them in. The read above stays for the friendly error message; this
+   * is the one that actually holds.
+   */
   await sql.begin(async (tx) => {
+    const [locked] = await tx`
+      SELECT use_count, max_uses, revoked_at, expires_at
+      FROM group_invites WHERE id = ${invite.id} FOR UPDATE`;
+
+    if (locked!.revoked_at) {
+      throw forbidden("invite_revoked", "This invite link was revoked");
+    }
+    if (new Date(locked!.expires_at as string).getTime() <= Date.now()) {
+      throw forbidden("invite_expired", "This invite link has expired");
+    }
+    if ((locked!.use_count as number) >= (locked!.max_uses as number)) {
+      throw forbidden("invite_exhausted", "This invite link has been used up");
+    }
+
     if (existing) {
       await tx`UPDATE group_members SET left_at = NULL, joined_at = NOW()
                WHERE group_id = ${invite.group_id} AND user_id = ${actor.id}`;

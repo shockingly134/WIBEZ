@@ -1,10 +1,10 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { RequestStatusSchema } from "@wibez/core";
+import { RequestStatusSchema, text } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, notFound, ok } from "../http";
 import { requireAdmin, requireAuth } from "../middleware/auth";
-import { legalTransitions, transitionRequest } from "../services/request-queue";
+import { legalTransitions, toQueueError, transitionRequest } from "../services/request-queue";
 import { priorityInputFor, recomputeOpenRequests, recomputePriority } from "../services/priority";
 import { recomputeWibez } from "../services/wibez";
 import { expirePastWindows, expireStaleQuotes } from "../services/expiry";
@@ -23,7 +23,19 @@ const OPEN_STATUSES = [
 /** The queue. Priority-ranked, filterable — the screen you live in. */
 adminRoutes.get("/queue", async (c) => {
   const q = c.req.query();
-  const statuses = q.status ? q.status.split(",") : [...OPEN_STATUSES];
+
+  // A typo in the filter used to come back as an empty queue, which reads as
+  // "nothing to do" — the most dangerous wrong answer this screen can give.
+  const statuses = q.status ? q.status.split(",").map((s) => s.trim()) : [...OPEN_STATUSES];
+  const unknown = statuses.filter((s) => !RequestStatusSchema.safeParse(s).success);
+  if (unknown.length > 0) {
+    throw badRequest("unknown_status", `Not a request status: ${unknown.join(", ")}`);
+  }
+
+  const limit = Number(q.limit ?? 100);
+  if (!Number.isFinite(limit) || limit < 1) {
+    throw badRequest("invalid_limit", "limit must be a positive number");
+  }
   const rows = await sql`
     SELECT r.id, r.title, r.activity_type, r.status, r.priority_score,
            r.headcount_requested, r.headcount_confirmed, r.budget_per_head_cents,
@@ -45,7 +57,7 @@ adminRoutes.get("/queue", async (c) => {
       ${q.activity_type ? sql`AND r.activity_type = ${q.activity_type}` : sql``}
       ${q.group_id ? sql`AND r.group_id = ${q.group_id}::uuid` : sql``}
     ORDER BY r.priority_score DESC, r.created_at ASC
-    LIMIT ${Number(q.limit ?? 100)}`;
+    LIMIT ${Math.min(limit, 500)}`;
   return ok(c, rows);
 });
 
@@ -129,7 +141,7 @@ adminRoutes.post("/requests/:id/transition", async (c) => {
 });
 
 const LineItem = z.object({
-  label: z.string().min(1).max(120),
+  label: text(120),
   qty: z.number().int().positive(),
   /** integer cents, always — CLAUDE.md rule 2 */
   unit_cents: z.number().int().nonnegative(),
@@ -165,32 +177,64 @@ adminRoutes.post("/requests/:id/quote", async (c) => {
   const headcount = b.headcount ?? req.headcount_confirmed ?? req.headcount_requested;
   if (headcount < 1) throw badRequest("no_headcount", "Nobody has confirmed yet");
 
+  // A window that ends before it starts would go onto a receipt and into a
+  // vendor call. Cheaper to catch here than to explain to a group on the day.
+  if (Date.parse(b.chosen_window.end) <= Date.parse(b.chosen_window.start)) {
+    throw badRequest("window_backwards", "The window has to end after it starts");
+  }
+
   const venueTotal = b.line_items.reduce((sum, li) => sum + li.qty * li.unit_cents, 0);
   const platformFee = PLATFORM_FEE_PER_HEAD_CENTS * headcount;
   const total = venueTotal + platformFee;
+
+  // Money is integer cents in an int4 column. A fat-fingered line item used to
+  // reach the insert and come back as a 500; the real answer is that the number
+  // is wrong, and this is a quote for a badminton court.
+  const MAX_CENTS = 2_147_483_647;
+  if (!Number.isSafeInteger(total) || total > MAX_CENTS || total < 0) {
+    throw badRequest("total_out_of_range", "That total is not a plausible amount");
+  }
   // Rounded up so the group never collects less than the bill.
   const perHead = Math.ceil(total / headcount);
 
   const expires = new Date(Date.now() + (b.ttl_hours ?? 48) * 3_600_000);
 
-  const [quote] = await sql`
-    INSERT INTO quotes (request_id, admin_id, line_items, venue_total_cents,
-                        platform_fee_cents, total_cents, per_head_cents,
-                        chosen_window, expires_at)
-    VALUES (${id}::uuid, ${actor.id}, ${JSON.stringify(b.line_items)}, ${venueTotal},
-            ${platformFee}, ${total}, ${perHead},
-            ${JSON.stringify(b.chosen_window)}, ${expires.toISOString()})
-    RETURNING *`;
+  /**
+   * One transaction: the quote row and the status move stand or fall together.
+   * Quoting a request the state machine will not accept used to insert the row
+   * anyway and then fail, leaving a price attached to a request nobody quoted.
+   *
+   * Re-quoting supersedes the previous one. Two quotes sitting at 'sent' meant
+   * the group could accept either, and the expiry cron would kill the request
+   * off the back of the older one while a live price was on the table.
+   */
+  const quote = await sql.begin(async (tx) => {
+    await tx`
+      UPDATE quotes SET status = 'superseded'
+      WHERE request_id = ${id}::uuid AND status = 'sent'`;
 
-  // A quote only means anything once the request says so.
-  if (req.status !== "quoted") {
-    if (req.status === "queued") {
-      await transitionRequest(id, "under_review", { actorId: actor.id });
+    const [row] = await tx`
+      INSERT INTO quotes (request_id, admin_id, line_items, venue_total_cents,
+                          platform_fee_cents, total_cents, per_head_cents,
+                          chosen_window, expires_at)
+      VALUES (${id}::uuid, ${actor.id}, ${JSON.stringify(b.line_items)}, ${venueTotal},
+              ${platformFee}, ${total}, ${perHead},
+              ${JSON.stringify(b.chosen_window)}, ${expires.toISOString()})
+      RETURNING *`;
+
+    // A quote only means anything once the request says so.
+    if (req.status !== "quoted") {
+      if (req.status === "queued") {
+        await tx`SELECT transition_request(${id}::uuid, 'under_review'::request_status,
+                 ${actor.id}::uuid, NULL)`;
+      }
+      await tx`SELECT transition_request(${id}::uuid, 'quoted'::request_status,
+               ${actor.id}::uuid, NULL)`;
     }
-    await transitionRequest(id, "quoted", { actorId: actor.id });
-  }
-  await recomputePriority(id);
+    return row!;
+  }).catch((err: unknown) => { throw toQueueError(err); });
 
+  await recomputePriority(id);
   return ok(c, quote, 201);
 });
 
@@ -199,7 +243,7 @@ adminRoutes.post("/requests/:id/book", async (c) => {
   const actor = c.get("actor");
   const id = c.req.param("id");
   const parsed = z.object({
-    vendor: z.string().min(1).max(200),
+    vendor: text(200),
     external_ref: z.string().max(200).optional(),
     confirmation_url: z.string().url().optional(),
     venue_id: z.string().uuid().optional(),
@@ -212,16 +256,38 @@ adminRoutes.post("/requests/:id/book", async (c) => {
     ORDER BY created_at DESC LIMIT 1`;
   if (!quote) throw badRequest("no_accepted_quote", "The group has not accepted a quote yet");
 
-  const [booking] = await sql`
-    INSERT INTO bookings (request_id, quote_id, venue_id, vendor, external_ref,
-                          confirmation_url, booked_by, booked_at, status)
-    VALUES (${id}::uuid, ${quote.id}, ${b.venue_id ?? null}, ${b.vendor},
-            ${b.external_ref ?? null}, ${b.confirmation_url ?? null},
-            ${actor.id}, NOW(), 'confirmed')
-    RETURNING *`;
+  if (b.venue_id) {
+    const [venue] = await sql`
+      SELECT v.activity_type FROM venues v WHERE v.id = ${b.venue_id}::uuid`;
+    if (!venue) throw notFound("venue_not_found", "No such venue");
+    const [req] = await sql`
+      SELECT activity_type FROM activity_requests WHERE id = ${id}::uuid`;
+    if (venue.activity_type !== req!.activity_type) {
+      throw badRequest(
+        "venue_activity_mismatch",
+        `That venue does ${venue.activity_type}, not ${req!.activity_type}`,
+      );
+    }
+  }
 
-  const request = await transitionRequest(id, "booked", { actorId: actor.id });
-  return ok(c, { booking, request }, 201);
+  const result = await sql.begin(async (tx) => {
+    const [booking] = await tx`
+      INSERT INTO bookings (request_id, quote_id, venue_id, vendor, external_ref,
+                            confirmation_url, booked_by, booked_at, status)
+      VALUES (${id}::uuid, ${quote.id}, ${b.venue_id ?? null}, ${b.vendor},
+              ${b.external_ref ?? null}, ${b.confirmation_url ?? null},
+              ${actor.id}, NOW(), 'confirmed')
+      RETURNING *`;
+
+    // Inside the transaction, so booking twice cannot leave a duplicate row in
+    // the ledger behind a failed transition.
+    const [request] = await tx`
+      SELECT * FROM transition_request(${id}::uuid, 'booked'::request_status,
+             ${actor.id}::uuid, NULL)`;
+    return { booking: booking!, request: request! };
+  }).catch((err: unknown) => { throw toQueueError(err); });
+
+  return ok(c, result, 201);
 });
 
 /** Safety triage, 24h SLA — PRODUCT §8. */
@@ -279,12 +345,14 @@ adminRoutes.post("/requests/:id/attendance", async (c) => {
     throw badRequest("not_booked", "Attendance only applies to a booked activity");
   }
 
+  // `left_at IS NULL` is deliberately absent: someone who attended and then
+  // left the group still attended, and their meter should say so.
   const members = await sql`
-    SELECT user_id FROM group_members WHERE group_id = ${req.group_id} AND left_at IS NULL`;
+    SELECT user_id FROM group_members WHERE group_id = ${req.group_id}`;
   const memberIds = new Set(members.map((m) => m.user_id as string));
   const stray = parsed.data.entries.filter((e) => !memberIds.has(e.user_id));
   if (stray.length > 0) {
-    throw badRequest("not_a_member", "Every entry must be an active member of the group");
+    throw badRequest("not_a_member", "Every entry must be someone who was in the group");
   }
 
   for (const e of parsed.data.entries) {

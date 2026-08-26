@@ -4,7 +4,7 @@ import { CreateActivityRequestSchema } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
-import { requireMember } from "../services/groups";
+import { membershipOf, requireMember } from "../services/groups";
 import { recomputePriority } from "../services/priority";
 import { transitionRequest } from "../services/request-queue";
 
@@ -16,6 +16,9 @@ async function loadRequest(id: string) {
   if (!row) throw notFound("request_not_found", "No such request");
   return row;
 }
+
+/** Statuses where the group can still change its mind about who is coming. */
+const VOTABLE = new Set(["draft", "voting", "queued", "info_needed"]);
 
 /** Confirmed headcount is derived from the votes, never sent by the client. */
 async function syncHeadcount(requestId: string) {
@@ -31,6 +34,12 @@ requestRoutes.post("/groups/:groupId/requests", async (c) => {
   const actor = c.get("actor");
   const groupId = c.req.param("groupId");
   await requireMember(groupId, actor);
+
+  const [group] = await sql`
+    SELECT archived_at FROM groups WHERE id = ${groupId}::uuid`;
+  if (group?.archived_at) {
+    throw forbidden("group_archived", "That group has been archived");
+  }
 
   const parsed = CreateActivityRequestSchema.safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) {
@@ -84,13 +93,32 @@ requestRoutes.get("/requests/:id", async (c) => {
 requestRoutes.put("/requests/:id/vote", async (c) => {
   const actor = c.get("actor");
   const req = await loadRequest(c.req.param("id"));
-  await requireMember(req.group_id as string, actor);
+
+  // Membership, not `requireMember` — a platform admin may read any group, but
+  // a vote is a statement about who is turning up. An admin's vote used to
+  // inflate the confirmed headcount, and commitment feeds the queue ranking.
+  const role = await membershipOf(req.group_id as string, actor.id);
+  if (!role) throw forbidden("not_a_member", "Only members of the group can vote");
 
   const parsed = z.object({
     vote: z.enum(["in", "out", "maybe"]),
     window_prefs: z.array(z.number().int().nonnegative()).default([]),
   }).safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) throw badRequest("invalid_body", "vote must be in, out or maybe");
+
+  // Voting on a cancelled or already-quoted request would silently move the
+  // confirmed headcount out from under a price the admin has already given.
+  if (!VOTABLE.has(req.status as string)) {
+    throw badRequest("voting_closed", `Voting is closed on a ${req.status} request`);
+  }
+
+  // Preferences are indexes into the request's own windows. Anything else is a
+  // client bug that would otherwise sit in the database looking like a choice.
+  const windowCount = ((req.preferred_windows ?? []) as unknown[]).length;
+  const stray = parsed.data.window_prefs.filter((i) => i >= windowCount);
+  if (stray.length > 0) {
+    throw badRequest("unknown_window", `No window at index ${stray.join(", ")}`);
+  }
 
   await sql`
     INSERT INTO request_votes (request_id, user_id, vote, window_prefs)
@@ -128,6 +156,14 @@ requestRoutes.post("/requests/:id/submit", async (c) => {
     throw forbidden(`request_${override.rule}`, override.reason);
   }
 
+  // Submitting is idempotent. Someone chasing their friends will hit this
+  // button more than once, and "Illegal status transition: voting -> voting"
+  // is not an answer to that.
+  const current = await loadRequest(req.id as string);
+  if (current.status === target) {
+    return ok(c, { request: current, priority });
+  }
+
   const row = await transitionRequest(req.id as string, target, { actorId: actor.id });
   return ok(c, { request: row, priority });
 });
@@ -145,6 +181,10 @@ requestRoutes.post("/requests/:id/accept-quote", async (c) => {
   const actor = c.get("actor");
   const req = await loadRequest(c.req.param("id"));
   await requireMember(req.group_id as string, actor);
+
+  // Two people in the group tapping accept at nearly the same time is the
+  // normal case, not an error.
+  if (req.status === "accepted") return ok(c, req);
 
   const row = await transitionRequest(req.id as string, "accepted", { actorId: actor.id });
   await sql`

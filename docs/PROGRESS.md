@@ -26,10 +26,21 @@ gated on Firebase, Anthropic and Stripe.
 | `packages/ai` | Still a version const — needs `ANTHROPIC_API_KEY` |
 | CI | `.github/workflows/ci.yml` — Postgres service, migrate, typecheck, test, seed, build |
 
+**Bug hunt, six passes:** 25 defects found and fixed — repeated actions raising
+state-machine errors, blocks unenforced on every route reachable by post id, a
+report able to stall any group's queue, quote and booking rows surviving a failed
+transition, two live quotes at once, check-then-act on the invite cap and event
+capacity, malformed input answering 500, and whitespace-only names. All 25 have a
+named regression test in `apps/api/src/__tests__/regressions.test.ts`.
+
+**Known gap:** the RLS policies are correct but nothing relies on them — the API
+connects as the tables' owner and authorises in application code. Closing it is
+Sprint 6 hardening; `apps/api/src/db.ts` records exactly what it needs.
+
 **Blocked on accounts:** Firestore chat and FCM (Firebase) · the AI host (Anthropic) ·
 payments and receipts delivery (Stripe) · TestFlight (Apple).
 
-**Test counts:** core 77 · db 28 · api 169 = **274**. `pnpm typecheck` 7/7,
+**Test counts:** core 77 · db 28 · api 205 = **310**. `pnpm typecheck` 7/7,
 `pnpm build` clean across web and mobile.
 
 **Verified by hand:** the console works end to end in a browser, and the Expo app

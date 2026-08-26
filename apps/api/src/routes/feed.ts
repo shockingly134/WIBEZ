@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { text } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, conflict, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
@@ -36,6 +37,24 @@ async function loadPost(id: string) {
   return post;
 }
 
+/**
+ * A post the actor is allowed to see at all.
+ *
+ * Every read and every write goes through this. Filtering the feed query alone
+ * was not enough — a blocked person could still like, comment on and register
+ * interest in a post by its id, which is exactly the contact blocking exists to
+ * stop. Blocked posts 404 rather than 403: confirming the post exists tells the
+ * blocked person something they should not learn.
+ */
+async function loadVisiblePost(actorId: string, id: string) {
+  const post = await loadPost(id);
+  const blocked = await blockedUserIds(actorId);
+  if (blocked.includes(post.author_id as string)) {
+    throw notFound("post_not_found", "No such post");
+  }
+  return post;
+}
+
 feedRoutes.post("/posts", async (c) => {
   const actor = c.get("actor");
   const parsed = CreatePost.safeParse(await c.req.json().catch(() => ({})));
@@ -49,9 +68,14 @@ feedRoutes.post("/posts", async (c) => {
   }
   if (b.group_id) {
     const [member] = await sql`
-      SELECT 1 FROM group_members
-      WHERE group_id = ${b.group_id}::uuid AND user_id = ${actor.id} AND left_at IS NULL`;
+      SELECT g.archived_at FROM group_members gm
+      JOIN groups g ON g.id = gm.group_id
+      WHERE gm.group_id = ${b.group_id}::uuid AND gm.user_id = ${actor.id}
+        AND gm.left_at IS NULL`;
     if (!member) throw forbidden("not_a_member", "You can only post on behalf of your own group");
+    if (member.archived_at) {
+      throw forbidden("group_archived", "That group has been archived");
+    }
   }
 
   const [post] = await sql`
@@ -80,9 +104,21 @@ feedRoutes.post("/posts", async (c) => {
 feedRoutes.get("/feed", async (c) => {
   const actor = c.get("actor");
   const blocked = await blockedUserIds(actor.id);
-  const limit = Math.min(Number(c.req.query("limit") ?? 30), 100);
+  const rawLimit = Number(c.req.query("limit") ?? 30);
+  if (!Number.isFinite(rawLimit) || rawLimit < 1) {
+    throw badRequest("invalid_limit", "limit must be a positive number");
+  }
+  const limit = Math.min(rawLimit, 100);
+
   const before = c.req.query("before");
+  if (before !== undefined && Number.isNaN(Date.parse(before))) {
+    throw badRequest("invalid_cursor", "before must be an ISO 8601 timestamp");
+  }
+
   const kind = c.req.query("kind");
+  if (kind !== undefined && kind !== "recap" && kind !== "open_event") {
+    throw badRequest("invalid_kind", "kind must be recap or open_event");
+  }
 
   const rows = await sql`
     SELECT p.id, p.kind, p.caption, p.activity_type, p.event_at, p.capacity,
@@ -117,12 +153,8 @@ feedRoutes.get("/feed", async (c) => {
 
 feedRoutes.get("/posts/:id", async (c) => {
   const actor = c.get("actor");
-  const post = await loadPost(c.req.param("id"));
-
+  const post = await loadVisiblePost(c.get("actor").id, c.req.param("id"));
   const blocked = await blockedUserIds(actor.id);
-  if (blocked.includes(post.author_id as string)) {
-    throw notFound("post_not_found", "No such post");
-  }
 
   const media = await sql`
     SELECT url, width, height FROM post_media WHERE post_id = ${post.id} ORDER BY ordinal`;
@@ -152,7 +184,7 @@ feedRoutes.delete("/posts/:id", async (c) => {
 
 feedRoutes.post("/posts/:id/like", async (c) => {
   const actor = c.get("actor");
-  const post = await loadPost(c.req.param("id"));
+  const post = await loadVisiblePost(actor.id, c.req.param("id"));
   await sql`INSERT INTO post_likes (post_id, user_id) VALUES (${post.id}, ${actor.id})
             ON CONFLICT DO NOTHING`;
   const [{ count }] = await sql`
@@ -162,7 +194,7 @@ feedRoutes.post("/posts/:id/like", async (c) => {
 
 feedRoutes.delete("/posts/:id/like", async (c) => {
   const actor = c.get("actor");
-  const post = await loadPost(c.req.param("id"));
+  const post = await loadVisiblePost(actor.id, c.req.param("id"));
   await sql`DELETE FROM post_likes WHERE post_id = ${post.id} AND user_id = ${actor.id}`;
   const [{ count }] = await sql`
     SELECT count(*)::int FROM post_likes WHERE post_id = ${post.id}`;
@@ -171,8 +203,8 @@ feedRoutes.delete("/posts/:id/like", async (c) => {
 
 feedRoutes.post("/posts/:id/comments", async (c) => {
   const actor = c.get("actor");
-  const post = await loadPost(c.req.param("id"));
-  const parsed = z.object({ body: z.string().min(1).max(2000) })
+  const post = await loadVisiblePost(actor.id, c.req.param("id"));
+  const parsed = z.object({ body: text(2000) })
     .safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) throw badRequest("invalid_body", "A comment needs a body");
 
@@ -184,8 +216,13 @@ feedRoutes.post("/posts/:id/comments", async (c) => {
 
 feedRoutes.delete("/posts/:postId/comments/:id", async (c) => {
   const actor = c.get("actor");
+  // Scoped to the post in the path: an id alone was enough to reach a comment
+  // on any other post, which makes the route's shape a lie.
   const [comment] = await sql`
-    SELECT * FROM post_comments WHERE id = ${c.req.param("id")}::uuid AND deleted_at IS NULL`;
+    SELECT * FROM post_comments
+    WHERE id = ${c.req.param("id")}::uuid
+      AND post_id = ${c.req.param("postId")}::uuid
+      AND deleted_at IS NULL`;
   if (!comment) throw notFound("comment_not_found", "No such comment");
   if (comment.user_id !== actor.id && actor.role !== "admin") {
     throw forbidden("not_the_author", "You can only delete your own comments");
@@ -197,42 +234,51 @@ feedRoutes.delete("/posts/:postId/comments/:id", async (c) => {
 /** Registering interest in an open event. */
 feedRoutes.put("/posts/:id/interest", async (c) => {
   const actor = c.get("actor");
-  const post = await loadPost(c.req.param("id"));
+  const post = await loadVisiblePost(actor.id, c.req.param("id"));
   if (post.kind !== "open_event") {
     throw badRequest("not_an_event", "Only an open event takes interest");
   }
   if (post.author_id === actor.id) {
     throw badRequest("own_event", "You are already hosting this one");
   }
-  if (await blockedUserIds(actor.id).then((b) => b.includes(post.author_id as string))) {
-    throw notFound("post_not_found", "No such post");
-  }
 
   const parsed = z.object({ status: z.enum(["interested", "joined"]).default("interested") })
     .safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) throw badRequest("invalid_body", "status must be interested or joined");
 
-  const [{ joined }] = await sql`
-    SELECT count(*)::int AS joined FROM event_interests
-    WHERE post_id = ${post.id} AND status = 'joined' AND user_id <> ${actor.id}`;
-  // +1 for the host, who never appears in event_interests.
-  if (parsed.data.status === "joined" && joined + 1 >= (post.capacity as number)) {
-    throw conflict("event_full", "This event is full");
-  }
+  /**
+   * Counting and then inserting in two statements let three people take the
+   * last two seats at once. Locking the post row first serialises everyone
+   * joining the same event, which is the only place it matters.
+   */
+  const count = await sql.begin(async (tx) => {
+    await tx`SELECT id FROM posts WHERE id = ${post.id} FOR UPDATE`;
 
-  await sql`
-    INSERT INTO event_interests (post_id, user_id, status)
-    VALUES (${post.id}, ${actor.id}, ${parsed.data.status})
-    ON CONFLICT (post_id, user_id) DO UPDATE SET status = EXCLUDED.status`;
+    const [{ joined }] = await tx`
+      SELECT count(*)::int AS joined FROM event_interests
+      WHERE post_id = ${post.id} AND status = 'joined' AND user_id <> ${actor.id}`;
+    // +1 for the host, who never appears in event_interests.
+    if (parsed.data.status === "joined" && joined + 1 >= (post.capacity as number)) {
+      throw conflict("event_full", "This event is full");
+    }
 
-  const [{ count }] = await sql`
-    SELECT count(*)::int FROM event_interests WHERE post_id = ${post.id} AND status = 'joined'`;
+    await tx`
+      INSERT INTO event_interests (post_id, user_id, status)
+      VALUES (${post.id}, ${actor.id}, ${parsed.data.status})
+      ON CONFLICT (post_id, user_id) DO UPDATE SET status = EXCLUDED.status`;
+
+    const [{ count }] = await tx`
+      SELECT count(*)::int FROM event_interests
+      WHERE post_id = ${post.id} AND status = 'joined'`;
+    return count as number;
+  });
+
   return ok(c, { status: parsed.data.status, joined_count: count });
 });
 
 feedRoutes.delete("/posts/:id/interest", async (c) => {
   const actor = c.get("actor");
-  const post = await loadPost(c.req.param("id"));
+  const post = await loadVisiblePost(actor.id, c.req.param("id"));
   await sql`DELETE FROM event_interests
             WHERE post_id = ${post.id} AND user_id = ${actor.id}`;
   return ok(c, { status: null });

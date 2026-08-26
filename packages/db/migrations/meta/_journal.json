@@ -15,6 +15,13 @@
       "when": 1787661924183,
       "tag": "0001_queue_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1787661924184,
+      "tag": "0002_quote_superseded",
+      "breakpoints": true
     }
   ]
 }

@@ -33,7 +33,7 @@ export const requestStatusEnum = pgEnum("request_status", [
 export const voteEnum = pgEnum("vote", ["in", "out", "maybe"]);
 
 export const quoteStatusEnum = pgEnum("quote_status", [
-  "sent", "accepted", "rejected", "expired",
+  "sent", "accepted", "rejected", "expired", "superseded",
 ]);
 export const bookingStatusEnum = pgEnum("booking_status", [
   "pending", "confirmed", "cancelled",

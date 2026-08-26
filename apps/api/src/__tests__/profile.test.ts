@@ -109,7 +109,7 @@ describe("deleting your account", () => {
 
     const req = await post(owner, `/groups/${groupId}/requests`, {
       activity_type: "badminton", title: "Survives deletion",
-      preferred_windows: [{ start: daysFromNow(7), end: daysFromNow(7), preference: 0 }],
+      preferred_windows: [{ start: daysFromNow(7), end: daysFromNow(7.1), preference: 0 }],
       headcount_requested: 2, budget_per_head_cents: 1500,
     });
     const id = req.body.data.id;
@@ -119,7 +119,7 @@ describe("deleting your account", () => {
     await post(admin, `/admin/requests/${id}/transition`, { to: "under_review" });
     await post(admin, `/admin/requests/${id}/quote`, {
       line_items: [{ label: "Court", qty: 1, unit_cents: 4200 }],
-      chosen_window: { start: daysFromNow(7), end: daysFromNow(7) },
+      chosen_window: { start: daysFromNow(7), end: daysFromNow(7.1) },
     });
     await post(owner, `/requests/${id}/accept-quote`);
     await post(admin, `/admin/requests/${id}/book`, { vendor: "Survive Hall" });

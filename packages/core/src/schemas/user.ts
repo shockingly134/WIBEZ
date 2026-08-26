@@ -1,11 +1,12 @@
 import { z } from "zod";
+import { text } from "../text";
 
 export const UserRoleSchema = z.enum(["member", "admin"]);
 
 /** `dob` gates 18+ server-side and is never exposed to other users. */
 export const UserSchema = z.object({
   id:           z.string().uuid(),
-  display_name: z.string().min(1).max(60),
+  display_name: text(60),
   avatar_url:   z.string().url().nullable(),
   role:         UserRoleSchema,
   created_at:   z.string().datetime({ offset: true }),
@@ -20,7 +21,7 @@ export const PrivateUserSchema = UserSchema.extend({
 });
 
 export const RegisterUserSchema = z.object({
-  display_name: z.string().min(1).max(60),
+  display_name: text(60),
   dob:          z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "dob must be YYYY-MM-DD"),
   phone:        z.string().max(20).optional(),
   email:        z.string().email().optional(),

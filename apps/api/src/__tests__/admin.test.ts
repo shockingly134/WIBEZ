@@ -31,7 +31,7 @@ async function queuedRequest() {
   const r = await post(owner, `/groups/${groupId}/requests`, {
     activity_type: "bowling",
     title: "Bowling next Saturday",
-    preferred_windows: [{ start: daysFromNow(7), end: daysFromNow(7), preference: 0 }],
+    preferred_windows: [{ start: daysFromNow(7), end: daysFromNow(7.1), preference: 0 }],
     headcount_requested: 4,
     budget_per_head_cents: 1500,
   });
@@ -163,7 +163,7 @@ describe("quoting", () => {
     const id = await queuedRequest();
     const r = await post(admin, `/admin/requests/${id}/quote`, {
       line_items: [{ label: "Two lanes, 2 hours", qty: 2, unit_cents: 4200 }],
-      chosen_window: { start: daysFromNow(7), end: daysFromNow(7) },
+      chosen_window: { start: daysFromNow(7), end: daysFromNow(7.1) },
     });
     expect(r.status).toBe(201);
     expect(r.body.data.venue_total_cents).toBe(8400);
@@ -179,7 +179,7 @@ describe("quoting", () => {
     const id = await queuedRequest();
     const r = await post(admin, `/admin/requests/${id}/quote`, {
       line_items: [{ label: "Odd total", qty: 1, unit_cents: 1001 }],
-      chosen_window: { start: daysFromNow(7), end: daysFromNow(7) },
+      chosen_window: { start: daysFromNow(7), end: daysFromNow(7.1) },
     });
     // (1001 + 800) / 4 = 450.25
     expect(r.body.data.per_head_cents).toBe(451);
@@ -188,7 +188,7 @@ describe("quoting", () => {
   it("rejects a quote with no line items", async () => {
     const id = await queuedRequest();
     expect((await post(admin, `/admin/requests/${id}/quote`, {
-      line_items: [], chosen_window: { start: daysFromNow(7), end: daysFromNow(7) },
+      line_items: [], chosen_window: { start: daysFromNow(7), end: daysFromNow(7.1) },
     })).status).toBe(400);
   });
 
@@ -196,7 +196,7 @@ describe("quoting", () => {
     const id = await queuedRequest();
     expect((await post(admin, `/admin/requests/${id}/quote`, {
       line_items: [{ label: "Float", qty: 1, unit_cents: 42.5 }],
-      chosen_window: { start: daysFromNow(7), end: daysFromNow(7) },
+      chosen_window: { start: daysFromNow(7), end: daysFromNow(7.1) },
     })).status).toBe(400);
   });
 
@@ -204,7 +204,7 @@ describe("quoting", () => {
     const id = await queuedRequest();
     expect((await post(owner, `/admin/requests/${id}/quote`, {
       line_items: [{ label: "Free please", qty: 1, unit_cents: 0 }],
-      chosen_window: { start: daysFromNow(7), end: daysFromNow(7) },
+      chosen_window: { start: daysFromNow(7), end: daysFromNow(7.1) },
     })).status).toBe(403);
   });
 });
@@ -214,7 +214,7 @@ describe("the full round trip", () => {
     const id = await queuedRequest();
     await post(admin, `/admin/requests/${id}/quote`, {
       line_items: [{ label: "Two lanes", qty: 2, unit_cents: 4200 }],
-      chosen_window: { start: daysFromNow(7), end: daysFromNow(7) },
+      chosen_window: { start: daysFromNow(7), end: daysFromNow(7.1) },
     });
 
     const accepted = await post(owner, `/requests/${id}/accept-quote`);
@@ -236,7 +236,7 @@ describe("the full round trip", () => {
     const id = await queuedRequest();
     await post(admin, `/admin/requests/${id}/quote`, {
       line_items: [{ label: "Two lanes", qty: 2, unit_cents: 4200 }],
-      chosen_window: { start: daysFromNow(7), end: daysFromNow(7) },
+      chosen_window: { start: daysFromNow(7), end: daysFromNow(7.1) },
     });
     const r = await post(admin, `/admin/requests/${id}/book`, { vendor: "Console Hall" });
     expect(r.status).toBe(400);

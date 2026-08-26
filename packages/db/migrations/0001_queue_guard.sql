@@ -198,10 +198,13 @@ CREATE TRIGGER receipts_immutable
 --> statement-breakpoint
 
 -- ── ROW-LEVEL SECURITY ───────────────────────────────────────────────────────
--- The API does `SET LOCAL app.current_user_id` per request, and
--- `SET LOCAL app.is_admin = 'true'` for console requests after checking
--- users.role server-side. RLS is defence in depth — the API still authorises
--- every route itself.
+-- These policies are correct but are NOT yet load-bearing. The API connects as
+-- the tables' owner, and an owner bypasses its own policies unless
+-- FORCE ROW LEVEL SECURITY is set, so authorisation today lives entirely in
+-- application code (see apps/api/src/db.ts for what closing that gap needs).
+-- The intended runtime contract, once a non-owner role exists: the API sets
+-- `app.current_user_id` per request via SET LOCAL, and `app.is_admin` for
+-- console requests, after checking users.role server-side.
 --
 -- Policies are FOR ALL, not FOR SELECT: a table with RLS on and only a SELECT
 -- policy silently rejects every INSERT and UPDATE.

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { text } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, conflict, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
@@ -12,13 +13,13 @@ export const groupRoutes = new Hono();
 groupRoutes.use("*", requireAuth);
 
 const CreateGroup = z.object({
-  name: z.string().min(1).max(100),
+  name: text(100),
   neighbourhood: z.string().max(100).optional(),
   avatar_url: z.string().url().optional(),
 });
 
 const UpdateGroup = z.object({
-  name: z.string().min(1).max(100).optional(),
+  name: text(100).optional(),
   neighbourhood: z.string().max(100).nullable().optional(),
   avatar_url: z.string().url().nullable().optional(),
   host_enabled: z.boolean().optional(),
@@ -186,6 +187,13 @@ groupRoutes.post("/:id/invites", async (c) => {
   const actor = c.get("actor");
   const id = c.req.param("id");
   await requireGroupAdmin(id, actor);
+
+  // An archived group is gone as far as everyone in it is concerned; handing
+  // out a link into it is a dead end for whoever follows it.
+  const [group] = await sql`SELECT archived_at FROM groups WHERE id = ${id}::uuid`;
+  if (group?.archived_at) {
+    throw forbidden("group_archived", "That group has been archived");
+  }
   const body = await parse(
     z.object({
       ttl_days: z.number().int().min(1).max(90).optional(),

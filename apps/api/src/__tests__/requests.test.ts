@@ -7,7 +7,7 @@ let groupId: string;
 const created: string[] = [];
 
 const window = (days: number) => [{
-  start: daysFromNow(days), end: daysFromNow(days), preference: 0,
+  start: daysFromNow(days), end: daysFromNow(days + 0.1), preference: 0,
 }];
 
 beforeAll(async () => {

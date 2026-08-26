@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { sql } from "../db";
-import { badRequest, conflict, notFound, ok } from "../http";
+import { badRequest, conflict, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
 import { blockedUserIds } from "../services/blocks";
 
@@ -34,6 +34,28 @@ safetyRoutes.post("/reports", async (c) => {
   const [target] = await sql`
     SELECT id FROM users WHERE id = ${b.reported_user_id}::uuid AND deleted_at IS NULL`;
   if (!target) throw notFound("user_not_found", "No such user");
+
+  /**
+   * A report naming a group puts that group's whole queue on hold through the
+   * §4 unresolved-report rule. Without this check anyone could stall any
+   * group's bookings by filing a report against a stranger and pointing it at
+   * them. Both people must actually be in the group.
+   */
+  if (b.group_id) {
+    const [reporterIn] = await sql`
+      SELECT 1 FROM group_members
+      WHERE group_id = ${b.group_id}::uuid AND user_id = ${actor.id} AND left_at IS NULL`;
+    if (!reporterIn) {
+      throw forbidden("not_a_member", "You can only report someone in a group you are in");
+    }
+    const [targetIn] = await sql`
+      SELECT 1 FROM group_members
+      WHERE group_id = ${b.group_id}::uuid AND user_id = ${b.reported_user_id}::uuid
+        AND left_at IS NULL`;
+    if (!targetIn) {
+      throw badRequest("not_in_group", "That person is not in this group");
+    }
+  }
 
   // One open report per pair; piling on does not speed up triage.
   const [existing] = await sql`
@@ -74,7 +96,9 @@ safetyRoutes.post("/blocks", async (c) => {
   if (parsed.data.user_id === actor.id) {
     throw badRequest("cannot_block_self", "You cannot block yourself");
   }
-  const [target] = await sql`SELECT id FROM users WHERE id = ${parsed.data.user_id}::uuid`;
+  const [target] = await sql`
+    SELECT id FROM users
+    WHERE id = ${parsed.data.user_id}::uuid AND deleted_at IS NULL`;
   if (!target) throw notFound("user_not_found", "No such user");
 
   await sql`

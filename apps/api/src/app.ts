@@ -55,6 +55,18 @@ export function createApp() {
   /** Every thrown HttpError becomes `{ error: { code, message } }`. */
   app.onError((err, c) => {
     if (err instanceof HttpError) return fail(c, err);
+
+    /**
+     * A malformed id in a path reaches Postgres as `not-a-uuid::uuid` and comes
+     * back as 22P02. That is the caller's mistake, not ours, so it must not
+     * read as a server error — and it must not put a driver message in the
+     * response either.
+     */
+    const code = (err as { code?: string })?.code;
+    if (code === "22P02") {
+      return fail(c, new HttpError(400, "invalid_id", "That is not a valid id"));
+    }
+
     console.error(err);
     return fail(c, new HttpError(500, "internal_error", "Something went wrong"));
   });
