@@ -17,6 +17,9 @@
       ],
       "@wibez/ai": [
         "../../packages/ai/src/index.ts"
+      ],
+      "@wibez/core/node": [
+        "../../packages/core/src/node.ts"
       ]
     }
   },

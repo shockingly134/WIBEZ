@@ -28,6 +28,7 @@ web-build/
 drizzle/
 
 # Expo
+apps/mobile/dist/
 *.jks
 *.p8
 *.p12

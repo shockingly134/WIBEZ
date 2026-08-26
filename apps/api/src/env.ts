@@ -1,4 +1,5 @@
-import { loadRootEnv } from "@wibez/core";
+import { devAuthAllowed as allowed } from "@wibez/core";
+import { loadRootEnv } from "@wibez/core/node";
 
 loadRootEnv();
 
@@ -39,5 +40,5 @@ export const firebaseConfigured = () =>
  * `apps/api/src/__tests__/dev-auth.test.ts` proves every case.
  */
 export function devAuthAllowed(): boolean {
-  return process.env.ALLOW_DEV_AUTH === "true" && !isProduction();
+  return allowed({ isDevBuild: !isProduction(), flag: process.env.ALLOW_DEV_AUTH });
 }

@@ -3,7 +3,9 @@
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "lib": ["ES2022"],
+    "lib": [
+      "ES2022"
+    ],
     "strict": true,
     "skipLibCheck": true,
     "esModuleInterop": true,
@@ -12,11 +14,27 @@
     "declarationMap": true,
     "sourceMap": true,
     "paths": {
-      "@wibez/core": ["./packages/core/src/index.ts"],
-      "@wibez/db": ["./packages/db/src/index.ts"],
-      "@wibez/ui": ["./packages/ui/src/index.ts"],
-      "@wibez/ai": ["./packages/ai/src/index.ts"]
+      "@wibez/core": [
+        "./packages/core/src/index.ts"
+      ],
+      "@wibez/db": [
+        "./packages/db/src/index.ts"
+      ],
+      "@wibez/ui": [
+        "./packages/ui/src/index.ts"
+      ],
+      "@wibez/ai": [
+        "./packages/ai/src/index.ts"
+      ],
+      "@wibez/core/node": [
+        "./packages/core/src/node.ts"
+      ]
     }
   },
-  "exclude": ["node_modules", "**/node_modules", "**/.next", "**/dist"]
+  "exclude": [
+    "node_modules",
+    "**/node_modules",
+    "**/.next",
+    "**/dist"
+  ]
 }

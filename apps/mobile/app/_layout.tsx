@@ -1,54 +1,41 @@
-import { Tabs } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import { useEffect, useState } from "react";
+import { Stack } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { loadSession } from "@/lib/session";
+import { t } from "@/components/theme";
 
-export default function TabLayout() {
+/**
+ * Root stack. The tab bar lives in `app/(tabs)/_layout.tsx` — keeping Tabs at
+ * the root would turn every detail screen into a tab.
+ */
+export default function RootLayout() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => { void loadSession().finally(() => setReady(true)); }, []);
+  if (!ready) return null;
+
   return (
-    <Tabs
-      initialRouteName="(tabs)/groups"
-      screenOptions={{
-        tabBarActiveTintColor:   "#FF4D6D",
-        tabBarInactiveTintColor: "#6C757D",
-        tabBarStyle:   { backgroundColor: "#000000", borderTopColor: "#1a1a1a" },
-        headerStyle:   { backgroundColor: "#000000" },
-        headerTintColor: "#FFFFFF",
-      }}
-    >
-      <Tabs.Screen
-        name="(tabs)/groups"
-        options={{
-          title: "Groups",
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="people-outline" size={size} color={color} />
-          ),
+    <>
+      <StatusBar style="light" />
+      <Stack
+        screenOptions={{
+          headerStyle: { backgroundColor: t.bg },
+          headerTintColor: t.text,
+          headerTitleStyle: { fontWeight: "600" },
+          contentStyle: { backgroundColor: t.bg },
+          headerShadowVisible: false,
         }}
-      />
-      <Tabs.Screen
-        name="(tabs)/feed"
-        options={{
-          title: "Feed",
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="newspaper-outline" size={size} color={color} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="(tabs)/discover"
-        options={{
-          title: "Discover",
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="compass-outline" size={size} color={color} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="(tabs)/profile"
-        options={{
-          title: "Profile",
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="person-outline" size={size} color={color} />
-          ),
-        }}
-      />
-    </Tabs>
+      >
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen name="groups/new" options={{ title: "New group", presentation: "modal" }} />
+        <Stack.Screen name="groups/[id]/index" options={{ title: "" }} />
+        <Stack.Screen name="groups/[id]/members" options={{ title: "Members" }} />
+        <Stack.Screen name="groups/[id]/plan" options={{ title: "Plan something" }} />
+        <Stack.Screen name="groups/[id]/settings" options={{ title: "Group settings" }} />
+        <Stack.Screen name="requests/[id]" options={{ title: "" }} />
+        <Stack.Screen name="feed/[postId]" options={{ title: "" }} />
+        <Stack.Screen name="feed/new" options={{ title: "New post", presentation: "modal" }} />
+        <Stack.Screen name="profile/settings" options={{ title: "Settings" }} />
+      </Stack>
+    </>
   );
 }

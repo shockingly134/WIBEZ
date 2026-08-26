@@ -6,6 +6,20 @@ const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
 export const publicApi = createClient({ baseUrl, fetch });
 
 /**
+ * The feed's server-rendered pages exist for organic reach: a link shared
+ * outside the app has to render for someone who has never signed in. They read
+ * through a seeded viewer locally; a deployment reads them as a service account
+ * scoped to public posts only.
+ */
+export function feedApi() {
+  return createClient({
+    baseUrl,
+    devUserId: process.env.FEED_DEV_USER_ID ?? process.env.ADMIN_DEV_USER_ID ?? null,
+    fetch,
+  });
+}
+
+/**
  * The console's server-side client.
  *
  * `ADMIN_DEV_USER_ID` is a local-development convenience and only works while

@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    # The queue state machine lives in Postgres, so the tests that protect it
+    # need a real database. Without one they would silently not run.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: wibez
+          POSTGRES_PASSWORD: wibez
+          POSTGRES_DB: wibez_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql://wibez:wibez@localhost:5432/wibez_test
+      NODE_ENV: test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.14.4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Apply migrations
+        run: pnpm db:migrate
+
+      - run: pnpm typecheck
+
+      - run: pnpm test
+
+      - name: Seed must succeed
+        # The seed walks every request through transition_request(), so a broken
+        # transition table fails here even if no test covers that exact move.
+        run: pnpm db:seed --users=10
+
+      - run: pnpm build

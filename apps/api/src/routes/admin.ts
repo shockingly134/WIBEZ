@@ -6,6 +6,8 @@ import { badRequest, notFound, ok } from "../http";
 import { requireAdmin, requireAuth } from "../middleware/auth";
 import { legalTransitions, transitionRequest } from "../services/request-queue";
 import { priorityInputFor, recomputeOpenRequests, recomputePriority } from "../services/priority";
+import { recomputeWibez } from "../services/wibez";
+import { expirePastWindows, expireStaleQuotes } from "../services/expiry";
 
 /**
  * The console — CLAUDE.md rule 9. `requireAdmin` runs on every route in this
@@ -248,7 +250,57 @@ adminRoutes.post("/reports/:id/resolve", async (c) => {
       resolved_at = ${parsed.data.status === "investigating" ? null : new Date().toISOString()}
     WHERE id = ${c.req.param("id")}::uuid RETURNING *`;
   if (!row) throw notFound("report_not_found", "No such report");
+
+  // A resolved report counts as an upheld conduct flag, so the meter moves.
+  await recomputeWibez(row.reported_user_id as string);
   return ok(c, row);
+});
+
+/**
+ * Attendance. Recorded by an admin after the activity, which is what makes the
+ * Wibez meter mean anything — see PRODUCT §5.
+ */
+adminRoutes.post("/requests/:id/attendance", async (c) => {
+  const id = c.req.param("id");
+  const parsed = z.object({
+    entries: z.array(z.object({
+      user_id: z.string().uuid(),
+      outcome: z.enum(["attended", "no_show", "excused"]),
+    })).min(1),
+  }).safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) {
+    throw badRequest("invalid_body", "entries must be user_id and outcome pairs");
+  }
+
+  const [req] = await sql`SELECT id, status, group_id FROM activity_requests
+                          WHERE id = ${id}::uuid`;
+  if (!req) throw notFound("request_not_found", "No such request");
+  if (req.status !== "booked") {
+    throw badRequest("not_booked", "Attendance only applies to a booked activity");
+  }
+
+  const members = await sql`
+    SELECT user_id FROM group_members WHERE group_id = ${req.group_id} AND left_at IS NULL`;
+  const memberIds = new Set(members.map((m) => m.user_id as string));
+  const stray = parsed.data.entries.filter((e) => !memberIds.has(e.user_id));
+  if (stray.length > 0) {
+    throw badRequest("not_a_member", "Every entry must be an active member of the group");
+  }
+
+  for (const e of parsed.data.entries) {
+    await sql`
+      INSERT INTO attendance (user_id, request_id, outcome, method)
+      VALUES (${e.user_id}::uuid, ${id}::uuid, ${e.outcome}, 'admin')
+      ON CONFLICT (user_id, request_id)
+      DO UPDATE SET outcome = EXCLUDED.outcome, recorded_at = NOW()`;
+    await recomputeWibez(e.user_id);
+  }
+
+  const rows = await sql`
+    SELECT a.user_id, a.outcome, w.score FROM attendance a
+    LEFT JOIN wibez_scores w ON w.user_id = a.user_id
+    WHERE a.request_id = ${id}::uuid`;
+  return ok(c, rows, 201);
 });
 
 adminRoutes.get("/bookings", async (c) => {
@@ -263,7 +315,24 @@ adminRoutes.get("/bookings", async (c) => {
   return ok(c, rows);
 });
 
-/** The 15-minute cron, exposed so it can be driven by a scheduler or by hand. */
+/**
+ * The 15-minute cron, exposed so it can be driven by a scheduler or by hand.
+ *
+ * Expiries run before the rescore: a request that has just expired should not
+ * be handed a fresh staleness bump on the way out.
+ */
+adminRoutes.post("/cron/tick", async (c) => {
+  const quotes = await expireStaleQuotes();
+  const windows = await expirePastWindows();
+  const recomputed = await recomputeOpenRequests();
+  return ok(c, {
+    quotes_expired: quotes.length,
+    windows_expired: windows.length,
+    recomputed,
+  });
+});
+
+/** Kept as its own route for when you only want to rescore. */
 adminRoutes.post("/priority/recompute", async (c) => {
   const count = await recomputeOpenRequests();
   return ok(c, { recomputed: count });

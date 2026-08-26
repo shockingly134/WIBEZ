@@ -8,7 +8,7 @@
 import type { Group } from "./schemas/group";
 import type { GroupMember } from "./schemas/group-member";
 import type { ActivityRequest, CreateActivityRequest, Vote } from "./schemas/activity-request";
-import type { PrivateUser, RegisterUser } from "./schemas/user";
+import type { PrivateUser, RegisterUser, UserRole } from "./schemas/user";
 
 export type ApiEnvelope<T> =
   | { data: T; error?: never }
@@ -70,6 +70,27 @@ export type QueueRow = {
 };
 
 export type LineItem = { label: string; qty: number; unit_cents: number };
+
+export type FeedPost = {
+  id: string; kind: "recap" | "open_event"; caption: string | null;
+  activity_type: string | null; event_at: string | null; capacity: number | null;
+  created_at: string; group_id: string | null;
+  author_id: string; author_name: string; author_avatar: string | null;
+  group_name: string | null; venue_name: string | null; neighbourhood: string | null;
+  like_count: number; comment_count: number; interest_count: number;
+  liked_by_me: boolean;
+  media: { url: string; width: number | null; height: number | null }[];
+};
+
+export type MyProfile = {
+  id: string; display_name: string; avatar_url: string | null; role: UserRole;
+  bio: string | null; neighbourhood: string | null;
+  languages: string[]; interests: string[];
+  wibez_score: number; wibez_band: "excellent" | "good" | "fair" | "poor";
+  attended_count: number; no_show_count: number;
+  history: { id: string; title: string; activity_type: string; outcome: string;
+             recorded_at: string; group_name: string }[];
+};
 
 export function createClient(opts: ClientOptions) {
   const doFetch = opts.fetch ?? globalThis.fetch;
@@ -154,6 +175,67 @@ export function createClient(opts: ClientOptions) {
     cancelRequest: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/cancel`),
     acceptQuote: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/accept-quote`),
 
+    // ── profile and settings ──────────────────────────────────────────────
+    myProfile: () => request<MyProfile>("GET", "/me/profile"),
+    updateProfile: (body: Partial<{
+      display_name: string; avatar_url: string | null; bio: string | null;
+      neighbourhood: string | null; languages: string[]; interests: string[];
+      availability: Record<string, unknown>;
+    }>) => request<MyProfile>("PATCH", "/me/profile", body),
+    publicProfile: (userId: string) =>
+      request<Omit<MyProfile, "history" | "no_show_count">>("GET", `/users/${userId}`),
+    exportMyData: () => request<Record<string, unknown>>("GET", "/me/export"),
+    deleteMyAccount: () =>
+      request<{ deleted: true; attendance_retained: true }>("DELETE", "/me"),
+
+    // ── safety ────────────────────────────────────────────────────────────
+    report: (body: {
+      reported_user_id: string;
+      reason: "conduct" | "safety" | "harassment" | "spam" | "impersonation" | "other";
+      detail?: string; group_id?: string;
+    }) => request<{ id: string; status: string; sla_hours: number }>("POST", "/reports", body),
+    myReports: () => request<Record<string, unknown>[]>("GET", "/reports/mine"),
+    block: (userId: string) => request<{ blocked: string }>("POST", "/blocks", { user_id: userId }),
+    unblock: (userId: string) => request<{ unblocked: string }>("DELETE", `/blocks/${userId}`),
+    listBlocks: () => request<{ user_id: string; display_name: string }[]>("GET", "/blocks"),
+
+    // ── feed ──────────────────────────────────────────────────────────────
+    feed: (params: { kind?: "recap" | "open_event"; limit?: number; before?: string } = {}) => {
+      const q = new URLSearchParams();
+      for (const [k, v] of Object.entries(params)) {
+        if (v !== undefined) q.set(k, String(v));
+      }
+      const query = q.toString();
+      return request<FeedPost[]>("GET", `/feed${query ? `?${query}` : ""}`);
+    },
+    createPost: (body: {
+      kind: "recap" | "open_event"; caption?: string; group_id?: string;
+      activity_type?: string; event_at?: string; venue_id?: string; capacity?: number;
+      visibility?: "public" | "groups";
+      media?: { url: string; width?: number; height?: number }[];
+    }) => request<FeedPost>("POST", "/posts", body),
+    getPost: (id: string) => request<FeedPost & {
+      comments: { id: string; body: string; created_at: string;
+                  user_id: string; display_name: string }[];
+      interests: { user_id: string; status: string; display_name: string }[];
+    }>("GET", `/posts/${id}`),
+    deletePost: (id: string) => request<{ deleted: true }>("DELETE", `/posts/${id}`),
+    likePost: (id: string) =>
+      request<{ liked: boolean; like_count: number }>("POST", `/posts/${id}/like`),
+    unlikePost: (id: string) =>
+      request<{ liked: boolean; like_count: number }>("DELETE", `/posts/${id}/like`),
+    comment: (id: string, body: string) =>
+      request<{ id: string; body: string }>("POST", `/posts/${id}/comments`, { body }),
+    deleteComment: (postId: string, id: string) =>
+      request<{ deleted: true }>("DELETE", `/posts/${postId}/comments/${id}`),
+    setInterest: (id: string, status: "interested" | "joined") =>
+      request<{ status: string; joined_count: number }>(
+        "PUT", `/posts/${id}/interest`, { status }),
+    clearInterest: (id: string) =>
+      request<{ status: null }>("DELETE", `/posts/${id}/interest`),
+    convertEvent: (id: string) =>
+      request<{ group: Group; member_count: number }>("POST", `/posts/${id}/convert`),
+
     // ── the console ───────────────────────────────────────────────────────
     admin: {
       queue: (params: { status?: string; activity_type?: string; group_id?: string; limit?: number } = {}) => {
@@ -182,6 +264,13 @@ export function createClient(opts: ClientOptions) {
       resolveReport: (id: string, status: "investigating" | "resolved" | "dismissed") =>
         request<Record<string, unknown>>("POST", `/admin/reports/${id}/resolve`, { status }),
       bookings: () => request<Record<string, unknown>[]>("GET", "/admin/bookings"),
+      recordAttendance: (id: string, entries: {
+        user_id: string; outcome: "attended" | "no_show" | "excused";
+      }[]) => request<{ user_id: string; outcome: string; score: number }[]>(
+        "POST", `/admin/requests/${id}/attendance`, { entries }),
+      cronTick: () => request<{
+        quotes_expired: number; windows_expired: number; recomputed: number;
+      }>("POST", "/admin/cron/tick"),
       recomputePriority: () =>
         request<{ recomputed: number }>("POST", "/admin/priority/recompute"),
     },

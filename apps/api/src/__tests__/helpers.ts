@@ -47,6 +47,15 @@ export async function cleanupUsers(ids: string[]) {
   await sql`DELETE FROM bookings WHERE booked_by = ANY(${ids}::uuid[])`;
   await sql`DELETE FROM quotes WHERE admin_id = ANY(${ids}::uuid[])`;
   await sql`DELETE FROM request_votes WHERE user_id = ANY(${ids}::uuid[])`;
+  // attendance has no cascade on purpose — those rows outlive the user. Tests
+  // still have to clear their own before the requests they point at.
+  await sql`DELETE FROM attendance WHERE user_id = ANY(${ids}::uuid[])
+            OR request_id IN (SELECT id FROM activity_requests
+                              WHERE created_by = ANY(${ids}::uuid[]))`;
+  await sql`DELETE FROM bookings WHERE request_id IN
+            (SELECT id FROM activity_requests WHERE created_by = ANY(${ids}::uuid[]))`;
+  await sql`DELETE FROM quotes WHERE request_id IN
+            (SELECT id FROM activity_requests WHERE created_by = ANY(${ids}::uuid[]))`;
   await sql`DELETE FROM activity_requests WHERE created_by = ANY(${ids}::uuid[])`;
   await sql`DELETE FROM group_invites WHERE created_by = ANY(${ids}::uuid[])`;
   await sql`DELETE FROM threads WHERE group_id IN

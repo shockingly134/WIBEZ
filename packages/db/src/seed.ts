@@ -12,8 +12,9 @@
  */
 
 import postgres from "postgres";
-import { loadRootEnv } from "@wibez/core";
+import { loadRootEnv } from "@wibez/core/node";
 import { recomputeAllRequests } from "./priority-store";
+import { recomputeAllWibez } from "./wibez-store";
 
 loadRootEnv();
 
@@ -185,20 +186,6 @@ async function main() {
     })),
   )}`;
 
-  // Reliability spread, so priority ranking has something to separate.
-  await sql`INSERT INTO wibez_scores ${sql(
-    users.map((u) => {
-      const attended = randInt(0, 14);
-      const noShow = randInt(0, 3);
-      return {
-        user_id: u.id,
-        score: Math.max(0, Math.min(100, 60 + attended * 3 - noShow * 12)),
-        attended_count: attended,
-        no_show_count: noShow,
-        conduct_flags: 0,
-      };
-    }),
-  )}`;
 
   await sql`INSERT INTO verifications ${sql(
     users.map((u) => ({ user_id: u.id, kind: "phone" as const,
@@ -328,20 +315,61 @@ async function main() {
   console.log(`  requests         ${requestCount} across all ${statuses.length} statuses`);
   console.log(`  quotes           ${quoted} (${booked} booked)`);
 
-  // ── attendance on booked requests, feeding the meters ─────────────────────
-  const bookedReqs = await sql`
-    SELECT id, group_id FROM activity_requests WHERE status = 'booked'`;
-  for (const r of bookedReqs) {
-    const ids = membership.get(r.group_id as string) ?? [];
-    if (ids.length === 0) continue;
-    await sql`INSERT INTO attendance ${sql(
-      ids.map((user_id) => ({
-        user_id, request_id: r.id,
-        outcome: Math.random() < 0.85 ? ("attended" as const) : ("no_show" as const),
-        method: "admin" as const,
-      })),
-    )} ON CONFLICT DO NOTHING`;
+  // ── past activities, so the meters have a real history behind them ────────
+  // Every group gets a few completed activities. Without these the Wibez meter
+  // would be a number with nothing under it, and the priority formula's
+  // reliability term would be flat across every group.
+  let pastCount = 0;
+  for (const group of groups) {
+    const memberIds = membership.get(group.id)!;
+    for (let k = 0; k < randInt(2, 6); k++) {
+      const daysAgo = randInt(7, 120);
+      const activity = rand(ACTIVITIES);
+      const [past] = await sql`
+        INSERT INTO activity_requests ${sql({
+          group_id: group.id,
+          created_by: memberIds[0]!,
+          source: "host",
+          activity_type: activity,
+          title: `${activity}, ${daysAgo} days ago`,
+          preferred_windows: [{
+            start: hoursFromNow(-daysAgo * 24),
+            end: hoursFromNow(-daysAgo * 24 + 2),
+            preference: 0,
+          }],
+          headcount_requested: memberIds.length,
+          headcount_confirmed: memberIds.length,
+          budget_per_head_cents: randInt(8, 40) * 100,
+        })} RETURNING id`;
+
+      // Walked through the real machine, like every other seeded request.
+      for (const [status, actor] of [
+        ["queued", memberIds[0]!], ["under_review", admin.id], ["quoted", admin.id],
+        ["accepted", memberIds[0]!], ["booked", admin.id],
+      ] as [string, string][]) {
+        await sql`SELECT transition_request(
+          ${past!.id}::uuid, ${status}::request_status, ${actor}::uuid, NULL)`;
+      }
+
+      // A believable spread: most people show up, a few do not.
+      await sql`INSERT INTO attendance ${sql(
+        memberIds.map((user_id) => {
+          const roll = Math.random();
+          return {
+            user_id, request_id: past!.id,
+            outcome: roll < 0.82 ? ("attended" as const)
+                   : roll < 0.93 ? ("excused" as const)
+                   : ("no_show" as const),
+            method: "admin" as const,
+            // Recorded when the activity happened, not when the seed ran.
+            recorded_at: hoursFromNow(-daysAgo * 24 + 3),
+          };
+        }),
+      )} ON CONFLICT DO NOTHING`;
+      pastCount++;
+    }
   }
+  console.log(`  past activities  ${pastCount} booked, with attendance`);
 
   // ── feed ──────────────────────────────────────────────────────────────────
   const posts = await sql`
@@ -349,17 +377,32 @@ async function main() {
       Array.from({ length: Math.max(6, groups.length * 2) }, (_, i) => {
         const g = groups[i % groups.length]!;
         const recap = i % 3 !== 0;
+        const activity = rand(ACTIVITIES);
         return {
           author_id: rand(membership.get(g.id)!),
           group_id: g.id,
           kind: recap ? ("recap" as const) : ("open_event" as const),
+          // No numbers in the caption — the card already shows the real count,
+          // and two figures that can disagree is exactly the bug the receipt
+          // gate exists to catch.
           caption: recap
-            ? "Good turnout, same time next week."
-            : "Two spots left, come along if you are free.",
-          activity_type: rand(ACTIVITIES),
+            ? rand([
+                "Good turnout, same time next week.",
+                "Worth it. Booking the same slot again.",
+                "Everyone showed up for once.",
+                "Better than expected, honestly.",
+              ])
+            : rand([
+                `Doing ${activity}, come along if you are free.`,
+                `Got a few places open for ${activity}.`,
+                `${activity} — all welcome, no experience needed.`,
+              ]),
+          activity_type: activity,
           event_at: recap ? null : daysFromNow(randInt(2, 12)),
           capacity: recap ? null : randInt(6, 12),
           visibility: "public" as const,
+          // Spread across the last three weeks so the feed reads like a feed.
+          created_at: hoursFromNow(-randInt(1, 24 * 21)),
         };
       }),
     )} RETURNING id, kind`;
@@ -392,7 +435,9 @@ async function main() {
     status: "open" as const,
   })}`;
 
-  // Real scores, computed the same way the API computes them.
+  // Real scores, computed exactly the way the API computes them.
+  const metered = await recomputeAllWibez(sql);
+  console.log(`  wibez meters     ${metered} computed from attendance`);
   const scored = await recomputeAllRequests(sql);
   console.log(`  priority         ${scored} requests scored`);
 

@@ -1,15 +1,44 @@
 import { Hono } from "hono";
 import { logger } from "hono/logger";
+import { cors } from "hono/cors";
 import { HttpError, fail } from "./http";
+import { isProduction } from "./env";
 import { authRoutes } from "./routes/auth";
 import { groupRoutes } from "./routes/groups";
 import { inviteRoutes } from "./routes/invites";
 import { requestRoutes } from "./routes/requests";
 import { adminRoutes } from "./routes/admin";
+import { safetyRoutes } from "./routes/safety";
+import { profileRoutes } from "./routes/profile";
+import { feedRoutes } from "./routes/feed";
 
 export function createApp() {
   const app = new Hono();
   app.use(logger());
+
+  /**
+   * Browser clients need this: the Expo app running on web and, later, any
+   * browser-side call from the console. The server-rendered Next pages do not,
+   * which is why it was not needed until now.
+   *
+   * `CORS_ORIGINS` is a comma-separated allowlist. Development falls back to
+   * the local Expo and Next ports; production must set it explicitly rather
+   * than inherit a wildcard.
+   */
+  const allowed = (process.env.CORS_ORIGINS ?? "")
+    .split(",").map((o) => o.trim()).filter(Boolean);
+  const devOrigins = [
+    "http://localhost:3000", "http://localhost:8081", "http://localhost:19006",
+  ];
+  app.use("*", cors({
+    origin: (origin) => {
+      const list = allowed.length > 0 ? allowed : (isProduction() ? [] : devOrigins);
+      return list.includes(origin) ? origin : null;
+    },
+    allowHeaders: ["content-type", "authorization", "x-dev-user-id"],
+    allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    credentials: true,
+  }));
 
   app.get("/health", (c) =>
     c.json({ data: { status: "ok", timestamp: new Date().toISOString() } }));
@@ -18,6 +47,9 @@ export function createApp() {
   app.route("/groups", groupRoutes);
   app.route("/invites", inviteRoutes);
   app.route("/", requestRoutes);
+  app.route("/", safetyRoutes);
+  app.route("/", profileRoutes);
+  app.route("/", feedRoutes);
   app.route("/admin", adminRoutes);
 
   /** Every thrown HttpError becomes `{ error: { code, message } }`. */
