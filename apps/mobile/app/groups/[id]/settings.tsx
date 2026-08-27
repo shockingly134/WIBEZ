@@ -80,7 +80,7 @@ export default function GroupSettingsScreen() {
             <Switch
               value={g.host_enabled} onValueChange={toggleHost}
               disabled={!canAdmin || busy}
-              trackColor={{ true: t.brand, false: "#26262B" }} thumbColor="#fff"
+              trackColor={{ true: t.brand, false: t.surfaceAlt }} thumbColor={t.surface}
             />
           </View>
         </Card>

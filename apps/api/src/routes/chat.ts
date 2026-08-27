@@ -1,5 +1,6 @@
 import { Hono } from "hono";
-import { SendMessageSchema } from "@wibez/core";
+import { z } from "zod";
+import { REACTIONS, SendMessageSchema } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
@@ -37,9 +38,26 @@ async function threadFor(groupId: string) {
   return thread.id as string;
 }
 
-const SELECT_MESSAGE = sql`
+/**
+ * Reactions are tallied in the query rather than fetched per message: a thread
+ * of eighty messages should be one round trip, not eighty-one.
+ */
+const selectMessages = (actorId: string) => sql`
   SELECT m.id, m.thread_id, m.author_id, m.body, m.kind, m.meta, m.created_at,
-         u.display_name AS author_name, u.avatar_url
+         u.display_name AS author_name, u.avatar_url,
+         coalesce((
+           SELECT json_agg(json_build_object(
+                    'emoji', x.emoji, 'count', x.count, 'mine', x.mine)
+                  ORDER BY x.count DESC, x.emoji)
+           FROM (
+             SELECT r.emoji,
+                    count(*)::int AS count,
+                    bool_or(r.user_id = ${actorId}::uuid) AS mine
+             FROM dev_message_reactions r
+             WHERE r.message_id = m.id
+             GROUP BY r.emoji
+           ) x
+         ), '[]'::json) AS reactions
   FROM dev_messages m JOIN users u ON u.id = m.author_id`;
 
 chatRoutes.get("/groups/:groupId/messages", async (c) => {
@@ -56,7 +74,7 @@ chatRoutes.get("/groups/:groupId/messages", async (c) => {
 
   // Newest-first for the page, then reversed: the screen wants oldest at top.
   const rows = await sql`
-    ${SELECT_MESSAGE}
+    ${selectMessages(actor.id)}
     WHERE m.thread_id = ${threadId}::uuid
       ${before ? sql`AND m.created_at < (
           SELECT created_at FROM dev_messages WHERE id = ${before}::uuid)` : sql``}
@@ -85,6 +103,42 @@ chatRoutes.post("/groups/:groupId/messages", async (c) => {
     VALUES (${threadId}::uuid, ${actor.id}, ${parsed.data.body})
     RETURNING id`;
 
-  const [row] = await sql`${SELECT_MESSAGE} WHERE m.id = ${inserted!.id}`;
+  const [row] = await sql`${selectMessages(actor.id)} WHERE m.id = ${inserted!.id}`;
   return ok(c, row, 201);
+});
+
+/**
+ * A tap is a toggle, and one reaction per person per message: tapping a
+ * different emoji replaces the old one rather than stacking, which is what
+ * every chat app does and what people expect.
+ */
+chatRoutes.put("/messages/:id/reaction", async (c) => {
+  const actor = c.get("actor");
+  const id = c.req.param("id");
+
+  const [message] = await sql`
+    SELECT m.id, th.group_id
+    FROM dev_messages m JOIN threads th ON th.id = m.thread_id
+    WHERE m.id = ${id}::uuid`;
+  if (!message) throw notFound("message_not_found", "No such message");
+  await requireMember(message.group_id as string, actor);
+
+  const parsed = z.object({
+    emoji: z.enum(REACTIONS).nullable(),
+  }).safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) throw badRequest("invalid_reaction", "That is not one of the reactions");
+
+  if (parsed.data.emoji === null) {
+    await sql`DELETE FROM dev_message_reactions
+              WHERE message_id = ${id}::uuid AND user_id = ${actor.id}`;
+  } else {
+    await sql`
+      INSERT INTO dev_message_reactions (message_id, user_id, emoji)
+      VALUES (${id}::uuid, ${actor.id}, ${parsed.data.emoji})
+      ON CONFLICT (message_id, user_id) DO UPDATE
+        SET emoji = EXCLUDED.emoji, created_at = NOW()`;
+  }
+
+  const [row] = await sql`${selectMessages(actor.id)} WHERE m.id = ${id}::uuid`;
+  return ok(c, row);
 });

@@ -152,7 +152,7 @@ const styles = StyleSheet.create({
   },
   tabOn: { backgroundColor: t.brand },
   tabText: { ...type.smallMed, color: t.muted },
-  tabTextOn: { color: "#fff" },
+  tabTextOn: { color: t.onBrand },
   hint: { ...type.micro, color: t.dim, letterSpacing: 0, marginTop: space.sm, marginBottom: space.lg, lineHeight: 17 },
   label: { ...type.micro, color: t.dim, marginBottom: 8, textTransform: "uppercase" },
   input: {
@@ -170,6 +170,6 @@ const styles = StyleSheet.create({
   },
   chipOn: { backgroundColor: t.brand },
   chipText: { ...type.smallMed, color: t.muted },
-  chipTextOn: { color: "#fff" },
+  chipTextOn: { color: t.onBrand },
   inline: { flexDirection: "row", gap: space.md },
 });

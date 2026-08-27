@@ -6,7 +6,7 @@ import {
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
-import { avatarGradient, initials, radius, space, t, type } from "./theme";
+import { avatarGradient, elevation, initials, radius, space, t, type } from "./theme";
 
 export function Screen({ children }: { children: ReactNode }) {
   return <View style={styles.screen}>{children}</View>;
@@ -170,7 +170,7 @@ export function Avatar({ name, url, size = 44, ring }: {
       style={[styles.avatar, box]}
     >
       <Text style={{
-        color: "#fff", fontWeight: "700",
+        color: t.onBrand, fontWeight: "700",
         fontSize: size * 0.36, letterSpacing: 0.2,
       }}>
         {initials(name)}
@@ -311,7 +311,7 @@ export function FadeIn({ children, delay = 0, style }: {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: t.bg },
-  card: { backgroundColor: t.surface, borderRadius: radius.lg, padding: space.lg },
+  card: { backgroundColor: t.surface, borderRadius: radius.lg, padding: space.lg, ...elevation },
 
   button: { borderRadius: radius.md, paddingVertical: 15, paddingHorizontal: space.lg },
   buttonBare: { backgroundColor: "transparent", paddingVertical: 11 },

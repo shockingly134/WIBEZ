@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { loadSession } from "@/lib/session";
-import { t } from "@/components/theme";
+import { statusBarStyle, t } from "@/components/theme";
 
 /**
  * Root stack. The tab bar lives in `app/(tabs)/_layout.tsx` — keeping Tabs at
@@ -15,7 +15,7 @@ export default function RootLayout() {
 
   return (
     <>
-      <StatusBar style="light" />
+      <StatusBar style={statusBarStyle} />
       <Stack
         screenOptions={{
           headerStyle: { backgroundColor: t.bg },

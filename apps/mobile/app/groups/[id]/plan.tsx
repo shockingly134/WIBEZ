@@ -161,7 +161,7 @@ export default function PlanScreen() {
             </View>
             <Switch
               value={needsBooking} onValueChange={setNeedsBooking}
-              trackColor={{ true: t.brand, false: "#26262B" }} thumbColor="#fff"
+              trackColor={{ true: t.brand, false: t.surfaceAlt }} thumbColor={t.surface}
             />
           </View>
         </Card>
@@ -193,7 +193,7 @@ const styles = StyleSheet.create({
   },
   chipOn: { backgroundColor: t.brand },
   chipText: { ...type.smallMed, color: t.muted },
-  chipTextOn: { color: "#fff" },
+  chipTextOn: { color: t.onBrand },
   window: {
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
     paddingHorizontal: space.md, paddingVertical: 13,

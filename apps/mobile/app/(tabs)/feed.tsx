@@ -1,4 +1,8 @@
-import { Alert, FlatList, Image, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { useRef } from "react";
+import {
+  Alert, Animated, Easing, FlatList, Image, Pressable, RefreshControl,
+  StyleSheet, Text, View,
+} from "react-native";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
@@ -15,6 +19,40 @@ function PostCard({ post, onLike, index }: {
   post: FeedPost; onLike: () => void; index: number;
 }) {
   const isEvent = post.kind === "open_event";
+  const burst = useRef(new Animated.Value(0)).current;
+  const lastTap = useRef(0);
+
+  /** The heart that blooms and fades. Purely feedback — the like is optimistic. */
+  function playBurst() {
+    burst.setValue(0);
+    Animated.sequence([
+      Animated.timing(burst, { toValue: 1, duration: 260, useNativeDriver: true,
+                               easing: Easing.out(Easing.back(2)) }),
+      Animated.timing(burst, { toValue: 0, duration: 240, delay: 200,
+                               useNativeDriver: true, easing: Easing.in(Easing.quad) }),
+    ]).start();
+  }
+
+  /** Double tap likes; a single tap still opens the post. */
+  function onImageTap() {
+    const now = Date.now();
+    if (now - lastTap.current < 300) {
+      lastTap.current = 0;
+      if (!post.liked_by_me) {
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
+        onLike();
+      }
+      playBurst();
+      return;
+    }
+    lastTap.current = now;
+    setTimeout(() => {
+      if (lastTap.current !== 0 && Date.now() - lastTap.current >= 300) {
+        lastTap.current = 0;
+        router.push(`/feed/${post.id}`);
+      }
+    }, 310);
+  }
   const spotsLeft = isEvent && post.capacity !== null
     ? Math.max(0, post.capacity - post.interest_count)
     : null;
@@ -45,7 +83,17 @@ function PostCard({ post, onLike, index }: {
           </View>
 
           {post.media[0] ? (
-            <Image source={{ uri: post.media[0].url }} style={styles.image} />
+            <Pressable onPress={onImageTap}>
+              <Image source={{ uri: post.media[0].url }} style={styles.image} />
+              <Animated.View pointerEvents="none" style={[styles.burst, {
+                opacity: burst,
+                transform: [{ scale: burst.interpolate({
+                  inputRange: [0, 1], outputRange: [0.4, 1],
+                }) }],
+              }]}>
+                <Ionicons name="heart" size={86} color="rgba(255,255,255,0.94)" />
+              </Animated.View>
+            </Pressable>
           ) : null}
 
           {post.caption ? <Text style={styles.caption}>{post.caption}</Text> : null}
@@ -158,6 +206,7 @@ const styles = StyleSheet.create({
   group: { color: t.muted, fontWeight: "400" },
   meta: { ...type.micro, color: t.dim, marginTop: 2 },
   image: { width: "100%", aspectRatio: 4 / 3, backgroundColor: t.surfaceAlt },
+  burst: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center" },
   caption: { ...type.body, color: t.text, lineHeight: 21, paddingHorizontal: space.md,
              paddingTop: space.md },
   actions: { flexDirection: "row", alignItems: "center", gap: space.lg, padding: space.md },

@@ -158,7 +158,7 @@ export default function PostScreen() {
             style={[styles.send, comment.trim().length === 0 && { opacity: 0.35 }]}
             hitSlop={6}
           >
-            <Ionicons name="arrow-up" size={19} color="#fff" />
+            <Ionicons name="arrow-up" size={19} color={t.onBrand} />
           </Pressable>
         </View>
       </KeyboardAvoidingView>

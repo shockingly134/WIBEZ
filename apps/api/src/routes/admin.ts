@@ -371,6 +371,28 @@ adminRoutes.post("/requests/:id/attendance", async (c) => {
   return ok(c, rows, 201);
 });
 
+/**
+ * Issued receipts. Immutable once issued (ARCHITECTURE §9 rule 7), so this is a
+ * ledger to read and resend from, never to edit.
+ */
+adminRoutes.get("/receipts", async (c) => {
+  const rows = await sql`
+    SELECT r.id, r.receipt_no, r.issued_at, r.pdf_url, r.recipients, r.supersedes,
+           q.total_cents, q.per_head_cents,
+           req.title, req.activity_type,
+           g.name AS group_name,
+           b.vendor, b.external_ref,
+           (SELECT receipt_no FROM receipts old WHERE old.id = r.supersedes)
+             AS supersedes_no
+    FROM receipts r
+    JOIN quotes q ON q.id = r.quote_id
+    JOIN bookings b ON b.id = r.booking_id
+    JOIN activity_requests req ON req.id = b.request_id
+    JOIN groups g ON g.id = req.group_id
+    ORDER BY r.issued_at DESC`;
+  return ok(c, rows);
+});
+
 adminRoutes.get("/bookings", async (c) => {
   const rows = await sql`
     SELECT b.*, r.title, r.activity_type, g.name AS group_name,

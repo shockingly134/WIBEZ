@@ -1,41 +1,93 @@
 /**
  * The mobile app's visual language.
  *
- * Dark, but not flat black. Three surface steps give depth without borders
- * everywhere — a bordered box on every element is what made the first pass read
- * as a spreadsheet. Brand pink is an accent, not a paint: it marks the one thing
- * on a screen that is yours to act on.
+ * Light by default. The palette is warm rather than clinical — a pure white
+ * background under a pink accent reads as a hospital form; a hint of warmth in
+ * the surfaces makes the same layout feel like somewhere you'd plan a weekend.
+ *
+ * Both palettes are defined. Screens only ever read `t`, so switching them is a
+ * one-line change here — nothing in a screen knows which is active.
  */
 
-export const t = {
+type Palette = Record<
+  | "bg" | "surface" | "surfaceAlt" | "border"
+  | "text" | "muted" | "dim" | "onBrand"
+  | "brand" | "brandDeep" | "brandSoft"
+  | "amber" | "amberSoft" | "green" | "greenSoft"
+  | "red" | "redSoft" | "blue" | "blueSoft"
+  | "shadow",
+  string
+>;
+
+const light: Palette = {
   /** The floor. Everything sits on this. */
-  bg:        "#08080A",
-  /** Cards, rows, bubbles. One step up, not two near-blacks stacked. */
-  surface:   "#131318",
-  /** Pressed states, inputs, the composer. */
-  surfaceAlt:"#1C1C22",
-  /** Hairlines only. Used sparingly — spacing separates things first. */
-  border:    "#232329",
+  bg:         "#FBFAFC",
+  /** Cards, rows, bubbles. One step, not two tints stacked. */
+  surface:    "#FFFFFF",
+  /** Inputs, chips, pressed states. */
+  surfaceAlt: "#F1EFF4",
+  /** Hairlines only. Spacing separates things first. */
+  border:     "#E6E3EC",
 
-  text:      "#FFFFFF",
+  text:       "#15131A",
   /** Secondary copy. Readable, not shouted. */
-  muted:     "#9A9AA5",
+  muted:      "#6B6777",
   /** Timestamps, counts, the quiet layer. */
-  dim:       "#61616D",
+  dim:        "#9A96A6",
+  /** Anything sitting on the brand gradient. */
+  onBrand:    "#FFFFFF",
 
-  brand:     "#FF4D6D",
-  brandDeep: "#C9184A",
-  brandSoft: "rgba(255,77,109,0.14)",
+  brand:      "#FF3D6E",
+  brandDeep:  "#D01B54",
+  brandSoft:  "rgba(255,61,110,0.10)",
 
-  amber:     "#FFB020",
-  amberSoft: "rgba(255,176,32,0.14)",
-  green:     "#2FD48F",
-  greenSoft: "rgba(47,212,143,0.14)",
-  red:       "#FF5A5F",
-  redSoft:   "rgba(255,90,95,0.12)",
-  blue:      "#4CC2FF",
-  blueSoft:  "rgba(76,194,255,0.14)",
-} as const;
+  amber:      "#B06A00",
+  amberSoft:  "rgba(255,163,26,0.16)",
+  green:      "#0E8F5F",
+  greenSoft:  "rgba(24,190,128,0.14)",
+  red:        "#D9313B",
+  redSoft:    "rgba(217,49,59,0.10)",
+  blue:       "#1B72C4",
+  blueSoft:   "rgba(40,150,240,0.13)",
+
+  /** Elevation. One soft shadow, used on cards that lift off the floor. */
+  shadow:     "#2A1B3D",
+};
+
+const dark: Palette = {
+  bg:         "#08080A",
+  surface:    "#131318",
+  surfaceAlt: "#1C1C22",
+  border:     "#232329",
+
+  text:       "#FFFFFF",
+  muted:      "#9A9AA5",
+  dim:        "#61616D",
+  onBrand:    "#FFFFFF",
+
+  brand:      "#FF4D6D",
+  brandDeep:  "#C9184A",
+  brandSoft:  "rgba(255,77,109,0.14)",
+
+  amber:      "#FFB020",
+  amberSoft:  "rgba(255,176,32,0.14)",
+  green:      "#2FD48F",
+  greenSoft:  "rgba(47,212,143,0.14)",
+  red:        "#FF5A5F",
+  redSoft:    "rgba(255,90,95,0.12)",
+  blue:       "#4CC2FF",
+  blueSoft:   "rgba(76,194,255,0.14)",
+
+  shadow:     "#000000",
+};
+
+export const palettes = { light, dark } as const;
+
+/** Swap this to `palettes.dark` to flip the whole app. */
+export const t = palettes.light;
+
+/** Status bar style has to match whichever palette is active. */
+export const statusBarStyle: "dark" | "light" = t === palettes.light ? "dark" : "light";
 
 export const radius = {
   sm: 10, md: 14, lg: 20, xl: 26, pill: 999,
@@ -43,6 +95,18 @@ export const radius = {
 
 export const space = {
   xs: 4, sm: 8, md: 12, lg: 16, xl: 22, xxl: 32,
+} as const;
+
+/**
+ * A card's lift. Light surfaces need a shadow to read as raised, where dark
+ * ones got that for free from the surface step.
+ */
+export const elevation = {
+  shadowColor: t.shadow,
+  shadowOpacity: 0.06,
+  shadowRadius: 14,
+  shadowOffset: { width: 0, height: 4 },
+  elevation: 2,
 } as const;
 
 /**
@@ -64,18 +128,19 @@ export const type = {
 
 /**
  * Avatar gradients, picked by name so a person looks the same everywhere in the
- * app without storing anything. Deliberately desaturated next to the brand pink
- * so avatars never compete with the one accent that means "act on this".
+ * app without storing anything. Deep enough to hold white initials on a light
+ * background, and deliberately clear of the brand pink so avatars never compete
+ * with the one accent that means "act on this".
  */
 const AVATAR_GRADIENTS: readonly (readonly [string, string])[] = [
-  ["#FF6B8A", "#C9184A"],
-  ["#7B7BFF", "#4B3BCB"],
-  ["#2FD48F", "#12876B"],
-  ["#FFB020", "#E06C00"],
-  ["#4CC2FF", "#1E6FB8"],
+  ["#F2709C", "#C9184A"],
+  ["#7A79F5", "#4B3BCB"],
+  ["#26C08A", "#0E7A57"],
+  ["#F5A623", "#D2691E"],
+  ["#4BAEF0", "#1E6FB8"],
   ["#FF8A5B", "#D64545"],
-  ["#B57BFF", "#6B33C9"],
-  ["#3FD0C9", "#127E86"],
+  ["#A97BF0", "#6B33C9"],
+  ["#35C3BE", "#127E86"],
 ];
 
 export function avatarGradient(seed: string): readonly [string, string] {

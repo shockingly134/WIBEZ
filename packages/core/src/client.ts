@@ -249,6 +249,8 @@ export function createClient(opts: ClientOptions) {
     },
     sendMessage: (groupId: string, body: string) =>
       request<ChatMessage>("POST", `/groups/${groupId}/messages`, { body }),
+    react: (messageId: string, emoji: string | null) =>
+      request<ChatMessage>("PUT", `/messages/${messageId}/reaction`, { emoji }),
 
     // ── the console ───────────────────────────────────────────────────────
     admin: {
@@ -278,6 +280,7 @@ export function createClient(opts: ClientOptions) {
       resolveReport: (id: string, status: "investigating" | "resolved" | "dismissed") =>
         request<Record<string, unknown>>("POST", `/admin/reports/${id}/resolve`, { status }),
       bookings: () => request<Record<string, unknown>[]>("GET", "/admin/bookings"),
+      receipts: () => request<Record<string, unknown>[]>("GET", "/admin/receipts"),
       recordAttendance: (id: string, entries: {
         user_id: string; outcome: "attended" | "no_show" | "excused";
       }[]) => request<{ user_id: string; outcome: string; score: number }[]>(

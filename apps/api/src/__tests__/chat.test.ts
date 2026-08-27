@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { dayLabel, groupMessages, type ChatMessage } from "@wibez/core";
 import { sql } from "../db";
-import { cleanupUsers, get, makeUser, post } from "./helpers";
+import { cleanupUsers, get, makeUser, post, put } from "./helpers";
 
 let a: string, b: string, outsider: string, groupId: string;
 const created: string[] = [];
@@ -81,7 +81,7 @@ describe("sending and reading messages", () => {
 describe("message grouping", () => {
   const at = (mins: number, author = "u1", id = String(mins)): ChatMessage => ({
     id, thread_id: "t", author_id: author, author_name: "A",
-    body: "x", kind: "text", meta: {},
+    body: "x", kind: "text", meta: {}, reactions: [],
     created_at: new Date(Date.UTC(2026, 7, 20, 10, mins)).toISOString(),
   });
 
@@ -144,5 +144,73 @@ describe("dayLabel", () => {
 
   it("falls back to a date further out", () => {
     expect(dayLabel("2026-07-04T09:00:00+08:00", now)).toContain("Jul");
+  });
+});
+
+describe("reactions", () => {
+  async function aMessage() {
+    const r = await post(a, `/groups/${groupId}/messages`, { body: "react to me" });
+    return r.body.data.id as string;
+  }
+
+  it("tallies a reaction and marks whether it is yours", async () => {
+    const id = await aMessage();
+    const mine = await put(a, `/messages/${id}/reaction`, { emoji: "❤️" });
+    expect(mine.body.data.reactions).toEqual([{ emoji: "❤️", count: 1, mine: true }]);
+
+    const theirs = await put(b, `/messages/${id}/reaction`, { emoji: "❤️" });
+    expect(theirs.body.data.reactions).toEqual([{ emoji: "❤️", count: 2, mine: true }]);
+
+    // Read back as someone who has not reacted.
+    const seen = await get(b, `/groups/${groupId}/messages`);
+    const row = seen.body.data.find((m: any) => m.id === id);
+    expect(row.reactions[0].count).toBe(2);
+  });
+
+  it("replaces rather than stacks when you pick a different emoji", async () => {
+    const id = await aMessage();
+    await put(a, `/messages/${id}/reaction`, { emoji: "❤️" });
+    const r = await put(a, `/messages/${id}/reaction`, { emoji: "🔥" });
+    expect(r.body.data.reactions).toEqual([{ emoji: "🔥", count: 1, mine: true }]);
+  });
+
+  it("clears when the emoji is null", async () => {
+    const id = await aMessage();
+    await put(a, `/messages/${id}/reaction`, { emoji: "❤️" });
+    const r = await put(a, `/messages/${id}/reaction`, { emoji: null });
+    expect(r.body.data.reactions).toEqual([]);
+  });
+
+  it("orders by count, so the popular one leads", async () => {
+    const id = await aMessage();
+    await put(a, `/messages/${id}/reaction`, { emoji: "🔥" });
+    await put(b, `/messages/${id}/reaction`, { emoji: "🔥" });
+    const third = await makeUser();
+    created.push(third);
+    await sql`INSERT INTO group_members (group_id, user_id, role)
+              VALUES (${groupId}::uuid, ${third}, 'member')`;
+    await put(third, `/messages/${id}/reaction`, { emoji: "❤️" });
+
+    const r = await get(a, `/groups/${groupId}/messages`);
+    const row = r.body.data.find((m: any) => m.id === id);
+    expect(row.reactions.map((x: any) => x.emoji)).toEqual(["🔥", "❤️"]);
+  });
+
+  it("refuses an emoji outside the offered set", async () => {
+    const id = await aMessage();
+    const r = await put(a, `/messages/${id}/reaction`, { emoji: "🦆" });
+    expect(r.status).toBe(400);
+    expect(r.body.error.code).toBe("invalid_reaction");
+  });
+
+  it("refuses a non-member", async () => {
+    const id = await aMessage();
+    expect((await put(outsider, `/messages/${id}/reaction`, { emoji: "❤️" })).status).toBe(403);
+  });
+
+  it("404s an unknown message", async () => {
+    const r = await put(a, "/messages/00000000-0000-0000-0000-000000000000/reaction",
+                        { emoji: "❤️" });
+    expect(r.status).toBe(404);
   });
 });

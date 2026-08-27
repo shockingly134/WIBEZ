@@ -17,6 +17,17 @@ export const MessageKindSchema = z.enum([
   "system",
 ]);
 
+/** The set a long-press offers. Small on purpose — a picker is a menu, not a keyboard. */
+export const REACTIONS = ["\u2764\ufe0f", "\ud83d\ude02", "\ud83d\udc4d", "\ud83d\udd25", "\ud83d\ude2d", "\ud83c\udf89"] as const;
+export type Reaction = (typeof REACTIONS)[number];
+
+export const ReactionTallySchema = z.object({
+  emoji: z.string(),
+  count: z.number().int().positive(),
+  /** Whether the person reading it is one of them. */
+  mine: z.boolean(),
+});
+
 export const ChatMessageSchema = z.object({
   id:         z.string(),
   thread_id:  z.string(),
@@ -27,11 +38,13 @@ export const ChatMessageSchema = z.object({
   kind:       MessageKindSchema,
   meta:       z.record(z.unknown()).default({}),
   created_at: z.string(),
+  reactions: z.array(ReactionTallySchema).default([]),
 });
 
 export const SendMessageSchema = z.object({ body: text(4000) });
 
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
+export type ReactionTally = z.infer<typeof ReactionTallySchema>;
 export type MessageKind = z.infer<typeof MessageKindSchema>;
 
 /** A message the client has shown but the server has not confirmed yet. */
@@ -47,6 +60,8 @@ export type ChatTransport = {
    * polls. The screen cannot tell the difference and should not try.
    */
   subscribe(threadId: string, onChange: (messages: ChatMessage[]) => void): () => void;
+  /** Passing the emoji already on the message clears it — a tap is a toggle. */
+  react(messageId: string, emoji: string | null): Promise<ChatMessage>;
 };
 
 /**

@@ -25,7 +25,7 @@ function Door({
         start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
         style={styles.icon}
       >
-        <Ionicons name={icon} size={22} color="#fff" />
+        <Ionicons name={icon} size={22} color={t.onBrand} />
       </LinearGradient>
       <Text style={styles.title}>{title}</Text>
       <Text style={styles.body}>{body}</Text>

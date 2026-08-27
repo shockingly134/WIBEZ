@@ -512,3 +512,13 @@ export const devMessages = pgTable("dev_messages", {
 }, (t) => ({
   thread_idx: index("dev_messages_thread_idx").on(t.thread_id, t.created_at),
 }));
+
+export const devMessageReactions = pgTable("dev_message_reactions", {
+  message_id: uuid("message_id").notNull().references(() => devMessages.id, { onDelete: "cascade" }),
+  user_id:    uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  emoji:      varchar("emoji", { length: 16 }).notNull(),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  pk:          primaryKey({ columns: [t.message_id, t.user_id] }),
+  message_idx: index("dev_message_reactions_message_idx").on(t.message_id),
+}));

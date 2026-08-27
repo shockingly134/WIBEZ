@@ -18,6 +18,8 @@ export const devChat: ChatTransport = {
 
   send: (groupId, body) => api.sendMessage(groupId, body),
 
+  react: (messageId, emoji) => api.react(messageId, emoji),
+
   subscribe(groupId, onChange) {
     let stopped = false;
     let lastSignature = "";

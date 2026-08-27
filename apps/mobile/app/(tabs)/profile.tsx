@@ -1,4 +1,7 @@
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import {
+  Animated, Easing, RefreshControl, ScrollView, StyleSheet, Text, View,
+} from "react-native";
 import { router } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
@@ -27,12 +30,55 @@ const OUTCOME = {
   no_show:  { tone: "bad" as const,  icon: "close-circle" as const, label: "missed" },
 };
 
+/** Counts from zero to `value` once, when the number first arrives. */
+function useCountUp(value: number, duration = 900) {
+  const [shown, setShown] = useState(0);
+  const anim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    anim.setValue(0);
+    const sub = anim.addListener(({ value: v }) => setShown(Math.round(v * value)));
+    Animated.timing(anim, {
+      toValue: 1, duration, useNativeDriver: false, easing: Easing.out(Easing.cubic),
+    }).start();
+    return () => anim.removeListener(sub);
+  }, [value, duration, anim]);
+
+  return { shown, progress: anim };
+}
+
 function Stat({ value, label }: { value: number | string; label: string }) {
   return (
     <View style={styles.stat}>
       <Text style={styles.statValue}>{value}</Text>
       <Text style={styles.statLabel}>{label}</Text>
     </View>
+  );
+}
+
+/** The meter, animated on arrival: the digits count and the bar fills together. */
+function Meter({ score }: { score: number }) {
+  const { shown, progress } = useCountUp(score);
+  return (
+    <>
+      <View style={styles.meterRow}>
+        <Text style={styles.score}>{shown}</Text>
+        <Text style={styles.scoreMax}>/ 100</Text>
+      </View>
+      <View style={styles.barTrack}>
+        <Animated.View style={[styles.barFill, {
+          width: progress.interpolate({
+            inputRange: [0, 1], outputRange: ["0%", `${score}%`],
+          }),
+        }]}>
+          <LinearGradient
+            colors={[t.brand, t.brandDeep]}
+            start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
+            style={StyleSheet.absoluteFill}
+          />
+        </Animated.View>
+      </View>
+    </>
   );
 }
 
@@ -78,18 +124,7 @@ export default function ProfileScreen() {
               <Pill label={p.wibez_band} tone={BAND_TONE[p.wibez_band] ?? "neutral"} />
             </View>
 
-            <View style={styles.meterRow}>
-              <Text style={styles.score}>{p.wibez_score}</Text>
-              <Text style={styles.scoreMax}>/ 100</Text>
-            </View>
-
-            <View style={styles.barTrack}>
-              <LinearGradient
-                colors={[t.brand, t.brandDeep]}
-                start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
-                style={[styles.barFill, { width: `${p.wibez_score}%` }]}
-              />
-            </View>
+            <Meter score={p.wibez_score} />
 
             <Text style={styles.blurb}>{BAND_COPY[p.wibez_band] ?? ""}</Text>
 
