@@ -89,21 +89,87 @@ export const OPEN_STATUSES = [
 ] as const;
 
 /**
+ * Bulk rescore.
+ *
+ * The obvious version — fetch the ids, then loop `recomputePriority` — costs two
+ * round trips per request. On a local Postgres that is invisible; against Neon
+ * it is the whole latency budget, and it grows linearly with the queue. This
+ * gathers every input in one query, runs the pure function over the rows, and
+ * writes every score back in one statement: three round trips regardless of how
+ * many requests are open.
+ */
+async function recomputeMany(
+  sql: Sql,
+  where: ReturnType<Sql>,
+  now: Date,
+): Promise<number> {
+  const bookable = await bookableActivityTypes(sql);
+
+  const rows = await sql`
+    SELECT r.*,
+      (SELECT coalesce(array_agg(w.score), '{}')
+         FROM group_members gm
+         JOIN wibez_scores w ON w.user_id = gm.user_id
+        WHERE gm.group_id = r.group_id AND gm.left_at IS NULL) AS scores,
+      EXISTS (
+        SELECT 1 FROM reports rep
+         JOIN group_members gm2 ON gm2.user_id = rep.reported_user_id
+        WHERE gm2.group_id = r.group_id AND gm2.left_at IS NULL
+          AND rep.status IN ('open', 'investigating')
+      ) AS has_unresolved_report,
+      q.expires_at AS quote_expires_at,
+      q.status     AS quote_status
+    FROM activity_requests r
+    LEFT JOIN LATERAL (
+      SELECT expires_at, status FROM quotes
+      WHERE request_id = r.id ORDER BY created_at DESC LIMIT 1
+    ) q ON TRUE
+    WHERE ${where}`;
+
+  if (rows.length === 0) return 0;
+
+  const scored = rows.map((req) => ({
+    id: req.id as string,
+    score: priorityScore({
+      now,
+      status: req.status,
+      preferred_windows: (req.preferred_windows ?? []) as PriorityInput["preferred_windows"],
+      headcount_requested: req.headcount_requested,
+      headcount_confirmed: req.headcount_confirmed,
+      member_wibez_scores: (req.scores ?? []) as number[],
+      budget_per_head_cents: req.budget_per_head_cents,
+      queued_at: req.queued_at ? new Date(req.queued_at).toISOString() : null,
+      activity_type: req.activity_type,
+      bookable_activity_types: bookable,
+      needs_booking: req.needs_booking,
+      has_unresolved_report: req.has_unresolved_report,
+      quote_expires_at: req.quote_expires_at
+        ? new Date(req.quote_expires_at).toISOString()
+        : null,
+      quote_answered: req.quote_status !== null && req.quote_status !== "sent",
+    }).score,
+  }));
+
+  await sql`
+    UPDATE activity_requests AS r
+    SET priority_score = v.score::numeric, updated_at = NOW()
+    FROM (VALUES ${sql(
+      scored.map((s) => [s.id, String(s.score)] as [string, string]),
+    )}) AS v(id, score)
+    WHERE r.id = v.id::uuid`;
+
+  return scored.length;
+}
+
+/**
  * The 15-minute cron. Staleness moves without any event, so open scores drift
  * out of date on their own.
  */
-export async function recomputeOpenRequests(sql: Sql, now = new Date()): Promise<number> {
-  const bookable = await bookableActivityTypes(sql);
-  const rows = await sql`
-    SELECT id FROM activity_requests WHERE status::text = ANY(${[...OPEN_STATUSES]})`;
-  for (const r of rows) await recomputePriority(sql, r.id as string, now, bookable);
-  return rows.length;
+export function recomputeOpenRequests(sql: Sql, now = new Date()): Promise<number> {
+  return recomputeMany(sql, sql`r.status::text = ANY(${[...OPEN_STATUSES]})`, now);
 }
 
 /** Every request, whatever its status — used by the seed after it builds the queue. */
-export async function recomputeAllRequests(sql: Sql, now = new Date()): Promise<number> {
-  const bookable = await bookableActivityTypes(sql);
-  const rows = await sql`SELECT id FROM activity_requests`;
-  for (const r of rows) await recomputePriority(sql, r.id as string, now, bookable);
-  return rows.length;
+export function recomputeAllRequests(sql: Sql, now = new Date()): Promise<number> {
+  return recomputeMany(sql, sql`TRUE`, now);
 }

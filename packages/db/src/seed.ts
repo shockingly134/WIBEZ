@@ -287,9 +287,11 @@ async function main() {
       const [q] = await sql`
         INSERT INTO quotes ${sql({
           request_id: reqId, admin_id: admin.id,
+          // Venue cost only. The platform fee is its own column and its own
+          // line on the receipt — folding it in here is exactly the hidden
+          // margin PRODUCT §7 forbids.
           line_items: [
             { label: `${activity} — 2 hours`, qty: 1, unit_cents: venueTotal },
-            { label: "WIBEZ booking fee", qty: requested, unit_cents: 200 },
           ],
           venue_total_cents: venueTotal,
           platform_fee_cents: fee,

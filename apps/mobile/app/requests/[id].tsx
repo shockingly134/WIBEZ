@@ -35,6 +35,9 @@ export default function RequestScreen() {
   const myVote = votes.find((v) => v.user_id === (r as any).__me);
   const canVote = ["draft", "voting", "queued", "info_needed"].includes(r.status);
   const canSubmit = ["draft", "voting"].includes(r.status);
+  /** Repeating is the most common thing a group does, so offer it where it ended. */
+  const canRebook = ["booked", "declined", "expired", "cancelled", "self_serve"]
+    .includes(r.status);
   const pct = Math.min(100, Math.round(
     (r.headcount_confirmed / Math.max(1, r.headcount_requested)) * 100,
   ));
@@ -62,6 +65,15 @@ export default function RequestScreen() {
     } catch (e) {
       // The honest refusals — too_late and an unresolved report — arrive here.
       Alert.alert("Not this one", e instanceof Error ? e.message : "Try again");
+    }
+  }
+
+  async function rebook() {
+    try {
+      const res = await api.rebook(id!);
+      router.replace(`/requests/${res.request.id}`);
+    } catch (e) {
+      Alert.alert("Couldn't set that up", e instanceof Error ? e.message : "Try again");
     }
   }
 
@@ -187,6 +199,13 @@ export default function RequestScreen() {
         )}
 
         <View style={{ gap: space.sm }}>
+          {canRebook && (
+            <Button
+              label="Do it again"
+              onPress={rebook}
+              icon={<Ionicons name="repeat" size={17} color={t.onBrand} />}
+            />
+          )}
           {canSubmit && <Button label="Send it" onPress={send} />}
           <Button label="Back to the group" variant="ghost"
                   onPress={() => router.push(`/groups/${r.group_id}`)} />

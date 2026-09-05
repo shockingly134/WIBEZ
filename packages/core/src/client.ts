@@ -175,6 +175,10 @@ export function createClient(opts: ClientOptions) {
       request<{ request: ActivityRequest; priority: unknown }>("POST", `/requests/${id}/submit`),
     cancelRequest: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/cancel`),
     acceptQuote: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/accept-quote`),
+    /** Copies a past request forward to the same weekday next week. */
+    rebook: (id: string) =>
+      request<{ request: ActivityRequest; rebooked_from: string }>(
+        "POST", `/requests/${id}/rebook`),
 
     // ── profile and settings ──────────────────────────────────────────────
     myProfile: () => request<MyProfile>("GET", "/me/profile"),
@@ -281,6 +285,12 @@ export function createClient(opts: ClientOptions) {
         request<Record<string, unknown>>("POST", `/admin/reports/${id}/resolve`, { status }),
       bookings: () => request<Record<string, unknown>[]>("GET", "/admin/bookings"),
       receipts: () => request<Record<string, unknown>[]>("GET", "/admin/receipts"),
+      /** Requests that could be one vendor call. */
+      bundles: () => request<{
+        activity_type: string; day: string; request_count: number; heads: number;
+        value_cents: number; top_score: number; neighbourhoods: string[] | null;
+        requests: { id: string; group_name: string; heads: number }[];
+      }[]>("GET", "/admin/bundles"),
       recordAttendance: (id: string, entries: {
         user_id: string; outcome: "attended" | "no_show" | "excused";
       }[]) => request<{ user_id: string; outcome: string; score: number }[]>(

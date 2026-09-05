@@ -107,6 +107,35 @@ adminRoutes.get("/requests/:id", async (c) => {
       AND rep.status IN ('open', 'investigating')`;
 
   const priority = await priorityInputFor(id);
+
+  /**
+   * The last quote for this activity, so the builder can prefill. Most bookings
+   * are the same court at the same price as last month; retyping the line items
+   * is pure friction on the one screen where throughput is the point.
+   */
+  const [lastQuote] = await sql`
+    SELECT q.line_items, q.venue_total_cents, q.per_head_cents, q.created_at,
+           b.vendor, b.venue_id
+    FROM quotes q
+    JOIN activity_requests r2 ON r2.id = q.request_id
+    LEFT JOIN bookings b ON b.quote_id = q.id
+    WHERE r2.activity_type = ${req.activity_type}
+      AND q.request_id <> ${id}::uuid
+      AND q.status IN ('accepted', 'sent')
+    ORDER BY q.created_at DESC LIMIT 1`;
+
+  /**
+   * Line items are the venue's cost only — the platform fee is computed per
+   * head and added separately. A historical quote that happens to carry a fee
+   * line would otherwise be prefilled straight back in and charged twice.
+   */
+  const prefill = lastQuote
+    ? {
+        ...lastQuote,
+        line_items: ((lastQuote.line_items ?? []) as { label: string }[])
+          .filter((li) => !/wibez|platform|booking fee|service fee/i.test(li.label ?? "")),
+      }
+    : null;
   const venues = await sql`
     SELECT id, name, address, neighbourhood, bookable FROM venues
     WHERE activity_type = ${req.activity_type} ORDER BY bookable DESC, name`;
@@ -120,6 +149,7 @@ adminRoutes.get("/requests/:id", async (c) => {
     /** what the console may offer as actions from here */
     actions: await legalTransitions(req.status),
     priority_input: priority,
+    last_quote: prefill,
   });
 });
 
@@ -369,6 +399,51 @@ adminRoutes.post("/requests/:id/attendance", async (c) => {
     LEFT JOIN wibez_scores w ON w.user_id = a.user_id
     WHERE a.request_id = ${id}::uuid`;
   return ok(c, rows, 201);
+});
+
+/**
+ * Bundles — requests that could be one phone call.
+ *
+ * The queue's whole point is spending limited hours well (PRODUCT §5), and the
+ * biggest saving available is not ranking: it is noticing that three groups all
+ * want badminton on Saturday and booking them together. One vendor call, three
+ * groups served, and usually a better rate.
+ *
+ * Windows are expanded to calendar days in Singapore time, because "Saturday"
+ * is what a vendor books, not a timestamp range.
+ */
+adminRoutes.get("/bundles", async (c) => {
+  const rows = await sql`
+    WITH windows AS (
+      SELECT r.id, r.group_id, r.activity_type, r.headcount_confirmed,
+             r.headcount_requested, r.budget_per_head_cents, r.priority_score,
+             g.name AS group_name, g.neighbourhood,
+             ((w->>'start')::timestamptz AT TIME ZONE 'Asia/Singapore')::date AS day
+      FROM activity_requests r
+      JOIN groups g ON g.id = r.group_id
+      CROSS JOIN LATERAL jsonb_array_elements(r.preferred_windows) w
+      WHERE r.status IN ('queued', 'under_review')
+        AND r.needs_booking
+        AND (w->>'start')::timestamptz > now()
+    )
+    SELECT activity_type, day,
+           count(DISTINCT id)::int AS request_count,
+           sum(greatest(headcount_confirmed, 1))::int AS heads,
+           sum(greatest(headcount_confirmed, 1)
+               * coalesce(budget_per_head_cents, 0))::int AS value_cents,
+           max(priority_score)::float8 AS top_score,
+           array_agg(DISTINCT neighbourhood) FILTER (WHERE neighbourhood IS NOT NULL)
+             AS neighbourhoods,
+           json_agg(DISTINCT jsonb_build_object(
+             'id', id, 'group_name', group_name, 'heads',
+             greatest(headcount_confirmed, 1))) AS requests
+    FROM windows
+    GROUP BY activity_type, day
+    HAVING count(DISTINCT id) > 1
+    ORDER BY count(DISTINCT id) DESC, max(priority_score) DESC
+    LIMIT 20`;
+
+  return ok(c, rows);
 });
 
 /**

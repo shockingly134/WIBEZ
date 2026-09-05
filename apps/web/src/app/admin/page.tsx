@@ -31,12 +31,14 @@ export default async function AdminQueuePage({
 
   let rows: QueueRow[] = [];
   let summary: { by_status: { status: string; count: number }[]; median_hours_to_first_touch: number } | null = null;
+  let bundles: Awaited<ReturnType<typeof api.admin.bundles>> = [];
   let error: string | null = null;
 
   try {
-    [rows, summary] = await Promise.all([
+    [rows, summary, bundles] = await Promise.all([
       api.admin.queue({ status: status ?? OPEN.join(",") }),
       api.admin.summary(),
+      api.admin.bundles(),
     ]);
   } catch (e) {
     error = e instanceof Error ? e.message : "Could not reach the API";
@@ -82,6 +84,46 @@ export default async function AdminQueuePage({
           </div>
         )}
       </div>
+
+      {bundles.length > 0 && (
+        <section className="mb-6">
+          <p className="text-xs uppercase tracking-widest text-neutral-500 mb-2">
+            One phone call each
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {bundles.slice(0, 6).map((b) => (
+              <div key={`${b.activity_type}-${b.day}`}
+                   className="rounded-lg border border-brand-primary/25 bg-brand-primary/[0.06] p-3">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-medium">{b.activity_type}</span>
+                  <span className="text-xs text-neutral-400">
+                    {sgTime(b.day, { hour: undefined, minute: undefined, weekday: "short" })}
+                  </span>
+                </div>
+                <p className="text-sm text-neutral-300 mt-1">
+                  {b.request_count} groups · {b.heads} people
+                  {b.value_cents > 0 && ` · ${formatCentsSGD(b.value_cents)}`}
+                </p>
+                <p className="text-xs text-neutral-500 mt-1">
+                  {(b.neighbourhoods ?? []).join(", ") || "no neighbourhood set"}
+                </p>
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {b.requests.map((q) => (
+                    <a key={q.id} href={`/admin/requests/${q.id}`}
+                       className="text-xs text-brand-primary hover:underline">
+                      {q.group_name}
+                    </a>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="text-xs text-neutral-600 mt-2">
+            Same activity, same day. Booking them together is one vendor call and usually a
+            better rate.
+          </p>
+        </section>
+      )}
 
       <div className="flex flex-wrap gap-1.5 mb-5 text-xs">
         <a href="/admin"

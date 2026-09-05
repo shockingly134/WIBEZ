@@ -168,6 +168,72 @@ requestRoutes.post("/requests/:id/submit", async (c) => {
   return ok(c, { request: row, priority });
 });
 
+/**
+ * Do it again.
+ *
+ * Most groups repeat: the same court, the same people, next Saturday. Making
+ * them retype it is friction on the single behaviour the product most wants,
+ * and it costs the admin nothing either — a repeat is a known vendor at a known
+ * price, which is the cheapest request in the queue to clear.
+ *
+ * Copies the shape and rolls the windows forward to the same weekdays. Starts
+ * in draft with the requester already in, because someone asking to do it again
+ * is obviously coming.
+ */
+requestRoutes.post("/requests/:id/rebook", async (c) => {
+  const actor = c.get("actor");
+  const source = await loadRequest(c.req.param("id"));
+  await requireMember(source.group_id as string, actor);
+
+  const [group] = await sql`
+    SELECT archived_at FROM groups WHERE id = ${source.group_id}`;
+  if (group?.archived_at) throw forbidden("group_archived", "That group has been archived");
+
+  const windows = (source.preferred_windows ?? []) as { start: string; end: string }[];
+  if (windows.length === 0) {
+    throw badRequest("no_windows", "That request has no windows to roll forward");
+  }
+
+  const WEEK = 7 * 86_400_000;
+  const rolled = windows.map((w, i) => {
+    const start = new Date(w.start).getTime();
+    const end = new Date(w.end).getTime();
+    // Advance in whole weeks so the weekday is preserved, until it is ahead of
+    // now by at least a day — a rebook landing tomorrow is the `too_late` rule
+    // waiting to happen.
+    const floor = Date.now() + 86_400_000;
+    const weeks = Math.max(1, Math.ceil((floor - start) / WEEK));
+    return {
+      start: new Date(start + weeks * WEEK).toISOString(),
+      end: new Date(end + weeks * WEEK).toISOString(),
+      preference: i,
+    };
+  });
+
+  const [created] = await sql`
+    INSERT INTO activity_requests
+      (group_id, created_by, source, activity_type, title, description,
+       preferred_windows, headcount_requested, budget_per_head_cents,
+       venue_preference, needs_booking)
+    VALUES (${source.group_id}, ${actor.id}, 'manual', ${source.activity_type},
+            ${source.title}, ${source.description},
+            ${JSON.stringify(rolled)}, ${source.headcount_requested},
+            ${source.budget_per_head_cents}, ${source.venue_preference},
+            ${source.needs_booking})
+    RETURNING *`;
+
+  await sql`
+    INSERT INTO request_votes (request_id, user_id, vote, window_prefs)
+    VALUES (${created!.id}, ${actor.id}, 'in', ${JSON.stringify([0])})`;
+  await syncHeadcount(created!.id as string);
+  await recomputePriority(created!.id as string);
+
+  return ok(c, {
+    request: await loadRequest(created!.id as string),
+    rebooked_from: source.id,
+  }, 201);
+});
+
 requestRoutes.post("/requests/:id/cancel", async (c) => {
   const actor = c.get("actor");
   const req = await loadRequest(c.req.param("id"));
