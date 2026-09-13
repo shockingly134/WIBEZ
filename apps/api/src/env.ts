@@ -39,6 +39,19 @@ export const firebaseConfigured = () =>
  * environment change cannot leave a stale `true` behind.
  * `apps/api/src/__tests__/dev-auth.test.ts` proves every case.
  */
+/**
+ * Matchmaking is v0.2 and PRODUCT §8 makes the safety layer a hard precondition,
+ * so it is off unless someone turns it on deliberately.
+ *
+ * Unlike dev auth this is allowed in production — it is a launch switch, not a
+ * development shortcut — but every request behind it is still gated on phone
+ * verification, the 18+ check and the minimum group size, and those gates are
+ * enforced in code rather than trusted to whoever flips this.
+ */
+export function matchmakingEnabled(): boolean {
+  return process.env.MATCHMAKING_ENABLED === "true";
+}
+
 export function devAuthAllowed(): boolean {
   return allowed({ isDevBuild: !isProduction(), flag: process.env.ALLOW_DEV_AUTH });
 }

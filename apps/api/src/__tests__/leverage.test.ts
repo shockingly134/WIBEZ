@@ -98,7 +98,7 @@ describe("bundles — requests that are one phone call", () => {
   });
 
   it("does not bundle a lone request", async () => {
-    const only = await queued(g1, a);
+    const only = await queued(g1, a, { activity_type: "sepak takraw solo" });
     const r = await get(admin, "/admin/bundles");
     const mine = r.body.data.filter((x: any) =>
       x.requests.some((q: any) => q.id === only));

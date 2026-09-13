@@ -20,16 +20,30 @@ import { devAuthAllowed } from "../env";
  */
 export const chatRoutes = new Hono();
 
-chatRoutes.use("*", async (c, next) => {
-  if (!devAuthAllowed()) {
-    throw forbidden(
-      "dev_chat_disabled",
-      "Chat runs on Firestore. This development transport is not available here.",
-    );
-  }
-  await next();
-});
-chatRoutes.use("*", requireAuth);
+/**
+ * Scoped to this router's own paths, NOT `*`. This router is mounted at "/", so
+ * `use("*")` attaches to every path in the application — in production, where
+ * the development transport is off, that gate would have closed the whole API.
+ * It went unnoticed because the tests run with the flag on.
+ */
+const CHAT_PATHS = [
+  "/groups/:groupId/messages",
+  "/groups/:groupId/read",
+  "/messages/:id/reaction",
+] as const;
+
+for (const path of CHAT_PATHS) {
+  chatRoutes.use(path, async (c, next) => {
+    if (!devAuthAllowed()) {
+      throw forbidden(
+        "dev_chat_disabled",
+        "Chat runs on Firestore. This development transport is not available here.",
+      );
+    }
+    await next();
+  });
+  chatRoutes.use(path, requireAuth);
+}
 
 async function threadFor(groupId: string) {
   const [thread] = await sql`

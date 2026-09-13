@@ -14,22 +14,27 @@ Updated by the daily 8pm task. One line per day: what got done, what's blocked.
 | 7 | 2026-08-27 | Commitment mechanics | Decide-for-the-group, visible non-response with nudges, streaks on the meter. 379 tests | Firestore, FCM, payments and the AI host still need external accounts |
 | 8 | 2026-08-27 | Home screen, search, edit profile | The groups list became a real chat list with unread state, one search box across everything, an edit-profile screen, and older-message paging in chat. 397 tests | Firestore, FCM, payments and the AI host still need external accounts |
 | 9 | 2026-08-27 | Lottie | Three hand-authored scenes with structural tests, behind a platform-split wrapper. 424 tests |  Firestore, FCM, payments and the AI host still need external accounts |
+| 10 | 2026-08-27 | Matchmaking | Quiz, pool, batched runs, group formation, and every PRODUCT §8 gate enforced in code behind a flag that is off by default. 482 tests | Firestore, FCM, payments and the AI host still need external accounts |
 
 ---
 
-## Code reality as of end of Day 9 (2026-08-27)
+## Code reality as of end of Day 10 (2026-08-27)
 
 | Area | State |
 |---|---|
-| `packages/core` | priority · wibez with streaks · age · receipt gate · dev-auth · text · chat contract · typed client |
-| `packages/db` | 34 tables · 7 migrations · 13-status machine · bulk rescore in three round trips |
-| `apps/api` | auth · groups with unread state · invites · requests · decide/pending/nudge · console · bundles · attendance · safety · profile · feed · expiry cron · chat · search · receipts |
+| `packages/core` | priority · wibez with streaks · **matching** · age · receipt gate · dev-auth · text · chat contract · typed client |
+| `packages/db` | 34 tables · 8 migrations · 13-status machine · bulk rescore in three round trips |
+| `apps/api` | auth · groups · invites · requests · decide/pending/nudge · console · bundles · attendance · safety · profile · feed · expiry cron · chat · search · receipts · **matchmaking** |
 | `apps/web` | Landing · `/join/[token]` · feed with OpenGraph · console with bundles, prefilled quotes, decided flag |
-| `apps/mobile` | Light palette · home as a chat list · chat with reactions · feed · search · edit profile · streaks · **three Lottie scenes** |
+| `apps/mobile` | Light palette · home as a chat list · chat with reactions · feed · search · edit profile · streaks · Lottie · **quiz and pool** |
 | `packages/ai` | Still a version const — needs `ANTHROPIC_API_KEY` |
 
-**Test counts:** core 82 · db 32 · api 283 · mobile 27 = **424**. `pnpm typecheck`
+**Test counts:** core 114 · db 32 · api 309 · mobile 27 = **482**. `pnpm typecheck`
 7/7, `pnpm build` clean.
+
+**Matchmaking is off.** `MATCHMAKING_ENABLED` is unset by default. Turning it on
+still cannot bypass phone verification, the 18+ check, the four-person minimum,
+the blocks constraint or the first-meet rules — those are checks, not prose.
 
 **Blocked on accounts:** Firestore and FCM (Firebase) · the AI host (Anthropic) ·
 payments (Stripe) · TestFlight (Apple).

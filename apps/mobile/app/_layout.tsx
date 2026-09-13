@@ -38,6 +38,8 @@ export default function RootLayout() {
         <Stack.Screen name="requests/[id]" options={{ title: "" }} />
         <Stack.Screen name="feed/[postId]" options={{ title: "" }} />
         <Stack.Screen name="feed/new" options={{ title: "New post", presentation: "modal" }} />
+        <Stack.Screen name="matching/quiz" options={{ title: "Quiz" }} />
+        <Stack.Screen name="matching/pool" options={{ title: "Meet new people" }} />
         <Stack.Screen name="profile/edit" options={{ title: "Edit profile" }} />
         <Stack.Screen name="profile/settings" options={{ title: "Settings" }} />
       </Stack>

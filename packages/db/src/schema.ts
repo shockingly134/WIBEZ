@@ -109,6 +109,8 @@ export const personality = pgTable("personality", {
   user_id:      uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
   quiz_version: smallint("quiz_version").notNull(),
   traits:       jsonb("traits").notNull().default({}),
+  /** The raw answers, so a changed quiz can re-score what people already gave. */
+  answers:      jsonb("answers").notNull().default({}),
   vector:       jsonb("vector"),
   completed_at: timestamp("completed_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -155,6 +157,8 @@ export const groups = pgTable("groups", {
   created_by:    uuid("created_by").notNull().references(() => users.id),
   neighbourhood: varchar("neighbourhood", { length: 100 }),
   host_enabled:  boolean("host_enabled").notNull().default(true),
+  /** A matched group's first meet carries extra rules until it has happened. */
+  first_meet_done: boolean("first_meet_done").notNull().default(false),
   created_at:    timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   archived_at:   timestamp("archived_at", { withTimezone: true }),
 }, (t) => ({
@@ -416,6 +420,9 @@ export const matchRuns = pgTable("match_runs", {
   ran_at:        timestamp("ran_at", { withTimezone: true }).notNull().defaultNow(),
   pool_size:     integer("pool_size").notNull(),
   groups_formed: integer("groups_formed").notNull(),
+  unmatched:     integer("unmatched").notNull().default(0),
+  /** Why a run produced nothing, so an empty run does not read as broken. */
+  note:          text("note"),
 });
 
 export const matchResults = pgTable("match_results", {

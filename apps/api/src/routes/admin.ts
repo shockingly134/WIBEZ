@@ -314,6 +314,12 @@ adminRoutes.post("/requests/:id/book", async (c) => {
     const [request] = await tx`
       SELECT * FROM transition_request(${id}::uuid, 'booked'::request_status,
              ${actor.id}::uuid, NULL)`;
+
+    // A matched group's first meet is behind it now, so its extra rules lift.
+    await tx`
+      UPDATE groups SET first_meet_done = TRUE
+      WHERE id = ${request!.group_id} AND kind = 'matched' AND first_meet_done = FALSE`;
+
     return { booking: booking!, request: request! };
   }).catch((err: unknown) => { throw toQueueError(err); });
 

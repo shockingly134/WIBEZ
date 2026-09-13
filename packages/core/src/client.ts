@@ -296,6 +296,34 @@ export function createClient(opts: ClientOptions) {
                   status: string; group_name: string }[];
     }>("GET", `/search?q=${encodeURIComponent(q)}`),
 
+    // ── matchmaking (v0.2, behind a flag) ─────────────────────────────────
+    matching: {
+      quiz: () => request<{
+        version: number;
+        questions: { id: string; prompt: string; trait: string; low: string; high: string }[];
+        answers: Record<string, number>;
+        needs_retake: boolean;
+      }>("GET", "/matching/quiz"),
+      saveQuiz: (answers: Record<string, number>) =>
+        request<{ traits: Record<string, number>; quiz_version: number }>(
+          "PUT", "/matching/quiz", { answers }),
+      pool: () => request<{
+        entry: { activity_types: string[]; neighbourhood: string | null;
+                 availability: string[]; status: string; joined_at: string } | null;
+        eligibility: {
+          over_18: boolean; phone_verified: boolean;
+          quiz_done: boolean; no_open_report: boolean;
+        };
+        blocked_by: string | null;
+        pool_size: number;
+        min_group_size: number;
+      }>("GET", "/matching/pool"),
+      join: (body: {
+        activity_types: string[]; availability: string[]; neighbourhood?: string | null;
+      }) => request<Record<string, unknown>>("POST", "/matching/pool", body),
+      leave: () => request<{ left: true }>("DELETE", "/matching/pool"),
+    },
+
     // ── the console ───────────────────────────────────────────────────────
     admin: {
       queue: (params: { status?: string; activity_type?: string; group_id?: string; limit?: number } = {}) => {

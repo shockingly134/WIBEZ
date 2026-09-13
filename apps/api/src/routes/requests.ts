@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { CreateActivityRequestSchema } from "@wibez/core";
+import { CreateActivityRequestSchema, MIN_GROUP_SIZE } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, conflict, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
@@ -19,6 +19,34 @@ async function loadRequest(id: string) {
 
 /** Statuses where the group can still change its mind about who is coming. */
 const VOTABLE = new Set(["draft", "voting", "queued", "info_needed"]);
+
+/**
+ * A matched group's first meet — PRODUCT §8.
+ *
+ * Group-only, minimum four, and somewhere public that a stranger can walk out
+ * of. These people have never met, so the first one is the only one where the
+ * product picks the shape of the evening rather than the group. Applies to
+ * `kind = 'matched'` only: an invite group is people who already know each
+ * other, and the rules would be theatre there.
+ */
+async function assertFirstMeetIsSafe(groupId: string, request: Record<string, unknown>) {
+  const [group] = await sql`
+    SELECT kind, first_meet_done FROM groups WHERE id = ${groupId}::uuid`;
+  if (!group || group.kind !== "matched" || group.first_meet_done) return;
+
+  if (!request.needs_booking) {
+    throw forbidden(
+      "first_meet_must_be_public",
+      "The first time a matched group meets, it has to be somewhere public that we book.",
+    );
+  }
+  if ((request.headcount_confirmed as number) < MIN_GROUP_SIZE) {
+    throw forbidden(
+      "first_meet_needs_four",
+      `At least ${MIN_GROUP_SIZE} of you have to be going the first time.`,
+    );
+  }
+}
 
 /** Confirmed headcount is derived from the votes, never sent by the client. */
 async function syncHeadcount(requestId: string) {
@@ -144,6 +172,8 @@ requestRoutes.post("/requests/:id/submit", async (c) => {
   await requireMember(req.group_id as string, actor);
 
   await syncHeadcount(req.id as string);
+  await assertFirstMeetIsSafe(req.group_id as string, await loadRequest(req.id as string));
+
   const priority = await recomputePriority(req.id as string);
   if (!priority) throw notFound("request_not_found", "No such request");
 
@@ -213,6 +243,8 @@ requestRoutes.post("/requests/:id/decide", async (c) => {
     SET decided_by = ${actor.id}, decided_at = NOW(),
         headcount_requested = greatest(headcount_requested, headcount_confirmed)
     WHERE id = ${req.id}`;
+
+  await assertFirstMeetIsSafe(req.group_id as string, await loadRequest(req.id as string));
 
   const priority = await recomputePriority(req.id as string);
 

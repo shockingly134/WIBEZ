@@ -201,23 +201,13 @@ export default function DiscoverScreen() {
               onPress={() => router.push("/(tabs)/feed")}
             />
 
-            <View style={{ gap: space.sm }}>
-              <SectionLabel>Coming later</SectionLabel>
-              <Card style={styles.locked}>
-                <View style={styles.lockedHead}>
-                  <View style={styles.lockIcon}>
-                    <Ionicons name="lock-closed" size={15} color={t.dim} />
-                  </View>
-                  <Text style={styles.lockedTitle}>Get matched with new people</Text>
-                </View>
-                <Text style={styles.body}>
-                  A short quiz, then we put you in a group of people you&apos;d probably get
-                  on with. Not open yet — strangers meeting strangers needs verification,
-                  reporting and blocking working properly first, and we&apos;d rather build
-                  those than apologise later.
-                </Text>
-              </Card>
-            </View>
+            <Door
+              icon="sparkles" tone={["#A97BF0", "#6B33C9"]}
+              title="Get matched with new people"
+              body="A short quiz, then we put you in a group of people who want the same kind of evening. First meets are group-only, at least four people, somewhere public that we book."
+              action="See if it's open"
+              onPress={() => router.push("/matching/pool")}
+            />
           </>
         )}
       </ScrollView>

@@ -4,6 +4,7 @@ export * from "./schemas/group-member";
 export * from "./schemas/activity-request";
 export * from "./age";
 export * from "./dev-auth";
+export * from "./matching";
 export * from "./priority";
 export * from "./receipt";
 export * from "./wibez";
