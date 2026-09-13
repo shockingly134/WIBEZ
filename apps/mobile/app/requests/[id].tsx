@@ -2,6 +2,7 @@ import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from "react
 import { router, useLocalSearchParams } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
+import { useEffect, useState } from "react";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { REQUEST_STATUS_COPY, money, sgDate } from "@/lib/format";
@@ -25,6 +26,11 @@ const VOTE = {
 export default function RequestScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { data, error, loading, reload } = useApi(() => api.getRequest(id!), [id]);
+  const pending = useApi(() => api.pendingVoters(id!), [id]);
+  const [nudged, setNudged] = useState<Set<string>>(new Set());
+  const me = useApi(() => api.me(), []);
+  const group = useApi(
+    () => data ? api.getGroup(data.group_id) : Promise.resolve(null), [data?.group_id]);
 
   if (loading && !data) return <Screen><Loading /></Screen>;
   if (error) return <Screen><ErrorNotice message={error} onRetry={reload} /></Screen>;
@@ -65,6 +71,41 @@ export default function RequestScreen() {
     } catch (e) {
       // The honest refusals — too_late and an unresolved report — arrive here.
       Alert.alert("Not this one", e instanceof Error ? e.message : "Try again");
+    }
+  }
+
+  const canDecide = group.data?.my_role === "owner" || group.data?.my_role === "admin";
+  const waitingOnOthers = (pending.data ?? []).filter((p) => p.user_id !== me.data?.id);
+
+  async function decide() {
+    Alert.alert(
+      "Set it for everyone?",
+      "Everyone who hasn't said no is counted in, and it goes straight in the queue. "
+        + "Anyone can still drop out.",
+      [
+        { text: "Not yet", style: "cancel" },
+        {
+          text: "Set it", onPress: async () => {
+            try {
+              await api.decideRequest(id!);
+              await reload();
+              await pending.reload();
+            } catch (e) {
+              Alert.alert("Not this one", e instanceof Error ? e.message : "Try again");
+            }
+          },
+        },
+      ],
+    );
+  }
+
+  async function nudge(userId: string) {
+    setNudged((s) => new Set(s).add(userId));
+    try {
+      await api.nudge(id!, userId);
+      await pending.reload();
+    } catch {
+      setNudged((s) => { const n = new Set(s); n.delete(userId); return n; });
     }
   }
 
@@ -186,6 +227,40 @@ export default function RequestScreen() {
           )}
         </Card>
 
+        {/* Who hasn't answered, made visible. A vote nobody can tell you skipped
+            is free, and that is exactly why plans rot in a group chat. */}
+        {waitingOnOthers.length > 0 && canVote && (
+          <Card style={{ gap: space.md }}>
+            <SectionLabel>Still waiting on</SectionLabel>
+            {waitingOnOthers.map((p) => (
+              <View key={p.user_id} style={styles.voter}>
+                <Avatar name={p.display_name} url={p.avatar_url} size={28} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.voterName} numberOfLines={1}>{p.display_name}</Text>
+                  {(p.nudged_at || nudged.has(p.user_id)) && (
+                    <Text style={styles.nudgedMeta}>
+                      {p.nudged_by_name ? `nudged by ${p.nudged_by_name}` : "nudged"}
+                    </Text>
+                  )}
+                </View>
+                {!p.nudged_at && !nudged.has(p.user_id) && (
+                  <Touchable onPress={() => nudge(p.user_id)} haptic="medium">
+                    <View style={styles.nudge}>
+                      <Ionicons name="hand-left-outline" size={14} color={t.brand} />
+                      <Text style={styles.nudgeText}>Nudge</Text>
+                    </View>
+                  </Touchable>
+                )}
+              </View>
+            ))}
+            {canDecide && (
+              <Text style={styles.decideHint}>
+                Or stop waiting — set it for everyone below.
+              </Text>
+            )}
+          </Card>
+        )}
+
         {r.preferred_windows.length > 0 && (
           <Card style={{ gap: space.sm }}>
             <SectionLabel>When</SectionLabel>
@@ -207,6 +282,14 @@ export default function RequestScreen() {
             />
           )}
           {canSubmit && <Button label="Send it" onPress={send} />}
+          {canSubmit && canDecide && (
+            <Button
+              label="Just set it for everyone"
+              variant="secondary"
+              onPress={decide}
+              icon={<Ionicons name="flash" size={16} color={t.text} />}
+            />
+          )}
           <Button label="Back to the group" variant="ghost"
                   onPress={() => router.push(`/groups/${r.group_id}`)} />
         </View>
@@ -244,6 +327,14 @@ const styles = StyleSheet.create({
   voter: { flexDirection: "row", alignItems: "center", gap: space.md },
   voterName: { ...type.small, color: t.text, flex: 1 },
   quiet: { ...type.small, color: t.dim },
+  nudgedMeta: { ...type.micro, color: t.dim, marginTop: 2, letterSpacing: 0 },
+  nudge: {
+    flexDirection: "row", alignItems: "center", gap: 5,
+    backgroundColor: t.brandSoft, borderRadius: radius.pill,
+    paddingHorizontal: 10, paddingVertical: 5,
+  },
+  nudgeText: { ...type.micro, color: t.brand },
+  decideHint: { ...type.micro, color: t.dim, letterSpacing: 0, lineHeight: 16 },
 
   voteRow: { flexDirection: "row", gap: space.sm, marginTop: space.xs },
   voteButton: {

@@ -184,6 +184,11 @@ export default async function AdminQueuePage({
                 </td>
                 <td className="py-3 pr-4 tabular-nums">
                   {r.headcount_confirmed}/{r.headcount_requested}
+                  {r.decided_at && (
+                    <span className="block text-xs text-amber-400/80" title="Set by the group's owner rather than voted in">
+                      decided
+                    </span>
+                  )}
                 </td>
                 <td className="py-3 pr-4 text-neutral-400 tabular-nums">
                   {r.budget_per_head_cents === null

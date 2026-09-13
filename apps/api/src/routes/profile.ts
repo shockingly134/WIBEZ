@@ -16,7 +16,9 @@ profileRoutes.get("/me/profile", async (c) => {
            p.bio, p.neighbourhood, p.languages, p.interests, p.availability,
            coalesce(w.score, 60) AS wibez_score,
            coalesce(w.attended_count, 0) AS attended_count,
-           coalesce(w.no_show_count, 0) AS no_show_count
+           coalesce(w.no_show_count, 0) AS no_show_count,
+           coalesce(w.current_streak, 0) AS current_streak,
+           coalesce(w.best_streak, 0) AS best_streak
     FROM users u
     LEFT JOIN profiles p ON p.user_id = u.id
     LEFT JOIN wibez_scores w ON w.user_id = u.id
@@ -86,7 +88,8 @@ profileRoutes.get("/users/:id", async (c) => {
     SELECT u.id, u.display_name, u.avatar_url, u.created_at,
            p.bio, p.neighbourhood, p.interests,
            coalesce(w.score, 60) AS wibez_score,
-           coalesce(w.attended_count, 0) AS attended_count
+           coalesce(w.attended_count, 0) AS attended_count,
+           coalesce(w.current_streak, 0) AS current_streak
     FROM users u
     LEFT JOIN profiles p ON p.user_id = u.id
     LEFT JOIN wibez_scores w ON w.user_id = u.id

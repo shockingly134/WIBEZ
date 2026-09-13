@@ -11,24 +11,22 @@ Updated by the daily 8pm task. One line per day: what got done, what's blocked.
 | 4 | 2026-08-27 | Chat and a design pass | Group chat end to end behind a swappable transport, plus a full visual rebuild of the mobile app. 326 tests | Firestore, FCM, payments and the AI host still need external accounts |
 | 5 | 2026-08-27 | Light theme, interactions, web stubs | Light palette across the app, message reactions, double-tap like, animated meter, plus the landing page and the receipts console. 333 tests | Firestore, FCM, payments and the AI host still need external accounts |
 | 6 | 2026-08-27 | Admin leverage and bulk rescore | Bundles, rebook, quote prefill, and a batched priority recompute that is three round trips instead of two per request. 354 tests | Firestore, FCM, payments and the AI host still need external accounts |
+| 7 | 2026-08-27 | Commitment mechanics | Decide-for-the-group, visible non-response with nudges, streaks on the meter. 379 tests | Firestore, FCM, payments and the AI host still need external accounts |
 
 ---
 
-## Code reality as of end of Day 6 (2026-08-27)
-
-Three features aimed at the thing the product is actually short of — the
-admin's hours — plus the query work behind them.
+## Code reality as of end of Day 7 (2026-08-27)
 
 | Area | State |
 |---|---|
-| `packages/core` | priority · wibez · age · receipt gate · dev-auth · text · chat contract with reactions · typed client |
-| `packages/db` | 32 tables · 5 migrations · 13-status machine · **bulk rescore in three round trips**, with an equivalence test against the per-row path |
-| `apps/api` | auth · groups · invites · requests · console · attendance · safety · profile · feed · expiry cron · chat · receipts · **bundles · rebook · quote prefill** |
-| `apps/web` | Landing · `/join/[token]` · server-rendered feed · the full console including bundles and a prefilled quote builder |
-| `apps/mobile` | Light palette · chat with reactions · feed with double-tap like · animated meter · **"Do it again" on a finished request** |
+| `packages/core` | priority · wibez with streaks · age · receipt gate · dev-auth · text · chat contract · typed client |
+| `packages/db` | 33 tables · 6 migrations · 13-status machine · bulk rescore in three round trips |
+| `apps/api` | auth · groups · invites · requests · **decide · pending · nudge** · console · bundles · attendance · safety · profile · feed · expiry cron · chat · receipts |
+| `apps/web` | Landing · `/join/[token]` · feed with OpenGraph · console with bundles, prefilled quotes and a decided flag |
+| `apps/mobile` | Light palette · chat with reactions · feed with double-tap like · **"still waiting on" with nudges · "just set it for everyone" · streaks** |
 | `packages/ai` | Still a version const — needs `ANTHROPIC_API_KEY` |
 
-**Test counts:** core 77 · db 32 · api 245 = **354**. `pnpm typecheck` 7/7,
+**Test counts:** core 82 · db 32 · api 265 = **379**. `pnpm typecheck` 7/7,
 `pnpm build` clean.
 
 **Blocked on accounts:** Firestore and FCM (Firebase) · the AI host (Anthropic) ·

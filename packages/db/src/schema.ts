@@ -224,6 +224,9 @@ export const activityRequests = pgTable("activity_requests", {
   priority_score:        numeric("priority_score", { precision: 6, scale: 5 }).notNull().default("0"),
   status:                requestStatusEnum("status").notNull().default("draft"),
   admin_id:              uuid("admin_id").references(() => users.id),
+  /** Set rather than voted into being — see migration 0005. */
+  decided_by:            uuid("decided_by").references(() => users.id),
+  decided_at:            timestamp("decided_at", { withTimezone: true }),
   decline_reason:        text("decline_reason"),
   held_reason:           text("held_reason"),
   created_at:            timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -447,6 +450,8 @@ export const wibezScores = pgTable("wibez_scores", {
   attended_count: integer("attended_count").notNull().default(0),
   no_show_count:  integer("no_show_count").notNull().default(0),
   conduct_flags:  integer("conduct_flags").notNull().default(0),
+  current_streak: integer("current_streak").notNull().default(0),
+  best_streak:    integer("best_streak").notNull().default(0),
   updated_at:     timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -521,4 +526,14 @@ export const devMessageReactions = pgTable("dev_message_reactions", {
 }, (t) => ({
   pk:          primaryKey({ columns: [t.message_id, t.user_id] }),
   message_idx: index("dev_message_reactions_message_idx").on(t.message_id),
+}));
+
+/** Who has been chased about an unanswered request, and by whom. */
+export const requestNudges = pgTable("request_nudges", {
+  request_id: uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
+  user_id:    uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  nudged_by:  uuid("nudged_by").notNull().references(() => users.id, { onDelete: "cascade" }),
+  nudged_at:  timestamp("nudged_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.request_id, t.user_id] }),
 }));

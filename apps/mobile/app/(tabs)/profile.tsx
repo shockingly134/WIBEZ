@@ -30,8 +30,16 @@ const OUTCOME = {
   no_show:  { tone: "bad" as const,  icon: "close-circle" as const, label: "missed" },
 };
 
-/** Counts from zero to `value` once, when the number first arrives. */
-function useCountUp(value: number, duration = 900) {
+/**
+ * Counts from zero to `value` once, when the number first arrives.
+ *
+ * Deliberately quick and front-loaded. The meter is the number people screenshot
+ * and compare, and a slow count means a glance — or a screenshot — can catch a
+ * number that is simply wrong. A strong out-ease puts it within a point or two
+ * of the real value inside about 200ms, so the motion reads as the number
+ * landing rather than as the number being computed.
+ */
+function useCountUp(value: number, duration = 550) {
   const [shown, setShown] = useState(0);
   const anim = useRef(new Animated.Value(0)).current;
 
@@ -39,7 +47,7 @@ function useCountUp(value: number, duration = 900) {
     anim.setValue(0);
     const sub = anim.addListener(({ value: v }) => setShown(Math.round(v * value)));
     Animated.timing(anim, {
-      toValue: 1, duration, useNativeDriver: false, easing: Easing.out(Easing.cubic),
+      toValue: 1, duration, useNativeDriver: false, easing: Easing.out(Easing.exp),
     }).start();
     return () => anim.removeListener(sub);
   }, [value, duration, anim]);
@@ -128,12 +136,24 @@ export default function ProfileScreen() {
 
             <Text style={styles.blurb}>{BAND_COPY[p.wibez_band] ?? ""}</Text>
 
+            {p.current_streak > 0 && (
+              <View style={styles.streak}>
+                <Text style={styles.streakEmoji}>🔥</Text>
+                <Text style={styles.streakText}>
+                  {p.current_streak} in a row
+                  {p.best_streak > p.current_streak && (
+                    <Text style={styles.streakBest}>  ·  best {p.best_streak}</Text>
+                  )}
+                </Text>
+              </View>
+            )}
+
             <View style={styles.stats}>
               <Stat value={p.attended_count} label="turned up" />
               <View style={styles.statDivider} />
               <Stat value={p.no_show_count} label="missed" />
               <View style={styles.statDivider} />
-              <Stat value={p.history.length} label="activities" />
+              <Stat value={p.best_streak} label="best run" />
             </View>
           </Card>
 
@@ -201,6 +221,15 @@ const styles = StyleSheet.create({
   barTrack: { height: 7, borderRadius: 999, backgroundColor: t.surfaceAlt, overflow: "hidden" },
   barFill: { height: "100%", borderRadius: 999 },
   blurb: { ...type.small, color: t.muted, lineHeight: 19 },
+
+  streak: {
+    flexDirection: "row", alignItems: "center", gap: 7,
+    backgroundColor: t.amberSoft, borderRadius: radius.pill,
+    paddingHorizontal: 11, paddingVertical: 7, alignSelf: "flex-start",
+  },
+  streakEmoji: { fontSize: 15 },
+  streakText: { ...type.smallMed, color: t.amber },
+  streakBest: { ...type.small, color: t.amber, opacity: 0.75 },
 
   stats: { flexDirection: "row", alignItems: "center", marginTop: space.xs },
   stat: { flex: 1, alignItems: "center", gap: 2 },

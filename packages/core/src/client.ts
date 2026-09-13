@@ -65,7 +65,10 @@ export type QueueRow = {
   priority_score: string; headcount_requested: number; headcount_confirmed: number;
   budget_per_head_cents: number | null; preferred_windows: { start: string; end: string }[];
   needs_booking: boolean; created_at: string; queued_at: string | null;
-  first_touched_at: string | null; group_id: string; group_name: string;
+  first_touched_at: string | null;
+  /** Set by the group's owner rather than voted in — the headcount is an assumption. */
+  decided_at: string | null;
+  group_id: string; group_name: string;
   neighbourhood: string | null; member_count: number; group_reliability: number | null;
   is_bookable: boolean; hours_waiting: number;
 };
@@ -89,6 +92,7 @@ export type MyProfile = {
   languages: string[]; interests: string[];
   wibez_score: number; wibez_band: "excellent" | "good" | "fair" | "poor";
   attended_count: number; no_show_count: number;
+  current_streak: number; best_streak: number;
   history: { id: string; title: string; activity_type: string; outcome: string;
              recorded_at: string; group_name: string }[];
 };
@@ -175,6 +179,20 @@ export function createClient(opts: ClientOptions) {
       request<{ request: ActivityRequest; priority: unknown }>("POST", `/requests/${id}/submit`),
     cancelRequest: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/cancel`),
     acceptQuote: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/accept-quote`),
+    /** Sets the plan for the group rather than waiting for a quorum to vote. */
+    decideRequest: (id: string) =>
+      request<{ request: ActivityRequest; decided_by: string }>(
+        "POST", `/requests/${id}/decide`),
+    /** Who has not answered yet, and whether they have already been chased. */
+    pendingVoters: (id: string) =>
+      request<{
+        user_id: string; display_name: string; avatar_url: string | null;
+        nudged_at: string | null; nudged_by_name: string | null;
+      }[]>("GET", `/requests/${id}/pending`),
+    nudge: (id: string, userId: string) =>
+      request<{ nudged: string; nudged_at: string | null }>(
+        "POST", `/requests/${id}/nudge`, { user_id: userId }),
+
     /** Copies a past request forward to the same weekday next week. */
     rebook: (id: string) =>
       request<{ request: ActivityRequest; rebooked_from: string }>(

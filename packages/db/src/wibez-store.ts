@@ -1,5 +1,5 @@
 import type { Sql } from "postgres";
-import { wibezScore } from "@wibez/core";
+import { streaks, wibezScore, type AttendanceOutcome } from "@wibez/core";
 
 /**
  * The SQL half of the Wibez meter. Shared by the API and the seed for the same
@@ -20,6 +20,12 @@ export async function recomputeWibez(sql: Sql, userId: string) {
     SELECT count(*)::int AS conduct_flags FROM reports
     WHERE reported_user_id = ${userId}::uuid AND status = 'resolved'`;
 
+  // Oldest-first, because a streak is a run through time.
+  const history = await sql`
+    SELECT outcome FROM attendance
+    WHERE user_id = ${userId}::uuid ORDER BY recorded_at ASC`;
+  const run = streaks(history.map((h) => h.outcome as AttendanceOutcome));
+
   const score = wibezScore({
     attended_count: counts!.attended_count,
     no_show_count: counts!.no_show_count,
@@ -27,14 +33,17 @@ export async function recomputeWibez(sql: Sql, userId: string) {
   });
 
   const [row] = await sql`
-    INSERT INTO wibez_scores (user_id, score, attended_count, no_show_count, conduct_flags)
+    INSERT INTO wibez_scores (user_id, score, attended_count, no_show_count,
+                              conduct_flags, current_streak, best_streak)
     VALUES (${userId}::uuid, ${score}, ${counts!.attended_count},
-            ${counts!.no_show_count}, ${conduct_flags})
+            ${counts!.no_show_count}, ${conduct_flags}, ${run.current}, ${run.best})
     ON CONFLICT (user_id) DO UPDATE SET
       score = EXCLUDED.score,
       attended_count = EXCLUDED.attended_count,
       no_show_count = EXCLUDED.no_show_count,
       conduct_flags = EXCLUDED.conduct_flags,
+      current_streak = EXCLUDED.current_streak,
+      best_streak = EXCLUDED.best_streak,
       updated_at = NOW()
     RETURNING *`;
   return row!;

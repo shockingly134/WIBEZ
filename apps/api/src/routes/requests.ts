@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { CreateActivityRequestSchema } from "@wibez/core";
 import { sql } from "../db";
-import { badRequest, forbidden, notFound, ok } from "../http";
+import { badRequest, conflict, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
 import { membershipOf, requireMember } from "../services/groups";
 import { recomputePriority } from "../services/priority";
@@ -166,6 +166,137 @@ requestRoutes.post("/requests/:id/submit", async (c) => {
 
   const row = await transitionRequest(req.id as string, target, { actorId: actor.id });
   return ok(c, { request: row, priority });
+});
+
+/**
+ * Just decide it.
+ *
+ * The plans that actually happen skip negotiation: one person decides and the
+ * plan exists, whether or not everyone weighed in. A group chat is structurally
+ * bad at reaching a decision, and WIBEZ's own vote gate — half the group must
+ * opt in before anything queues — is the same trap with a progress bar on it.
+ *
+ * So the group's owner or an admin can set it. Everyone active is counted in
+ * unless they had already said otherwise, and it goes straight to the queue.
+ * Opting out afterwards is one tap and is the honest place for that decision:
+ * people drop out of plans they can see, not plans they were asked to imagine.
+ */
+requestRoutes.post("/requests/:id/decide", async (c) => {
+  const actor = c.get("actor");
+  const req = await loadRequest(c.req.param("id"));
+  const role = await membershipOf(req.group_id as string, actor.id);
+  if (role !== "owner" && role !== "admin") {
+    throw forbidden(
+      "group_admin_required",
+      "Only the group's owner or an admin can decide for everyone",
+    );
+  }
+  if (!["draft", "voting"].includes(req.status as string)) {
+    throw badRequest("already_decided", `This request is already ${req.status}`);
+  }
+
+  const members = await sql`
+    SELECT user_id FROM group_members
+    WHERE group_id = ${req.group_id} AND left_at IS NULL`;
+
+  // Everyone who has not actively said no is in. An existing 'out' is respected:
+  // deciding for the group is not the same as overruling someone.
+  await sql`
+    INSERT INTO request_votes (request_id, user_id, vote, window_prefs)
+    SELECT ${req.id}::uuid, m.user_id, 'in', '[0]'::jsonb
+    FROM unnest(${members.map((m) => m.user_id as string)}::uuid[]) AS m(user_id)
+    ON CONFLICT (request_id, user_id) DO NOTHING`;
+
+  await syncHeadcount(req.id as string);
+  await sql`
+    UPDATE activity_requests
+    SET decided_by = ${actor.id}, decided_at = NOW(),
+        headcount_requested = greatest(headcount_requested, headcount_confirmed)
+    WHERE id = ${req.id}`;
+
+  const priority = await recomputePriority(req.id as string);
+
+  // Deciding bypasses the vote gate. It does not bypass the honest refusals:
+  // too_late, an unresolved report and an expired quote are still the console's
+  // call, and self_serve still means the queue never sees it.
+  const rule = priority?.override?.rule;
+  if (rule && rule !== "insufficient_commitment" && rule !== "self_serve") {
+    throw forbidden(`request_${rule}`, priority!.override!.reason);
+  }
+
+  const target = rule === "self_serve" ? "self_serve" : "queued";
+  const row = req.status === target
+    ? await loadRequest(req.id as string)
+    : await transitionRequest(req.id as string, target, { actorId: actor.id });
+
+  return ok(c, { request: row, decided_by: actor.id });
+});
+
+/**
+ * Who has not answered, and a way to ask them.
+ *
+ * Social witnessing roughly doubles follow-through: people act on what other
+ * people can see them not doing. A vote nobody can tell you skipped is free,
+ * which is exactly why "yes" is cheap and plans evaporate.
+ *
+ * Nudges are recorded rather than fired and forgotten, so the group can see who
+ * has already been asked and nobody gets chased twice.
+ */
+requestRoutes.get("/requests/:id/pending", async (c) => {
+  const actor = c.get("actor");
+  const req = await loadRequest(c.req.param("id"));
+  await requireMember(req.group_id as string, actor);
+
+  const rows = await sql`
+    SELECT u.id AS user_id, u.display_name, u.avatar_url,
+           n.nudged_at, nb.display_name AS nudged_by_name
+    FROM group_members gm
+    JOIN users u ON u.id = gm.user_id
+    LEFT JOIN request_nudges n
+      ON n.request_id = ${req.id} AND n.user_id = u.id
+    LEFT JOIN users nb ON nb.id = n.nudged_by
+    WHERE gm.group_id = ${req.group_id} AND gm.left_at IS NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM request_votes v
+        WHERE v.request_id = ${req.id} AND v.user_id = u.id
+      )
+    ORDER BY u.display_name`;
+
+  return ok(c, rows);
+});
+
+requestRoutes.post("/requests/:id/nudge", async (c) => {
+  const actor = c.get("actor");
+  const req = await loadRequest(c.req.param("id"));
+  await requireMember(req.group_id as string, actor);
+
+  const parsed = z.object({ user_id: z.string().uuid() })
+    .safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) throw badRequest("invalid_body", "user_id is required");
+
+  if (parsed.data.user_id === actor.id) {
+    throw badRequest("cannot_nudge_self", "You already know what you think");
+  }
+
+  const [voted] = await sql`
+    SELECT 1 FROM request_votes
+    WHERE request_id = ${req.id} AND user_id = ${parsed.data.user_id}::uuid`;
+  if (voted) throw conflict("already_answered", "They have already answered");
+
+  const [member] = await sql`
+    SELECT 1 FROM group_members
+    WHERE group_id = ${req.group_id} AND user_id = ${parsed.data.user_id}::uuid
+      AND left_at IS NULL`;
+  if (!member) throw badRequest("not_in_group", "They are not in this group");
+
+  const [row] = await sql`
+    INSERT INTO request_nudges (request_id, user_id, nudged_by)
+    VALUES (${req.id}, ${parsed.data.user_id}::uuid, ${actor.id})
+    ON CONFLICT (request_id, user_id) DO NOTHING
+    RETURNING nudged_at`;
+
+  // Nudging twice is a no-op, not an error: the point is that they were asked.
+  return ok(c, { nudged: parsed.data.user_id, nudged_at: row?.nudged_at ?? null }, 201);
 });
 
 /**

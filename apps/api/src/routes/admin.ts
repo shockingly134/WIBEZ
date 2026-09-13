@@ -40,7 +40,7 @@ adminRoutes.get("/queue", async (c) => {
     SELECT r.id, r.title, r.activity_type, r.status, r.priority_score,
            r.headcount_requested, r.headcount_confirmed, r.budget_per_head_cents,
            r.preferred_windows, r.needs_booking,
-           r.created_at, r.queued_at, r.first_touched_at,
+           r.created_at, r.queued_at, r.first_touched_at, r.decided_at,
            g.id AS group_id, g.name AS group_name, g.neighbourhood,
            (SELECT count(*)::int FROM group_members m
              WHERE m.group_id = g.id AND m.left_at IS NULL) AS member_count,

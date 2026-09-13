@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  wibezScore, applyOutcome, wibezBand, groupReliability,
+  wibezScore, applyOutcome, wibezBand, groupReliability, streaks,
   WIBEZ_BASELINE, WIBEZ_MAX, WIBEZ_MIN,
 } from "../wibez";
 
@@ -85,5 +85,30 @@ describe("groupReliability", () => {
 
   it("treats an unscored group as new, not as bad", () => {
     expect(groupReliability([])).toBe(WIBEZ_BASELINE);
+  });
+});
+
+describe("streaks", () => {
+  it("counts a clean run", () => {
+    expect(streaks(["attended", "attended", "attended"])).toEqual({ current: 3, best: 3 });
+  });
+
+  it("a no-show breaks the run but not the best", () => {
+    expect(streaks(["attended", "attended", "no_show", "attended"]))
+      .toEqual({ current: 1, best: 2 });
+  });
+
+  it("an excused absence carries the run without extending it", () => {
+    // Telling the group in time is the behaviour we want. Breaking the streak
+    // for it would teach people to say nothing instead.
+    expect(streaks(["attended", "excused", "attended"])).toEqual({ current: 2, best: 2 });
+  });
+
+  it("is zero for someone who has been to nothing", () => {
+    expect(streaks([])).toEqual({ current: 0, best: 0 });
+  });
+
+  it("is zero after a no-show at the end", () => {
+    expect(streaks(["attended", "attended", "no_show"])).toEqual({ current: 0, best: 2 });
   });
 });

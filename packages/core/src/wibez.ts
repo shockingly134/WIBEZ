@@ -81,3 +81,33 @@ export function groupReliability(scores: readonly number[]): number {
     ? Math.round((sorted[mid - 1]! + sorted[mid]!) / 2)
     : sorted[mid]!;
 }
+
+/**
+ * The current run of activities attended without a no-show, and the best run so
+ * far.
+ *
+ * People repeat what is visible and socially reinforced and drop what stays
+ * private, so the meter needs something that moves every time you turn up
+ * rather than a score that creeps. An excused absence does not break a run —
+ * telling the group in time is the behaviour we want, and punishing it would
+ * teach people to say nothing instead.
+ *
+ * `outcomes` is oldest-first.
+ */
+export function streaks(outcomes: readonly AttendanceOutcome[]): {
+  current: number;
+  best: number;
+} {
+  let current = 0;
+  let best = 0;
+  for (const outcome of outcomes) {
+    if (outcome === "attended") {
+      current += 1;
+      if (current > best) best = current;
+    } else if (outcome === "no_show") {
+      current = 0;
+    }
+    // `excused` carries the run without extending it.
+  }
+  return { current, best };
+}
