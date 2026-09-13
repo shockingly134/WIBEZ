@@ -10,6 +10,8 @@ import {
   Avatar, Button, Empty, ErrorNotice, FadeIn, ListSkeleton, Pill, Screen, Touchable,
 } from "@/components/ui";
 import { radius, space, t, type } from "@/components/theme";
+import { Lottie } from "@/components/lottie";
+import { inviteAnimation } from "@/animations";
 
 /** What a member sees. Nothing here exposes the queue's internals. */
 function statusTone(status: string): "brand" | "good" | "warn" | "neutral" {
@@ -159,7 +161,7 @@ export default function GroupsScreen() {
             />
           ) : (
             <Empty
-              emoji="👥"
+              art={<Lottie source={inviteAnimation} size={150} loop />}
               title="No groups yet"
               body="Start one and send the link to your friends. They don't need an account to see what they're joining."
               action={<Button label="Create a group" onPress={() => router.push("/groups/new")} />}

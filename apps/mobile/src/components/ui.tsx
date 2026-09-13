@@ -256,12 +256,17 @@ export function Loading() {
   );
 }
 
-export function Empty({ emoji, title, body, action }: {
-  emoji?: string; title: string; body: string; action?: ReactNode;
+export function Empty({ emoji, art, title, body, action }: {
+  emoji?: string;
+  /** An animation, where one earns its place. Takes the badge's position. */
+  art?: ReactNode;
+  title: string; body: string; action?: ReactNode;
 }) {
   return (
     <View style={styles.centre}>
-      {emoji ? (
+      {art ? (
+        <View style={{ marginBottom: space.sm }}>{art}</View>
+      ) : emoji ? (
         <View style={styles.emptyBadge}>
           <Text style={{ fontSize: 30 }}>{emoji}</Text>
         </View>

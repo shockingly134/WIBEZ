@@ -10,6 +10,8 @@ import {
   Avatar, Button, Card, ErrorNotice, Loading, Pill, Screen, SectionLabel, Touchable,
 } from "@/components/ui";
 import { radius, space, t, type } from "@/components/theme";
+import { Lottie } from "@/components/lottie";
+import { bookedAnimation, queuedAnimation } from "@/animations";
 
 type Vote = { user_id: string; vote: string; display_name: string; avatar_url?: string | null };
 type Quote = {
@@ -44,6 +46,8 @@ export default function RequestScreen() {
   /** Repeating is the most common thing a group does, so offer it where it ended. */
   const canRebook = ["booked", "declined", "expired", "cancelled", "self_serve"]
     .includes(r.status);
+  /** The statuses that get a mark of their own, and so do not need a pill too. */
+  const hasMoment = ["booked", "queued", "under_review"].includes(r.status);
   const pct = Math.min(100, Math.round(
     (r.headcount_confirmed / Math.max(1, r.headcount_requested)) * 100,
   ));
@@ -135,8 +139,34 @@ export default function RequestScreen() {
           <RefreshControl refreshing={loading} onRefresh={reload} tintColor={t.dim} />
         }
       >
+        {/* Two states get a mark of their own: the one the group has been
+            waiting on, and the one that means it actually happened. */}
+        {r.status === "booked" && (
+          <View style={styles.moment}>
+            <Lottie source={bookedAnimation} size={104} playKey={r.id} />
+            <Text style={styles.momentTitle}>Booked</Text>
+            <Text style={styles.momentBody}>
+              It&apos;s done. The details and the receipt are in the group.
+            </Text>
+          </View>
+        )}
+
+        {["queued", "under_review"].includes(r.status) && (
+          <View style={styles.moment}>
+            <Lottie source={queuedAnimation} size={84} loop />
+            <Text style={styles.momentTitle}>
+              {r.status === "queued" ? "In the queue" : "Being looked at"}
+            </Text>
+            <Text style={styles.momentBody}>
+              A person is working through these. You&apos;ll get a price or an honest no.
+            </Text>
+          </View>
+        )}
+
         <View style={styles.head}>
-          <Pill label={REQUEST_STATUS_COPY[r.status] ?? r.status} tone="brand" />
+          {!hasMoment && (
+            <Pill label={REQUEST_STATUS_COPY[r.status] ?? r.status} tone="brand" />
+          )}
           <Text style={styles.title}>{r.title}</Text>
           <Text style={styles.sub}>{r.activity_type}</Text>
         </View>
@@ -209,7 +239,11 @@ export default function RequestScreen() {
               );
             })}
             {votes.length === 0 && (
-              <Text style={styles.quiet}>Nobody has said yet.</Text>
+              <Text style={styles.quiet}>
+                {r.headcount_confirmed > 0
+                  ? "Who said what isn't recorded for this one."
+                  : "Nobody has said yet."}
+              </Text>
             )}
           </View>
 
@@ -301,6 +335,10 @@ export default function RequestScreen() {
 const styles = StyleSheet.create({
   content: { padding: space.lg, gap: space.lg, paddingBottom: space.xxl },
   head: { gap: space.sm },
+  moment: { alignItems: "center", gap: space.xs, paddingVertical: space.sm },
+  momentTitle: { ...type.title, color: t.text, marginTop: space.xs },
+  momentBody: { ...type.small, color: t.muted, textAlign: "center", lineHeight: 20,
+                paddingHorizontal: space.xl },
   title: { ...type.display, color: t.text },
   sub: { ...type.small, color: t.dim, textTransform: "capitalize" },
 
