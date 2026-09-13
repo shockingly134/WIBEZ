@@ -186,7 +186,25 @@ export default function ChatScreen() {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reacting, setReacting] = useState<ChatMessage | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [reachedStart, setReachedStart] = useState(false);
   const listRef = useRef<FlatList<Row>>(null);
+
+  /** Pulls the previous page when the list reaches the top of what it has. */
+  const loadOlder = useCallback(async () => {
+    const oldest = messages?.[0];
+    if (!id || !oldest || loadingOlder || reachedStart) return;
+    setLoadingOlder(true);
+    try {
+      const older = await chat.history(id, { before: oldest.id, limit: 50 });
+      if (older.length === 0) setReachedStart(true);
+      else setMessages((all) => [...older, ...(all ?? [])]);
+    } catch {
+      // Leave the thread as it is; scrolling up again retries.
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [id, messages, loadingOlder, reachedStart]);
 
   /** Applies a reaction locally first — a tap should never wait on a round trip. */
   const toggleReaction = useCallback(async (message: ChatMessage, emoji: string) => {
@@ -219,8 +237,11 @@ export default function ChatScreen() {
 
   useEffect(() => {
     if (!id) return;
+    void api.markRead(id).catch(() => undefined);
     return chat.subscribe(id, (next) => {
       setMessages(next);
+      // Anything arriving while the thread is open has been seen.
+      void api.markRead(id).catch(() => undefined);
       // Anything the server has confirmed is no longer pending.
       setPending((p) => p.filter((m) => !next.some((n) => n.body === m.body
         && n.author_id === m.author_id)));
@@ -305,9 +326,15 @@ export default function ChatScreen() {
           data={rows}
           keyExtractor={(r) => r.message.id}
           contentContainerStyle={styles.list}
-          onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
+          onContentSizeChange={() =>
+            !loadingOlder && listRef.current?.scrollToEnd({ animated: false })}
+          onScroll={(e) => {
+            if (e.nativeEvent.contentOffset.y < 60) void loadOlder();
+          }}
+          scrollEventThrottle={64}
           ListHeaderComponent={
             <View style={styles.intro}>
+              {loadingOlder && <ActivityIndicator color={t.dim} style={{ marginBottom: space.md }} />}
               <Avatar name={group.data?.name ?? "Group"} size={56} />
               <Text style={styles.introTitle}>{group.data?.name ?? ""}</Text>
               <Text style={styles.introBody}>

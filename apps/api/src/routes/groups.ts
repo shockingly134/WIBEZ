@@ -33,7 +33,14 @@ async function parse<T extends z.ZodTypeAny>(schema: T, body: unknown): Promise<
   return r.data;
 }
 
-/** Your groups, each with its live request — this is the home screen's payload. */
+/**
+ * Your groups — the home screen's payload.
+ *
+ * Ordered by the last thing that happened rather than when the group was made,
+ * and carrying the last message and an unread count, because a list that shows
+ * only a name and a member count is a directory. Every chat app people already
+ * use answers "is there anything new in here" from the list itself.
+ */
 groupRoutes.get("/", async (c) => {
   const actor = c.get("actor");
   const rows = await sql`
@@ -47,11 +54,31 @@ groupRoutes.get("/", async (c) => {
               WHERE r.group_id = g.id
                 AND r.status NOT IN ('declined','expired','cancelled','booked','self_serve')
               ORDER BY r.created_at DESC LIMIT 1
-            ) x) AS live_request
+            ) x) AS live_request,
+           (SELECT row_to_json(m) FROM (
+              SELECT dm.body, dm.created_at, dm.kind, u.display_name AS author_name,
+                     dm.author_id = ${actor.id} AS mine
+              FROM dev_messages dm
+              JOIN users u ON u.id = dm.author_id
+              WHERE dm.thread_id = th.id
+              ORDER BY dm.created_at DESC LIMIT 1
+            ) m) AS last_message,
+           (SELECT count(*)::int FROM dev_messages dm
+             WHERE dm.thread_id = th.id
+               AND dm.author_id <> ${actor.id}
+               AND dm.created_at > coalesce(tr.last_read_at, gm.joined_at)) AS unread_count,
+           greatest(
+             coalesce((SELECT max(dm.created_at) FROM dev_messages dm
+                        WHERE dm.thread_id = th.id), g.created_at),
+             coalesce((SELECT max(r.updated_at) FROM activity_requests r
+                        WHERE r.group_id = g.id), g.created_at)
+           ) AS last_activity_at
     FROM groups g
     JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = ${actor.id} AND gm.left_at IS NULL
+    LEFT JOIN threads th ON th.group_id = g.id
+    LEFT JOIN thread_reads tr ON tr.thread_id = th.id AND tr.user_id = ${actor.id}
     WHERE g.archived_at IS NULL
-    ORDER BY g.created_at DESC`;
+    ORDER BY last_activity_at DESC`;
   return ok(c, rows);
 });
 

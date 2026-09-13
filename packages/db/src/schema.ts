@@ -537,3 +537,12 @@ export const requestNudges = pgTable("request_nudges", {
 }, (t) => ({
   pk: primaryKey({ columns: [t.request_id, t.user_id] }),
 }));
+
+/** Per-member read position in a thread. Outlives the development chat store. */
+export const threadReads = pgTable("thread_reads", {
+  thread_id:    uuid("thread_id").notNull().references(() => threads.id, { onDelete: "cascade" }),
+  user_id:      uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  last_read_at: timestamp("last_read_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.thread_id, t.user_id] }),
+}));

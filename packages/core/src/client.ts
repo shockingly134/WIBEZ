@@ -44,6 +44,13 @@ export type GroupSummary = Group & {
   live_request: Pick<
     ActivityRequest, "id" | "title" | "activity_type" | "status" | "priority_score"
   > | null;
+  /** What the list shows instead of a member count. */
+  last_message: {
+    body: string; created_at: string; kind: string;
+    author_name: string; mine: boolean;
+  } | null;
+  unread_count: number;
+  last_activity_at: string;
 };
 
 export type InvitePreview = {
@@ -269,10 +276,25 @@ export function createClient(opts: ClientOptions) {
       return request<ChatMessage[]>(
         "GET", `/groups/${groupId}/messages${query ? `?${query}` : ""}`);
     },
+    markRead: (groupId: string) =>
+      request<{ last_read_at: string }>("PUT", `/groups/${groupId}/read`),
     sendMessage: (groupId: string, body: string) =>
       request<ChatMessage>("POST", `/groups/${groupId}/messages`, { body }),
     react: (messageId: string, emoji: string | null) =>
       request<ChatMessage>("PUT", `/messages/${messageId}/reaction`, { emoji }),
+
+    // ── search ────────────────────────────────────────────────────────────
+    search: (q: string) => request<{
+      groups: { id: string; name: string; avatar_url: string | null;
+                neighbourhood: string | null; member_count: number }[];
+      people: { id: string; display_name: string; avatar_url: string | null;
+                wibez_score: number }[];
+      posts: { id: string; kind: string; caption: string | null;
+               activity_type: string | null; event_at: string | null;
+               created_at: string; author_name: string; group_name: string | null }[];
+      requests: { id: string; title: string; activity_type: string;
+                  status: string; group_name: string }[];
+    }>("GET", `/search?q=${encodeURIComponent(q)}`),
 
     // ── the console ───────────────────────────────────────────────────────
     admin: {

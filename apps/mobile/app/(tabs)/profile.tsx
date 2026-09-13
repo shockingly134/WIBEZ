@@ -112,6 +112,9 @@ export default function ProfileScreen() {
         >
           <View style={styles.heroTop}>
             <View style={{ flex: 1 }} />
+            <Touchable onPress={() => router.push("/profile/edit")} style={styles.settings}>
+              <Ionicons name="create-outline" size={19} color={t.text} />
+            </Touchable>
             <Touchable onPress={() => router.push("/profile/settings")} style={styles.settings}>
               <Ionicons name="options-outline" size={19} color={t.text} />
             </Touchable>
@@ -203,8 +206,8 @@ export default function ProfileScreen() {
 
 const styles = StyleSheet.create({
   hero: { alignItems: "center", paddingBottom: space.xl },
-  heroTop: { flexDirection: "row", alignSelf: "stretch", paddingHorizontal: space.lg,
-             paddingTop: space.md, marginBottom: space.sm },
+  heroTop: { flexDirection: "row", alignSelf: "stretch", gap: space.sm,
+             paddingHorizontal: space.lg, paddingTop: space.md, marginBottom: space.sm },
   settings: {
     width: 38, height: 38, borderRadius: 19, backgroundColor: t.surface,
     alignItems: "center", justifyContent: "center",

@@ -84,6 +84,25 @@ chatRoutes.get("/groups/:groupId/messages", async (c) => {
   return ok(c, rows.reverse());
 });
 
+/**
+ * Marks the thread read up to now. Called when the chat screen opens and when
+ * it receives while focused — the unread badge on the home screen is only
+ * honest if this is.
+ */
+chatRoutes.put("/groups/:groupId/read", async (c) => {
+  const actor = c.get("actor");
+  const groupId = c.req.param("groupId");
+  await requireMember(groupId, actor);
+  const threadId = await threadFor(groupId);
+
+  const [row] = await sql`
+    INSERT INTO thread_reads (thread_id, user_id, last_read_at)
+    VALUES (${threadId}::uuid, ${actor.id}, NOW())
+    ON CONFLICT (thread_id, user_id) DO UPDATE SET last_read_at = NOW()
+    RETURNING last_read_at`;
+  return ok(c, { last_read_at: row!.last_read_at });
+});
+
 chatRoutes.post("/groups/:groupId/messages", async (c) => {
   const actor = c.get("actor");
   const groupId = c.req.param("groupId");
