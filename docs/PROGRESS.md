@@ -15,26 +15,28 @@ Updated by the daily 8pm task. One line per day: what got done, what's blocked.
 | 8 | 2026-08-27 | Home screen, search, edit profile | The groups list became a real chat list with unread state, one search box across everything, an edit-profile screen, and older-message paging in chat. 397 tests | Firestore, FCM, payments and the AI host still need external accounts |
 | 9 | 2026-08-27 | Lottie | Three hand-authored scenes with structural tests, behind a platform-split wrapper. 424 tests |  Firestore, FCM, payments and the AI host still need external accounts |
 | 10 | 2026-08-27 | Matchmaking | Quiz, pool, batched runs, group formation, and every PRODUCT §8 gate enforced in code behind a flag that is off by default. 482 tests | Firestore, FCM, payments and the AI host still need external accounts |
+| 11 | 2026-09-14 | PayNow, chat parity, deeper matching | Real PayNow QR generated locally, replies/edit/delete/pin/mentions/typing in chat, a ten-question quiz and match explanations. 557 tests | Bank reconciliation, Firestore, FCM and the AI host still need external accounts |
 
 ---
 
-## Code reality as of end of Day 10 (2026-08-27)
+## Code reality as of end of Day 11 (2026-09-14)
 
 | Area | State |
 |---|---|
-| `packages/core` | priority · wibez with streaks · **matching** · age · receipt gate · dev-auth · text · chat contract · typed client |
-| `packages/db` | 34 tables · 8 migrations · 13-status machine · bulk rescore in three round trips |
-| `apps/api` | auth · groups · invites · requests · decide/pending/nudge · console · bundles · attendance · safety · profile · feed · expiry cron · chat · search · receipts · **matchmaking** |
-| `apps/web` | Landing · `/join/[token]` · feed with OpenGraph · console with bundles, prefilled quotes, decided flag |
-| `apps/mobile` | Light palette · home as a chat list · chat with reactions · feed · search · edit profile · streaks · Lottie · **quiz and pool** |
+| `packages/core` | priority · wibez · **matching with explanations** · **paynow** · age · receipt gate · dev-auth · text · chat contract · typed client |
+| `packages/db` | 36 tables · 9 migrations · 13-status machine · bulk rescore in three round trips |
+| `apps/api` | auth · groups · invites · requests · console · bundles · attendance · safety · profile · feed · expiry cron · **chat with replies, edits, pins, mentions and typing** · search · receipts · matchmaking · **PayNow payments** |
+| `apps/web` | Landing · `/join/[token]` · feed with OpenGraph · the console |
+| `apps/mobile` | Light palette · home as a chat list · **full-featured chat** · feed · search · edit profile · streaks · Lottie · quiz and pool · **PayNow QR screen** |
 | `packages/ai` | Still a version const — needs `ANTHROPIC_API_KEY` |
 
-**Test counts:** core 114 · db 32 · api 309 · mobile 27 = **482**. `pnpm typecheck`
+**Test counts:** core 150 · db 32 · api 348 · mobile 27 = **557**. `pnpm typecheck`
 7/7, `pnpm build` clean.
 
-**Matchmaking is off.** `MATCHMAKING_ENABLED` is unset by default. Turning it on
-still cannot bypass phone verification, the 18+ check, the four-person minimum,
-the blocks constraint or the first-meet rules — those are checks, not prose.
+**Payments are real but not automatic.** The QR is a complete EMVCo payload that
+any bank app will pay. Confirmation is a person matching the reference against a
+statement, because PayNow tells this server nothing. A bank feed is the next
+step and needs a corporate account.
 
-**Blocked on accounts:** Firestore and FCM (Firebase) · the AI host (Anthropic) ·
-payments (Stripe) · TestFlight (Apple).
+**Blocked on accounts:** a bank feed for reconciliation · Firestore and FCM
+(Firebase) · the AI host (Anthropic) · TestFlight (Apple).

@@ -57,6 +57,13 @@
       "when": 1787661924189,
       "tag": "0007_matchmaking",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1787661924190,
+      "tag": "0008_payments_and_chat",
+      "breakpoints": true
     }
   ]
 }

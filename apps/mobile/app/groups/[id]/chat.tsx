@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator, Animated, Easing, FlatList, KeyboardAvoidingView, Modal,
-  Platform, Pressable, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Alert, Animated, Easing, FlatList, KeyboardAvoidingView,
+  Modal, Platform, Pressable, StyleSheet, Text, TextInput, View,
 } from "react-native";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { REACTIONS, dayLabel, groupMessages, type ChatMessage } from "@wibez/core";
+import {
+  EDIT_WINDOW_MINUTES, REACTIONS, dayLabel, groupMessages, withinEditWindow,
+  type ChatMessage,
+} from "@wibez/core";
 import { api } from "@/lib/session";
 import { chat } from "@/lib/chat";
 import { useApi } from "@/lib/use-api";
@@ -59,32 +62,63 @@ function Reactions({ message, onToggle, mine }: {
   );
 }
 
-/** Long-press picker. A short row of options, not a keyboard. */
-function ReactionPicker({ visible, onPick, onClose }: {
-  visible: boolean; onPick: (emoji: string) => void; onClose: () => void;
+/**
+ * Long-press sheet: the reactions row, then what you can do with the message.
+ * One gesture, everything it could lead to — the shape every chat app uses.
+ */
+function MessageSheet({
+  message, mine, canEdit, onPick, onReply, onEdit, onDelete, onPin, onClose,
+}: {
+  message: ChatMessage | null; mine: boolean; canEdit: boolean;
+  onPick: (emoji: string) => void;
+  onReply: () => void; onEdit: () => void; onDelete: () => void; onPin: () => void;
+  onClose: () => void;
 }) {
   const pop = useRef(new Animated.Value(0)).current;
+  const visible = message !== null;
 
   useEffect(() => {
     Animated.timing(pop, {
       toValue: visible ? 1 : 0, duration: visible ? 200 : 120,
-      easing: visible ? Easing.out(Easing.back(1.6)) : Easing.in(Easing.quad),
+      easing: visible ? Easing.out(Easing.back(1.4)) : Easing.in(Easing.quad),
       useNativeDriver: true,
     }).start();
   }, [visible, pop]);
 
+  const actions: { icon: keyof typeof Ionicons.glyphMap; label: string;
+                   onPress: () => void; danger?: boolean }[] = [
+    { icon: "arrow-undo-outline", label: "Reply", onPress: onReply },
+    ...(message?.pinned_at
+      ? [{ icon: "pin" as const, label: "Unpin", onPress: onPin }]
+      : [{ icon: "pin-outline" as const, label: "Pin", onPress: onPin }]),
+    ...(canEdit ? [{ icon: "create-outline" as const, label: "Edit", onPress: onEdit }] : []),
+    ...(mine ? [{ icon: "trash-outline" as const, label: "Delete",
+                  onPress: onDelete, danger: true }] : []),
+  ];
+
   return (
     <Modal transparent visible={visible} animationType="fade" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose}>
-        <Animated.View style={[styles.picker, {
+        <Animated.View style={[styles.sheet, {
           opacity: pop,
-          transform: [{ scale: pop.interpolate({ inputRange: [0, 1], outputRange: [0.85, 1] }) }],
+          transform: [{ scale: pop.interpolate({ inputRange: [0, 1], outputRange: [0.88, 1] }) }],
         }]}>
-          {REACTIONS.map((emoji, i) => (
-            <Pressable key={emoji} onPress={() => onPick(emoji)} style={styles.pickerItem}>
-              <Text style={styles.pickerEmoji}>{emoji}</Text>
-            </Pressable>
-          ))}
+          <View style={styles.picker}>
+            {REACTIONS.map((emoji) => (
+              <Pressable key={emoji} onPress={() => onPick(emoji)} style={styles.pickerItem}>
+                <Text style={styles.pickerEmoji}>{emoji}</Text>
+              </Pressable>
+            ))}
+          </View>
+
+          <View style={styles.actions}>
+            {actions.map((a) => (
+              <Pressable key={a.label} onPress={a.onPress} style={styles.action}>
+                <Ionicons name={a.icon} size={18} color={a.danger ? t.red : t.text} />
+                <Text style={[styles.actionLabel, a.danger && { color: t.red }]}>{a.label}</Text>
+              </Pressable>
+            ))}
+          </View>
         </Animated.View>
       </Pressable>
     </Modal>
@@ -107,6 +141,15 @@ function Bubble({ row, mine, onLongPress, onToggleReaction }: {
 
   const meta = (
     <View style={styles.metaRow}>
+      {message.pinned_at && (
+        <Ionicons name="pin" size={10}
+                  color={mine ? "rgba(255,255,255,0.78)" : t.dim} />
+      )}
+      {message.edited_at && (
+        <Text style={[styles.time, mine && { color: "rgba(255,255,255,0.78)" }]}>
+          edited
+        </Text>
+      )}
       <Text style={[styles.time, mine && { color: "rgba(255,255,255,0.78)" }]}>
         {clock(message.created_at)}
       </Text>
@@ -154,7 +197,23 @@ function Bubble({ row, mine, onLongPress, onToggleReaction }: {
               start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
               style={[styles.bubble, corners, row.pending && { opacity: 0.6 }]}
             >
-              <Text style={styles.bodyMine}>{message.body}</Text>
+              {/* Inside the bubble, not above it: on an outgoing message the
+                  quote's light text has to sit on the gradient, not on the page. */}
+              {message.reply_to && (
+                <View style={[styles.quote, styles.quoteMine]}>
+                  <Text style={[styles.quoteName, { color: "rgba(255,255,255,0.92)" }]}
+                        numberOfLines={1}>
+                    {message.reply_to.author_name}
+                  </Text>
+                  <Text style={[styles.quoteBody, { color: "rgba(255,255,255,0.8)" }]}
+                        numberOfLines={1}>
+                    {message.reply_to.deleted ? "Message deleted" : message.reply_to.body}
+                  </Text>
+                </View>
+              )}
+              <Text style={[styles.bodyMine, message.deleted && styles.tombstone]}>
+                {message.deleted ? "This message was deleted" : message.body}
+              </Text>
               {meta}
             </LinearGradient>
           ) : (
@@ -163,7 +222,19 @@ function Bubble({ row, mine, onLongPress, onToggleReaction }: {
               corners,
               { backgroundColor: isHost ? t.brandSoft : t.surface },
             ]}>
-              <Text style={styles.body}>{message.body}</Text>
+              {message.reply_to && (
+                <View style={styles.quote}>
+                  <Text style={styles.quoteName} numberOfLines={1}>
+                    {message.reply_to.author_name}
+                  </Text>
+                  <Text style={styles.quoteBody} numberOfLines={1}>
+                    {message.reply_to.deleted ? "Message deleted" : message.reply_to.body}
+                  </Text>
+                </View>
+              )}
+              <Text style={[styles.body, message.deleted && styles.tombstone]}>
+                {message.deleted ? "This message was deleted" : message.body}
+              </Text>
               {meta}
             </View>
           )}
@@ -186,6 +257,11 @@ export default function ChatScreen() {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reacting, setReacting] = useState<ChatMessage | null>(null);
+  const [acting, setActing] = useState<ChatMessage | null>(null);
+  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
+  const [editing, setEditing] = useState<ChatMessage | null>(null);
+  const [pinned, setPinned] = useState<ChatMessage[]>([]);
+  const [typing, setTyping] = useState<{ user_id: string; display_name: string }[]>([]);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [reachedStart, setReachedStart] = useState(false);
   const listRef = useRef<FlatList<Row>>(null);
@@ -248,6 +324,35 @@ export default function ChatScreen() {
     });
   }, [id]);
 
+  /**
+   * A heartbeat while the draft has content, rather than a start/stop pair: a
+   * client that dies mid-sentence would otherwise leave someone permanently
+   * "typing", and the server expires the signal on its own.
+   */
+  useEffect(() => {
+    if (!id) return;
+    const active = draft.trim().length > 0;
+    void chat.setTyping(id, active).catch(() => undefined);
+    if (!active) return;
+    const beat = setInterval(() => void chat.setTyping(id, true).catch(() => undefined), 4000);
+    return () => clearInterval(beat);
+  }, [id, draft]);
+
+  useEffect(() => {
+    if (!id) return;
+    const poll = async () => {
+      const [who, pins] = await Promise.all([
+        chat.typing(id).catch(() => []),
+        api.pinned(id).catch(() => []),
+      ]);
+      setTyping(who);
+      setPinned(pins);
+    };
+    void poll();
+    const timer = setInterval(() => void poll(), 4000);
+    return () => clearInterval(timer);
+  }, [id]);
+
   const send = useCallback(async () => {
     const body = draft.trim();
     if (body.length === 0 || !id || !me.data) return;
@@ -262,16 +367,43 @@ export default function ChatScreen() {
       kind: "text",
       meta: {},
       reactions: [],
+      reply_to: replyTo
+        ? { id: replyTo.id, author_name: replyTo.author_name,
+            body: replyTo.body, deleted: replyTo.deleted }
+        : null,
+      edited_at: null,
+      deleted: false,
+      pinned_at: null,
+      attachment_url: null,
+      mentions: [],
       created_at: new Date().toISOString(),
     };
 
+    // An edit replaces in place rather than adding a bubble.
+    if (editing) {
+      const target = editing;
+      setDraft("");
+      setEditing(null);
+      try {
+        const saved = await chat.edit(target.id, body);
+        setMessages((all) => (all ?? []).map((m) => m.id === saved.id ? saved : m));
+      } catch (e) {
+        setDraft(body);
+        setEditing(target);
+        setError(e instanceof Error ? e.message : "Could not save that edit");
+      }
+      return;
+    }
+
+    const answering = replyTo;
     setDraft("");
+    setReplyTo(null);
     setPending((p) => [...p, optimistic]);
     setSending(true);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
 
     try {
-      const saved = await chat.send(id, body);
+      const saved = await chat.send(id, body, { reply_to: answering?.id ?? null });
       setMessages((m) => [...(m ?? []), saved]);
       setPending((p) => p.filter((x) => x.id !== optimistic.id));
       setError(null);
@@ -282,7 +414,7 @@ export default function ChatScreen() {
     } finally {
       setSending(false);
     }
-  }, [draft, id, me.data]);
+  }, [draft, id, me.data, replyTo, editing]);
 
   if (!messages || !me.data) return <Screen><Loading /></Screen>;
 
@@ -316,6 +448,19 @@ export default function ChatScreen() {
           ),
         }}
       />
+      {pinned.length > 0 && (
+        <Pressable
+          style={styles.pinnedBar}
+          onPress={() => listRef.current?.scrollToEnd({ animated: true })}
+        >
+          <Ionicons name="pin" size={14} color={t.amber} />
+          <Text style={styles.pinnedBody} numberOfLines={1}>{pinned[0]!.body}</Text>
+          {pinned.length > 1 && (
+            <Text style={styles.typingText}>+{pinned.length - 1}</Text>
+          )}
+        </Pressable>
+      )}
+
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -359,7 +504,7 @@ export default function ChatScreen() {
                   <Bubble
                     row={item}
                     mine={item.message.author_id === me.data!.id}
-                    onLongPress={() => setReacting(item.message)}
+                    onLongPress={() => setActing(item.message)}
                     onToggleReaction={(emoji) => toggleReaction(item.message, emoji)}
                   />
                 )}
@@ -373,14 +518,86 @@ export default function ChatScreen() {
           </Pressable>
         )}
 
-        <ReactionPicker
-          visible={reacting !== null}
-          onClose={() => setReacting(null)}
+        <MessageSheet
+          message={acting}
+          mine={acting?.author_id === me.data?.id}
+          canEdit={
+            acting?.author_id === me.data?.id
+            && !acting?.deleted
+            && withinEditWindow(acting!)
+          }
+          onClose={() => setActing(null)}
           onPick={(emoji) => {
-            if (reacting) void toggleReaction(reacting, emoji);
-            setReacting(null);
+            if (acting) void toggleReaction(acting, emoji);
+            setActing(null);
+          }}
+          onReply={() => { setReplyTo(acting); setActing(null); }}
+          onEdit={() => {
+            if (acting) { setEditing(acting); setDraft(acting.body); }
+            setActing(null);
+          }}
+          onDelete={() => {
+            const target = acting;
+            setActing(null);
+            if (!target) return;
+            Alert.alert("Delete this message?", "Everyone sees that it was deleted.", [
+              { text: "Keep", style: "cancel" },
+              {
+                text: "Delete", style: "destructive",
+                onPress: async () => {
+                  try {
+                    const saved = await chat.remove(target.id);
+                    setMessages((all) => (all ?? []).map((m) => m.id === saved.id ? saved : m));
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : "Could not delete that");
+                  }
+                },
+              },
+            ]);
+          }}
+          onPin={async () => {
+            const target = acting;
+            setActing(null);
+            if (!target) return;
+            try {
+              const saved = await chat.pin(target.id, !target.pinned_at);
+              setMessages((all) => (all ?? []).map((m) => m.id === saved.id ? saved : m));
+              setPinned(await api.pinned(id!).catch(() => []));
+            } catch (e) {
+              setError(e instanceof Error ? e.message : "Could not pin that");
+            }
           }}
         />
+
+        {typing.length > 0 && (
+          <View style={styles.typing}>
+            <Text style={styles.typingText}>
+              {typing.length === 1
+                ? `${typing[0]!.display_name.split(" ")[0]} is typing…`
+                : `${typing.length} people are typing…`}
+            </Text>
+          </View>
+        )}
+
+        {(replyTo || editing) && (
+          <View style={styles.banner}>
+            <View style={styles.bannerBar} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.bannerTitle}>
+                {editing ? "Editing" : `Replying to ${replyTo!.author_name}`}
+              </Text>
+              <Text style={styles.bannerBody} numberOfLines={1}>
+                {(editing ?? replyTo)!.body}
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => { setReplyTo(null); setEditing(null); setDraft(""); }}
+              hitSlop={8}
+            >
+              <Ionicons name="close" size={18} color={t.muted} />
+            </Pressable>
+          </View>
+        )}
 
         <View style={styles.composer}>
           <Pressable
@@ -456,6 +673,47 @@ const styles = StyleSheet.create({
   reactionMine: { backgroundColor: t.brandSoft },
   reactionEmoji: { fontSize: 13 },
   reactionCount: { ...type.micro, color: t.muted },
+
+  quote: {
+    borderLeftWidth: 3, borderLeftColor: t.brand,
+    paddingLeft: 8, paddingVertical: 2, marginBottom: 5,
+  },
+  quoteMine: { borderLeftColor: "rgba(255,255,255,0.7)" },
+  quoteName: { ...type.micro, color: t.brand, letterSpacing: 0 },
+  quoteBody: { ...type.micro, color: t.dim, letterSpacing: 0, marginTop: 1 },
+  tombstone: { fontStyle: "italic", opacity: 0.6 },
+
+  sheet: { alignItems: "center", gap: space.sm },
+  actions: {
+    backgroundColor: t.surface, borderRadius: radius.lg,
+    paddingVertical: space.xs, minWidth: 200,
+    shadowColor: t.shadow, shadowOpacity: 0.16, shadowRadius: 22,
+    shadowOffset: { width: 0, height: 8 }, elevation: 8,
+  },
+  action: { flexDirection: "row", alignItems: "center", gap: space.md,
+            paddingHorizontal: space.lg, paddingVertical: 11 },
+  actionLabel: { ...type.body, color: t.text },
+
+  banner: {
+    flexDirection: "row", alignItems: "center", gap: space.sm,
+    paddingHorizontal: space.md, paddingVertical: space.sm,
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.border,
+    backgroundColor: t.surfaceAlt,
+  },
+  bannerBar: { width: 3, alignSelf: "stretch", borderRadius: 2, backgroundColor: t.brand },
+  bannerTitle: { ...type.micro, color: t.brand, letterSpacing: 0 },
+  bannerBody: { ...type.small, color: t.muted },
+
+  pinnedBar: {
+    flexDirection: "row", alignItems: "center", gap: space.sm,
+    paddingHorizontal: space.md, paddingVertical: space.sm,
+    backgroundColor: t.amberSoft,
+  },
+  pinnedBody: { ...type.small, color: t.text, flex: 1 },
+
+  typing: { flexDirection: "row", alignItems: "center", gap: 6,
+            paddingHorizontal: space.lg, paddingBottom: 6 },
+  typingText: { ...type.micro, color: t.dim, letterSpacing: 0 },
 
   backdrop: {
     flex: 1, backgroundColor: "rgba(0,0,0,0.35)",

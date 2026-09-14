@@ -324,6 +324,12 @@ export const payments = pgTable("payments", {
   status:       paymentStatusEnum("status").notNull().default("pending"),
   captured_at:  timestamp("captured_at", { withTimezone: true }),
   refunded_at:  timestamp("refunded_at", { withTimezone: true }),
+  /** What the payer's bank shows, and what an admin reconciles against. */
+  reference:    varchar("reference", { length: 25 }),
+  qr_payload:   text("qr_payload"),
+  confirmed_by: uuid("confirmed_by").references(() => users.id),
+  confirmed_at: timestamp("confirmed_at", { withTimezone: true }),
+  payer_note:   text("payer_note"),
   created_at:   timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   stripe_ref_key: uniqueIndex("payments_stripe_ref_key").on(t.stripe_ref),
@@ -520,9 +526,25 @@ export const devMessages = pgTable("dev_messages", {
   body:       text("body").notNull(),
   kind:       varchar("kind", { length: 20 }).notNull().default("text"),
   meta:       jsonb("meta").notNull().default({}),
+  reply_to:   uuid("reply_to"),
+  edited_at:  timestamp("edited_at", { withTimezone: true }),
+  deleted_at: timestamp("deleted_at", { withTimezone: true }),
+  pinned_at:  timestamp("pinned_at", { withTimezone: true }),
+  pinned_by:  uuid("pinned_by").references(() => users.id),
+  attachment_url: text("attachment_url"),
+  mentions:   uuid("mentions").array().notNull().default([]),
   created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   thread_idx: index("dev_messages_thread_idx").on(t.thread_id, t.created_at),
+}));
+
+/** Ephemeral by nature: a stale row is simply old, and read with a short window. */
+export const devTyping = pgTable("dev_typing", {
+  thread_id:  uuid("thread_id").notNull().references(() => threads.id, { onDelete: "cascade" }),
+  user_id:    uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  started_at: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.thread_id, t.user_id] }),
 }));
 
 export const devMessageReactions = pgTable("dev_message_reactions", {

@@ -2,11 +2,12 @@ import { describe, it, expect } from "vitest";
 import {
   QUIZ, QUIZ_VERSION, TRAITS, MIN_GROUP_SIZE, MATCH_WEIGHTS,
   scoreQuiz, quizComplete, compatibility, blockedBetween, formGroups,
-  suggestGroupName, type Candidate, type Traits,
+  suggestGroupName, explainMatch, type Candidate, type Traits,
 } from "../matching";
 
 const traits = (over: Partial<Traits> = {}): Traits => ({
-  outgoing: 0.5, planner: 0.5, active: 0.5, adventurous: 0.5, ...over,
+  outgoing: 0.5, planner: 0.5, active: 0.5, adventurous: 0.5,
+  spontaneity: 0.5, groupSize: 0.5, ...over,
 });
 
 let seq = 0;
@@ -27,7 +28,7 @@ describe("the quiz", () => {
   });
 
   it("is short enough that people finish it", () => {
-    expect(QUIZ.length).toBeLessThanOrEqual(8);
+    expect(QUIZ.length).toBeLessThanOrEqual(12);
   });
 
   it("covers every trait it claims to measure", () => {
@@ -246,5 +247,81 @@ describe("naming a new group", () => {
     expect(suggestGroupName(["bowling"], null)).toBe("The bowling group");
     expect(suggestGroupName([], "Bedok")).toBe("Bedok crew");
     expect(suggestGroupName([], null)).toBe("Your new group");
+  });
+});
+
+describe("explaining a match", () => {
+  it("names the activity everyone chose", () => {
+    const group = [
+      person({ activity_types: ["badminton", "bowling"] }),
+      person({ activity_types: ["badminton", "karaoke"] }),
+      person({ activity_types: ["badminton"] }),
+      person({ activity_types: ["badminton", "dining"] }),
+    ];
+    expect(explainMatch(group).some((r) => r.includes("badminton"))).toBe(true);
+  });
+
+  it("names the time everyone is free", () => {
+    const group = Array.from({ length: 4 }, () =>
+      person({ availability: ["sat-evening"] }));
+    expect(explainMatch(group).some((r) => r.includes("sat evening"))).toBe(true);
+  });
+
+  it("names the neighbourhood only when it is shared", () => {
+    const same = Array.from({ length: 4 }, () => person({ neighbourhood: "Bedok" }));
+    expect(explainMatch(same).some((r) => r.includes("Bedok"))).toBe(true);
+
+    const mixed = [
+      person({ neighbourhood: "Bedok" }), person({ neighbourhood: "Jurong East" }),
+      person({ neighbourhood: "Punggol" }), person({ neighbourhood: "Bishan" }),
+    ];
+    expect(explainMatch(mixed).some((r) => r.includes("Bedok"))).toBe(false);
+  });
+
+  it("only mentions a trait the group actually clusters on", () => {
+    const loud = Array.from({ length: 4 }, () =>
+      person({ traits: traits({ outgoing: 0.9 }), activity_types: [], availability: [],
+               neighbourhood: null }));
+    expect(explainMatch(loud).some((r) => r.includes("loud"))).toBe(true);
+
+    const split = [
+      person({ traits: traits({ outgoing: 0.05 }) }),
+      person({ traits: traits({ outgoing: 0.95 }) }),
+      person({ traits: traits({ outgoing: 0.5 }) }),
+      person({ traits: traits({ outgoing: 0.5 }) }),
+    ];
+    expect(explainMatch(split).some((r) => r.includes("loud") || r.includes("quieter")))
+      .toBe(false);
+  });
+
+  it("says nothing rather than something empty for one person", () => {
+    expect(explainMatch([person()])).toEqual([]);
+  });
+
+  it("keeps it to three reasons", () => {
+    const group = Array.from({ length: 4 }, () =>
+      person({ traits: traits({ outgoing: 0.9, active: 0.9, spontaneity: 0.9 }) }));
+    expect(explainMatch(group).length).toBeLessThanOrEqual(3);
+  });
+});
+
+describe("the expanded quiz", () => {
+  it("covers group size and spontaneity, which the first pass could not tell apart", () => {
+    const covered = new Set(QUIZ.map((q) => q.trait));
+    expect(covered.has("spontaneity")).toBe(true);
+    expect(covered.has("groupSize")).toBe(true);
+  });
+
+  it("asks more than once about the traits that carry weight", () => {
+    const counts = QUIZ.reduce<Record<string, number>>((acc, q) => {
+      acc[q.trait] = (acc[q.trait] ?? 0) + 1;
+      return acc;
+    }, {});
+    // One careless answer should not define a trait outright.
+    expect(Object.values(counts).filter((n) => n > 1).length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("stays short enough to finish in a sitting", () => {
+    expect(QUIZ.length).toBeLessThanOrEqual(12);
   });
 });

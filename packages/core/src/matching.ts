@@ -9,12 +9,21 @@
  * answers "who fits with whom", never "is this allowed to happen".
  */
 
-/** The traits the quiz resolves to. Kept small on purpose. */
-export const TRAITS = ["outgoing", "planner", "active", "adventurous"] as const;
+/**
+ * The traits the quiz resolves to.
+ *
+ * Six rather than four: the first pass could tell a loud person from a quiet
+ * one but not a big-group person from a small-group one, and those are
+ * different questions that decide whether an evening works. `spontaneity` and
+ * `groupSize` were the two dimensions people actually disagree on.
+ */
+export const TRAITS = [
+  "outgoing", "planner", "active", "adventurous", "spontaneity", "groupSize",
+] as const;
 export type Trait = (typeof TRAITS)[number];
 export type Traits = Record<Trait, number>;
 
-export const QUIZ_VERSION = 1;
+export const QUIZ_VERSION = 2;
 
 export type QuizQuestion = {
   id: string;
@@ -26,8 +35,12 @@ export type QuizQuestion = {
 };
 
 /**
- * Six questions. A long quiz is a drop-off funnel, and the marginal question
- * buys less than the person who quits before finishing it.
+ * Ten questions, two per trait where the trait carries weight.
+ *
+ * Still short enough to finish in a sitting — a long quiz is a drop-off funnel,
+ * and the marginal question buys less than the person who quits before
+ * answering it. Two questions per trait is the smallest number that survives
+ * one careless answer.
  */
 export const QUIZ: readonly QuizQuestion[] = [
   { id: "q1", trait: "outgoing",
@@ -48,6 +61,18 @@ export const QUIZ: readonly QuizQuestion[] = [
   { id: "q6", trait: "planner",
     prompt: "Plans change on the day",
     low: "That throws me", high: "Fine, I'll go with it" },
+  { id: "q7", trait: "spontaneity",
+    prompt: "\"Free in an hour?\"",
+    low: "Give me a few days' notice", high: "Where are we going" },
+  { id: "q8", trait: "spontaneity",
+    prompt: "Your weekend, a week out",
+    low: "Mostly filled in already", high: "Deliberately empty" },
+  { id: "q9", trait: "groupSize",
+    prompt: "The best kind of evening",
+    low: "Three or four of you", high: "A whole table of people" },
+  { id: "q10", trait: "active",
+    prompt: "After work on a Tuesday",
+    low: "Something easy", high: "Something that gets you sweating" },
 ];
 
 /** Answers are 0–4 on a five-point scale, keyed by question id. */
@@ -252,6 +277,61 @@ export function formGroups(
     groups,
     unmatched: waiting.filter((c) => !taken.has(c.user_id)).map((c) => c.user_id),
   };
+}
+
+/**
+ * Why these people were put together, in words.
+ *
+ * A matched group that opens to four strangers and no explanation is a cold
+ * start nobody helps with. Naming what they have in common gives the first
+ * message somewhere to begin.
+ */
+export function explainMatch(members: readonly Candidate[]): string[] {
+  if (members.length < 2) return [];
+  const reasons: string[] = [];
+
+  const shared = sharedActivities(members);
+  if (shared.length > 0) {
+    reasons.push(
+      shared.length === 1
+        ? `You all said ${shared[0]}`
+        : `You all said ${shared.slice(0, -1).join(", ")} and ${shared[shared.length - 1]}`,
+    );
+  }
+
+  const slots = members
+    .slice(1)
+    .reduce<string[]>(
+      (acc, m) => acc.filter((s) => m.availability.includes(s)),
+      [...members[0]!.availability],
+    );
+  if (slots.length > 0) reasons.push(`Everyone's free ${slots[0]!.replace(/-/g, " ")}`);
+
+  const hoods = new Set(members.map((m) => m.neighbourhood).filter(Boolean));
+  if (hoods.size === 1) reasons.push(`You're all around ${[...hoods][0]}`);
+
+  // Only mention a trait the group genuinely clusters on.
+  const mean = (t: Trait) =>
+    members.reduce((sum, m) => sum + (m.traits[t] ?? 0.5), 0) / members.length;
+  const spread = (t: Trait) =>
+    Math.max(...members.map((m) => m.traits[t] ?? 0.5)) -
+    Math.min(...members.map((m) => m.traits[t] ?? 0.5));
+
+  const TRAIT_COPY: Partial<Record<Trait, [string, string]>> = {
+    outgoing: ["a quieter bunch", "a loud bunch"],
+    active: ["more of a sit-down crowd", "people who like to move"],
+    spontaneity: ["planners", "last-minute types"],
+    adventurous: ["people who know what they like", "people up for anything"],
+  };
+
+  for (const [trait, copy] of Object.entries(TRAIT_COPY) as [Trait, [string, string]][]) {
+    if (spread(trait) > 0.35) continue;
+    const m = mean(trait);
+    if (m > 0.68) reasons.push(`You're ${copy[1]}`);
+    else if (m < 0.32) reasons.push(`You're ${copy[0]}`);
+  }
+
+  return reasons.slice(0, 3);
 }
 
 /** A name for a freshly matched group. Nobody wants to land in "Group 7". */

@@ -126,6 +126,9 @@ export default function RequestScreen() {
     try {
       await api.acceptQuote(id!);
       await reload();
+      // Accepting and paying are one motion; making them two screens apart is
+      // where a group loses the thread.
+      router.push({ pathname: "/requests/pay", params: { id: id! } });
     } catch (e) {
       Alert.alert("Couldn't accept", e instanceof Error ? e.message : "Try again");
     }
@@ -204,6 +207,13 @@ export default function RequestScreen() {
               </View>
             </View>
 
+            {r.status === "accepted" && (
+              <Button
+                label="Pay by PayNow"
+                onPress={() => router.push({ pathname: "/requests/pay", params: { id: id! } })}
+                icon={<Ionicons name="qr-code-outline" size={17} color={t.onBrand} />}
+              />
+            )}
             {r.status === "quoted" && (
               <>
                 <Text style={styles.expiry}>

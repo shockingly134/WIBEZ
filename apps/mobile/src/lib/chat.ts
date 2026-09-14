@@ -16,9 +16,15 @@ const POLL_MS = 3_000;
 export const devChat: ChatTransport = {
   history: (groupId, opts = {}) => api.messages(groupId, opts),
 
-  send: (groupId, body) => api.sendMessage(groupId, body),
+  send: (groupId, body, opts) => api.sendMessage(groupId, body, opts ?? {}),
 
   react: (messageId, emoji) => api.react(messageId, emoji),
+
+  edit: (messageId, body) => api.editMessage(messageId, body),
+  remove: (messageId) => api.deleteMessage(messageId),
+  pin: (messageId, pinned) => api.pinMessage(messageId, pinned),
+  setTyping: async (groupId, typing) => { await api.setTyping(groupId, typing); },
+  typing: (groupId) => api.typing(groupId),
 
   subscribe(groupId, onChange) {
     let stopped = false;

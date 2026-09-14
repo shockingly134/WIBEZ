@@ -82,6 +82,8 @@ describe("message grouping", () => {
   const at = (mins: number, author = "u1", id = String(mins)): ChatMessage => ({
     id, thread_id: "t", author_id: author, author_name: "A",
     body: "x", kind: "text", meta: {}, reactions: [],
+    reply_to: null, edited_at: null, deleted: false, pinned_at: null,
+    attachment_url: null, mentions: [],
     created_at: new Date(Date.UTC(2026, 7, 20, 10, mins)).toISOString(),
   });
 

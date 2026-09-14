@@ -278,10 +278,26 @@ export function createClient(opts: ClientOptions) {
     },
     markRead: (groupId: string) =>
       request<{ last_read_at: string }>("PUT", `/groups/${groupId}/read`),
-    sendMessage: (groupId: string, body: string) =>
-      request<ChatMessage>("POST", `/groups/${groupId}/messages`, { body }),
+    sendMessage: (groupId: string, body: string, opts: {
+      reply_to?: string | null; attachment_url?: string | null;
+    } = {}) => request<ChatMessage>("POST", `/groups/${groupId}/messages`, {
+      body, ...opts,
+    }),
     react: (messageId: string, emoji: string | null) =>
       request<ChatMessage>("PUT", `/messages/${messageId}/reaction`, { emoji }),
+    editMessage: (messageId: string, body: string) =>
+      request<ChatMessage>("PATCH", `/messages/${messageId}`, { body }),
+    deleteMessage: (messageId: string) =>
+      request<ChatMessage>("DELETE", `/messages/${messageId}`),
+    pinMessage: (messageId: string, pinned: boolean) =>
+      request<ChatMessage>("PUT", `/messages/${messageId}/pin`, { pinned }),
+    pinned: (groupId: string) =>
+      request<ChatMessage[]>("GET", `/groups/${groupId}/pinned`),
+    setTyping: (groupId: string, typing: boolean) =>
+      request<{ typing: boolean }>("PUT", `/groups/${groupId}/typing`, { typing }),
+    typing: (groupId: string) =>
+      request<{ user_id: string; display_name: string }[]>(
+        "GET", `/groups/${groupId}/typing`),
 
     // ── search ────────────────────────────────────────────────────────────
     search: (q: string) => request<{
@@ -323,6 +339,22 @@ export function createClient(opts: ClientOptions) {
       }) => request<Record<string, unknown>>("POST", "/matching/pool", body),
       leave: () => request<{ left: true }>("DELETE", "/matching/pool"),
     },
+
+    // ── payments ──────────────────────────────────────────────────────────
+    // PayNow is a push transfer: the QR is real, confirmation is not automatic.
+    paynow: (requestId: string) => request<{
+      payment_id: string; reference: string; qr_payload: string;
+      amount_cents: number; per_head_cents: number; payee: string;
+      status: string; confirmation: "manual"; expires_at: string;
+    }>("GET", `/requests/${requestId}/paynow`),
+    markPaid: (requestId: string, note?: string) =>
+      request<{ id: string; status: string; reference: string; message: string }>(
+        "POST", `/requests/${requestId}/paid`, { note }),
+    paymentsFor: (requestId: string) => request<{
+      id: string; kind: string; rail: string; amount_cents: number;
+      status: string; reference: string | null; created_at: string;
+      captured_at: string | null; payer_name: string;
+    }[]>("GET", `/requests/${requestId}/payments`),
 
     // ── the console ───────────────────────────────────────────────────────
     admin: {
@@ -366,6 +398,12 @@ export function createClient(opts: ClientOptions) {
       cronTick: () => request<{
         quotes_expired: number; windows_expired: number; recomputed: number;
       }>("POST", "/admin/cron/tick"),
+      payments: (status = "authorized") =>
+        request<Record<string, unknown>[]>("GET", `/admin/payments?status=${status}`),
+      confirmPayment: (id: string, body: {
+        received?: boolean; amount_cents?: number; note?: string;
+      } = {}) => request<Record<string, unknown>>(
+        "POST", `/admin/payments/${id}/confirm`, body),
       recomputePriority: () =>
         request<{ recomputed: number }>("POST", "/admin/priority/recompute"),
     },

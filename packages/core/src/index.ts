@@ -5,6 +5,7 @@ export * from "./schemas/activity-request";
 export * from "./age";
 export * from "./dev-auth";
 export * from "./matching";
+export * from "./paynow";
 export * from "./priority";
 export * from "./receipt";
 export * from "./wibez";

@@ -28,6 +28,14 @@ export const ReactionTallySchema = z.object({
   mine: z.boolean(),
 });
 
+/** What a reply shows above the bubble: enough to know what is being answered. */
+export const ReplyPreviewSchema = z.object({
+  id: z.string(),
+  author_name: z.string(),
+  body: z.string(),
+  deleted: z.boolean().default(false),
+});
+
 export const ChatMessageSchema = z.object({
   id:         z.string(),
   thread_id:  z.string(),
@@ -39,12 +47,21 @@ export const ChatMessageSchema = z.object({
   meta:       z.record(z.unknown()).default({}),
   created_at: z.string(),
   reactions: z.array(ReactionTallySchema).default([]),
+  /** The message this one answers, flattened so the screen needs no lookup. */
+  reply_to: ReplyPreviewSchema.nullable().default(null),
+  edited_at: z.string().nullable().default(null),
+  /** A deleted message leaves a tombstone: the thread should not silently reshape. */
+  deleted: z.boolean().default(false),
+  pinned_at: z.string().nullable().default(null),
+  attachment_url: z.string().nullable().default(null),
+  mentions: z.array(z.string()).default([]),
 });
 
 export const SendMessageSchema = z.object({ body: text(4000) });
 
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
 export type ReactionTally = z.infer<typeof ReactionTallySchema>;
+export type ReplyPreview = z.infer<typeof ReplyPreviewSchema>;
 export type MessageKind = z.infer<typeof MessageKindSchema>;
 
 /** A message the client has shown but the server has not confirmed yet. */
@@ -53,7 +70,11 @@ export type PendingMessage = ChatMessage & { pending: true; failed?: boolean };
 export type ChatTransport = {
   /** Oldest-first page of history. `before` is a message id, not a timestamp. */
   history(threadId: string, opts?: { before?: string; limit?: number }): Promise<ChatMessage[]>;
-  send(threadId: string, body: string): Promise<ChatMessage>;
+  send(
+    threadId: string,
+    body: string,
+    opts?: { reply_to?: string | null; attachment_url?: string | null },
+  ): Promise<ChatMessage>;
   /**
    * Calls back whenever the thread changes. Returns an unsubscribe function.
    * The Firestore implementation is a snapshot listener; the development one
@@ -62,7 +83,51 @@ export type ChatTransport = {
   subscribe(threadId: string, onChange: (messages: ChatMessage[]) => void): () => void;
   /** Passing the emoji already on the message clears it — a tap is a toggle. */
   react(messageId: string, emoji: string | null): Promise<ChatMessage>;
+  edit(messageId: string, body: string): Promise<ChatMessage>;
+  remove(messageId: string): Promise<ChatMessage>;
+  /** Passing `false` unpins. Pinned messages are the group's notice board. */
+  pin(messageId: string, pinned: boolean): Promise<ChatMessage>;
+  /** Heartbeat while someone is typing; the server expires it on its own. */
+  setTyping(threadId: string, typing: boolean): Promise<void>;
+  /** Who is typing right now, excluding the reader. */
+  typing(threadId: string): Promise<{ user_id: string; display_name: string }[]>;
 };
+
+/**
+ * Extracts @mentions from a draft against the people who could be mentioned.
+ *
+ * Matched on the longest display name first, so "@Wei Ming" wins over "@Wei"
+ * when both are in the group.
+ */
+export function findMentions(
+  body: string,
+  members: readonly { id: string; display_name: string }[],
+): string[] {
+  const byLength = [...members].sort(
+    (a, b) => b.display_name.length - a.display_name.length,
+  );
+  const hit = new Set<string>();
+  const lower = body.toLowerCase();
+  for (const m of byLength) {
+    if (lower.includes(`@${m.display_name.toLowerCase()}`)) hit.add(m.id);
+  }
+  return [...hit];
+}
+
+/** A message the group can still act on. Deleted ones keep their tombstone. */
+export function isActionable(m: ChatMessage): boolean {
+  return !m.deleted && m.kind !== "system";
+}
+
+/**
+ * How long an author can still edit. Long enough to fix a typo, short enough
+ * that nobody rewrites what a group already replied to.
+ */
+export const EDIT_WINDOW_MINUTES = 15;
+
+export function withinEditWindow(m: ChatMessage, now = new Date()): boolean {
+  return now.getTime() - Date.parse(m.created_at) < EDIT_WINDOW_MINUTES * 60_000;
+}
 
 /**
  * Groups consecutive messages from the same author within a few minutes, the
