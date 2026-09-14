@@ -35,3 +35,4 @@ apps/mobile/dist/
 *.key
 *.mobileprovision
 *.orig.*
+.claude/launch.json
