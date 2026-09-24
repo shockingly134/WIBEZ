@@ -7,7 +7,7 @@ import { requireAdmin, requireAuth } from "../middleware/auth";
 import { legalTransitions, toQueueError, transitionRequest } from "../services/request-queue";
 import { priorityInputFor, recomputeOpenRequests, recomputePriority } from "../services/priority";
 import { recomputeWibez } from "../services/wibez";
-import { expirePastWindows, expireStaleQuotes } from "../services/expiry";
+import { cronTick } from "../services/cron";
 
 /**
  * The console — CLAUDE.md rule 9. `requireAdmin` runs on every route in this
@@ -20,8 +20,16 @@ const OPEN_STATUSES = [
   "queued", "under_review", "info_needed", "quoted", "accepted", "held",
 ] as const;
 
-/** The queue. Priority-ranked, filterable — the screen you live in. */
-adminRoutes.get("/queue", async (c) => {
+/**
+ * The queue. Priority-ranked, filterable — the screen you live in.
+ *
+ * `requireAuth, requireAdmin` are repeated on the route itself even though the
+ * router already carries them. CLAUDE.md rule 9: the check is server-side on
+ * every request, and it must survive someone remounting this router somewhere
+ * the wildcard does not reach. Hono runs each middleware once per request, so
+ * the repeat costs a role comparison on an already-loaded actor.
+ */
+adminRoutes.get("/queue", requireAuth, requireAdmin, async (c) => {
   const q = c.req.query();
 
   // A typo in the filter used to come back as an empty queue, which reads as
@@ -492,16 +500,7 @@ adminRoutes.get("/bookings", async (c) => {
  * Expiries run before the rescore: a request that has just expired should not
  * be handed a fresh staleness bump on the way out.
  */
-adminRoutes.post("/cron/tick", async (c) => {
-  const quotes = await expireStaleQuotes();
-  const windows = await expirePastWindows();
-  const recomputed = await recomputeOpenRequests();
-  return ok(c, {
-    quotes_expired: quotes.length,
-    windows_expired: windows.length,
-    recomputed,
-  });
-});
+adminRoutes.post("/cron/tick", async (c) => ok(c, await cronTick()));
 
 /** Kept as its own route for when you only want to rescore. */
 adminRoutes.post("/priority/recompute", async (c) => {

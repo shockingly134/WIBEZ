@@ -68,6 +68,21 @@ export const CreateActivityRequestSchema = ActivityRequestSchema.pick({
   needs_booking:         true,
 });
 
+/**
+ * What a client may change after the fact. Every field is optional, but an
+ * empty body is rejected rather than treated as a successful no-op — a PATCH
+ * that silently changes nothing reads as success to the caller.
+ *
+ * `needs_booking` is editable on purpose: a group realising it can organise
+ * something itself is the whole point of the `self_serve` branch, and the only
+ * honest way to say so is to change the request.
+ */
+export const UpdateActivityRequestSchema = CreateActivityRequestSchema
+  .partial()
+  .refine((b) => Object.keys(b).length > 0, {
+    message: "Nothing to update",
+  });
+
 export const VoteSchema = z.enum(["in", "out", "maybe"]);
 
 export const RequestVoteSchema = z.object({
@@ -80,6 +95,7 @@ export const RequestVoteSchema = z.object({
 
 export type ActivityRequest       = z.infer<typeof ActivityRequestSchema>;
 export type CreateActivityRequest = z.infer<typeof CreateActivityRequestSchema>;
+export type UpdateActivityRequest = z.infer<typeof UpdateActivityRequestSchema>;
 export type RequestStatus         = z.infer<typeof RequestStatusSchema>;
 export type RequestSource         = z.infer<typeof RequestSourceSchema>;
 export type PreferredWindow       = z.infer<typeof PreferredWindowSchema>;

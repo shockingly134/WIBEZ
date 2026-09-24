@@ -1,6 +1,11 @@
 import { Hono } from "hono";
+import type { Context } from "hono";
 import { z } from "zod";
-import { CreateActivityRequestSchema, MIN_GROUP_SIZE } from "@wibez/core";
+import {
+  CreateActivityRequestSchema,
+  UpdateActivityRequestSchema,
+  MIN_GROUP_SIZE,
+} from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, conflict, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
@@ -9,7 +14,22 @@ import { recomputePriority } from "../services/priority";
 import { transitionRequest } from "../services/request-queue";
 
 export const requestRoutes = new Hono();
-requestRoutes.use("*", requireAuth);
+
+/**
+ * Path-scoped, not `use("*")`.
+ *
+ * This router is mounted at `/`, so a wildcard here would attach `requireAuth`
+ * to every path in the whole API — including the routers mounted after it. That
+ * mistake has already shipped once in this codebase (the matchmaking flag
+ * closing quotes and bookings), so every router mounted at `/` now names its
+ * own paths.
+ */
+const REQUEST_PATHS = [
+  "/groups/:groupId/requests",
+  "/requests/:id",
+  "/requests/:id/*",
+] as const;
+for (const path of REQUEST_PATHS) requestRoutes.use(path, requireAuth);
 
 async function loadRequest(id: string) {
   const [row] = await sql`SELECT * FROM activity_requests WHERE id = ${id}::uuid`;
@@ -56,6 +76,44 @@ async function syncHeadcount(requestId: string) {
       WHERE request_id = ${requestId}::uuid AND vote = 'in'
     ), updated_at = NOW()
     WHERE id = ${requestId}::uuid`;
+}
+
+/**
+ * Per-window tallies and the confirmed headcount, derived from the votes that
+ * were already fetched.
+ *
+ * Counted here rather than in SQL because it is arithmetic over rows the
+ * request has in hand: a second query for it would be a round trip to count
+ * what is already in memory. `headcount_confirmed` is still the column — the
+ * screen and the priority score must never disagree about who is coming.
+ */
+function tally(
+  votes: readonly Record<string, unknown>[],
+  windowCount: number,
+) {
+  const windows = Array.from({ length: windowCount }, (_, index) => ({
+    index, in: 0, maybe: 0, out: 0,
+  }));
+  const totals = { in: 0, maybe: 0, out: 0 };
+
+  for (const v of votes) {
+    const vote = v.vote as "in" | "maybe" | "out";
+    totals[vote] += 1;
+    // 'out' is a statement about the plan, not about a time. Counting their
+    // window preferences would make a window look popular with people who
+    // already said they are not coming.
+    if (vote === "out") continue;
+    for (const i of (v.window_prefs ?? []) as number[]) {
+      if (windows[i]) windows[i]![vote] += 1;
+    }
+  }
+
+  return {
+    window_tallies: windows,
+    vote_tally: totals,
+    /** Derived identically to the stored column, and asserted equal in tests. */
+    confirmed: totals.in,
+  };
 }
 
 requestRoutes.post("/groups/:groupId/requests", async (c) => {
@@ -114,13 +172,87 @@ requestRoutes.get("/requests/:id", async (c) => {
   const [booking] = await sql`
     SELECT * FROM bookings WHERE request_id = ${req.id} ORDER BY created_at DESC LIMIT 1`;
 
-  return ok(c, { ...req, votes, quote: quote ?? null, booking: booking ?? null });
+  return ok(c, {
+    ...req,
+    votes,
+    ...tally(votes, ((req.preferred_windows ?? []) as unknown[]).length),
+    quote: quote ?? null,
+    booking: booking ?? null,
+  });
 });
 
-/** One vote per member; re-voting replaces the previous one. */
-requestRoutes.put("/requests/:id/vote", async (c) => {
+/**
+ * Edit — only while the group still owns the request.
+ *
+ * `draft` and `voting` are the two states where nobody outside the group has
+ * acted on it yet. Once it is queued an admin is reading it, once it is quoted
+ * a price has been given against these numbers, and once it is booked a venue
+ * is holding seats. Editing underneath any of those changes what someone else
+ * already committed to, so it is a typed 409 — not a silent no-op, and not a
+ * partial write that leaves the request describing an evening nobody agreed to.
+ */
+const EDITABLE = new Set(["draft", "voting"]);
+
+requestRoutes.patch("/requests/:id", async (c) => {
   const actor = c.get("actor");
   const req = await loadRequest(c.req.param("id"));
+  await requireMember(req.group_id as string, actor);
+
+  if (!EDITABLE.has(req.status as string)) {
+    throw conflict(
+      "request_not_editable",
+      `This request is ${req.status} — it can only be edited while it is a draft or in voting`,
+    );
+  }
+
+  const parsed = UpdateActivityRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) {
+    throw badRequest("invalid_body", parsed.error.issues.map((i) => i.message).join("; "));
+  }
+  const b = parsed.data;
+
+  const patch: Record<string, unknown> = {};
+  if (b.activity_type !== undefined)         patch.activity_type = b.activity_type;
+  if (b.title !== undefined)                 patch.title = b.title;
+  if (b.description !== undefined)           patch.description = b.description ?? null;
+  if (b.headcount_requested !== undefined)   patch.headcount_requested = b.headcount_requested;
+  if (b.budget_per_head_cents !== undefined) patch.budget_per_head_cents = b.budget_per_head_cents ?? null;
+  if (b.venue_preference !== undefined)      patch.venue_preference = b.venue_preference ?? null;
+  if (b.notes !== undefined)                 patch.notes = b.notes ?? null;
+  if (b.needs_booking !== undefined)         patch.needs_booking = b.needs_booking;
+  if (b.preferred_windows !== undefined) {
+    patch.preferred_windows = JSON.stringify(b.preferred_windows);
+  }
+
+  await sql`
+    UPDATE activity_requests
+    SET ${sql(patch)}, updated_at = NOW()
+    WHERE id = ${req.id}`;
+
+  /**
+   * Shortening the window list orphans the preferences that pointed past the
+   * end of it. Those indexes would keep being counted into the tallies for
+   * windows that no longer exist, so they are dropped here rather than left to
+   * be filtered by every reader forever.
+   */
+  if (b.preferred_windows !== undefined) {
+    await sql`
+      UPDATE request_votes SET window_prefs = coalesce((
+        SELECT jsonb_agg(p) FROM jsonb_array_elements(window_prefs) AS p
+        WHERE (p)::int < ${b.preferred_windows.length}
+      ), '[]'::jsonb)
+      WHERE request_id = ${req.id}`;
+  }
+
+  const priority = await recomputePriority(req.id as string);
+  return ok(c, { request: await loadRequest(req.id as string), priority });
+});
+
+/** One vote per member per request; re-voting upserts over the previous one. */
+async function castVote(c: Context) {
+  const actor = c.get("actor");
+  // Bound to two routes, so the path parameter is not inferred from a literal.
+  const req = await loadRequest(c.req.param("id")!);
 
   // Membership, not `requireMember` — a platform admin may read any group, but
   // a vote is a statement about who is turning up. An admin's vote used to
@@ -159,7 +291,13 @@ requestRoutes.put("/requests/:id/vote", async (c) => {
   await syncHeadcount(req.id as string);
   const priority = await recomputePriority(req.id as string);
   return ok(c, { request: await loadRequest(req.id as string), priority });
-});
+}
+
+// Two spellings of one handler. `POST /votes` is the shape the rest of the API
+// uses; `PUT /vote` is what the mobile client already ships, and breaking a
+// released client to tidy a URL is not a trade worth making.
+requestRoutes.put("/requests/:id/vote", castVote);
+requestRoutes.post("/requests/:id/votes", castVote);
 
 /**
  * Submit. The hard rules in `priority.ts` decide where it actually lands — a

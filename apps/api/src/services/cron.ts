@@ -1,0 +1,114 @@
+import { recomputeOpenRequests } from "@wibez/db";
+import { sql } from "../db";
+import { expirePastWindows, expireStaleQuotes } from "./expiry";
+
+/**
+ * The 15-minute tick — ARCHITECTURE §4.
+ *
+ * Two of the six priority components move with the clock alone: `staleness`
+ * climbs while a request waits and `urgency` climbs as its earliest window
+ * approaches. Nothing writes to the request when that happens, so without this
+ * the queue would rank by how recently each row was touched rather than by how
+ * much each one needs working. That is the failure mode the ranking exists to
+ * prevent.
+ *
+ * Expiries run before the rescore: a request that has just expired should not
+ * be handed a fresh staleness bump on the way out.
+ */
+export const CRON_INTERVAL_MS = 15 * 60 * 1000;
+
+/**
+ * One 64-bit key, chosen once. Any two processes that pick the same number are
+ * serialised against each other, which is the entire point — this must hold
+ * across API instances, not just within one.
+ */
+const TICK_LOCK_KEY = 0x5749_425a; // "WIBZ"
+
+export type CronTickResult = {
+  /** true when another instance held the lock and this call did nothing */
+  skipped: boolean;
+  quotes_expired: number;
+  windows_expired: number;
+  recomputed: number;
+  duration_ms: number;
+};
+
+const SKIPPED: Omit<CronTickResult, "duration_ms"> = {
+  skipped: true, quotes_expired: 0, windows_expired: 0, recomputed: 0,
+};
+
+/**
+ * Idempotent and safe to run concurrently.
+ *
+ * Idempotent because it derives every score from the current row rather than
+ * adjusting it: running twice in a row writes the same numbers the second time.
+ * Concurrency-safe because a Postgres advisory lock makes a second caller a
+ * no-op rather than a second writer — two instances racing would not corrupt a
+ * score, but they would double the expiry transitions, and the loser of that
+ * race gets `illegal_transition` on a request the winner already moved.
+ *
+ * The lock is session-scoped on a reserved connection, not transaction-scoped,
+ * because the expiries and the rescore are separate statements that have to sit
+ * inside one lock without sharing one transaction.
+ */
+export async function cronTick(now = new Date()): Promise<CronTickResult> {
+  const started = Date.now();
+  const reserved = await sql.reserve();
+  try {
+    const [lock] = await reserved`
+      SELECT pg_try_advisory_lock(${TICK_LOCK_KEY}::bigint) AS locked`;
+    if (!lock?.locked) {
+      console.log("[cron] tick skipped — another instance holds the lock");
+      return { ...SKIPPED, duration_ms: Date.now() - started };
+    }
+
+    try {
+      const quotes = await expireStaleQuotes(now);
+      const windows = await expirePastWindows(now);
+      const recomputed = await recomputeOpenRequests(sql, now);
+      const duration_ms = Date.now() - started;
+
+      console.log(
+        `[cron] tick: rescored ${recomputed} request(s), ` +
+        `expired ${quotes.length} quote(s) and ${windows.length} past window(s) ` +
+        `in ${duration_ms}ms`,
+      );
+
+      return {
+        skipped: false,
+        quotes_expired: quotes.length,
+        windows_expired: windows.length,
+        recomputed,
+        duration_ms,
+      };
+    } finally {
+      await reserved`SELECT pg_advisory_unlock(${TICK_LOCK_KEY}::bigint)`;
+    }
+  } finally {
+    reserved.release();
+  }
+}
+
+/**
+ * Starts the interval. Called from the server entrypoint, never from tests —
+ * `cronTick()` is the unit under test and a background timer in a test process
+ * would rescore fixtures out from under other tests.
+ *
+ * `unref()` so the timer never holds the process open on its own: a server
+ * shutting down should not wait up to fifteen minutes for a tick.
+ */
+export function startCron(intervalMs = CRON_INTERVAL_MS) {
+  const run = () => {
+    cronTick().catch((err) => {
+      // A failed tick must not take the API down with it. The next one is
+      // fifteen minutes away and recomputes from scratch, so a transient
+      // failure heals itself.
+      console.error("[cron] tick failed", err);
+    });
+  };
+
+  const timer = setInterval(run, intervalMs);
+  timer.unref?.();
+  run();
+  return () => clearInterval(timer);
+}
