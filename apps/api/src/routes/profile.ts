@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { text, wibezBand } from "@wibez/core";
+import { normaliseMobile, normaliseUen, text, wibezBand } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
@@ -134,6 +134,73 @@ profileRoutes.get("/me/export", async (c) => {
  * left alone: they are part of other people's Wibez meters, and deleting them
  * would silently rewrite someone else's reliability history.
  */
+/**
+ * Where to send you money.
+ *
+ * Deliberately not `users.phone`. That number is nullable, unverified outside
+ * matchmaking, nulled when an account is deleted, and never shown to other
+ * users — inheriting it would send real money to a mistyped number and quietly
+ * reverse a privacy rule.
+ *
+ * `shared` is the consent to show it to people you owe or who owe you, and it
+ * has to be honest about what is being shared: the number is *inside* the QR
+ * payload in plaintext, so anyone who receives the QR can read it. There is no
+ * version of this where the QR is shown and the number is not.
+ */
+profileRoutes.put("/me/payout-proxy", async (c) => {
+  const actor = c.get("actor");
+  const parsed = z.object({
+    kind:         z.enum(["mobile", "uen"]),
+    value:        z.string().min(3).max(32),
+    display_name: z.string().max(60).nullish(),
+    shared:       z.boolean().default(false),
+  }).safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) {
+    throw badRequest("invalid_body", parsed.error.issues.map((i) => i.message).join("; "));
+  }
+  const b = parsed.data;
+
+  // These throw plain Errors, which the app's handler would turn into a 500.
+  // A badly typed phone number is the caller's mistake, so it reads as one.
+  let value: string;
+  try {
+    value = b.kind === "mobile" ? normaliseMobile(b.value) : normaliseUen(b.value);
+  } catch {
+    throw badRequest(
+      "invalid_paynow_proxy",
+      b.kind === "mobile"
+        ? "That does not look like a Singapore mobile number"
+        : "That does not look like a UEN",
+    );
+  }
+
+  const [row] = await sql`
+    INSERT INTO payout_proxies (user_id, kind, value, display_name, shared_at)
+    VALUES (${actor.id}, ${b.kind}, ${value}, ${b.display_name ?? null},
+            ${b.shared ? new Date().toISOString() : null})
+    ON CONFLICT (user_id) DO UPDATE SET
+      kind = EXCLUDED.kind, value = EXCLUDED.value,
+      display_name = EXCLUDED.display_name,
+      shared_at = EXCLUDED.shared_at,
+      updated_at = NOW()
+    RETURNING user_id, kind, value, display_name, shared_at`;
+  return ok(c, row);
+});
+
+profileRoutes.get("/me/payout-proxy", async (c) => {
+  const actor = c.get("actor");
+  const [row] = await sql`
+    SELECT kind, value, display_name, shared_at FROM payout_proxies
+    WHERE user_id = ${actor.id}`;
+  return ok(c, row ?? null);
+});
+
+profileRoutes.delete("/me/payout-proxy", async (c) => {
+  const actor = c.get("actor");
+  await sql`DELETE FROM payout_proxies WHERE user_id = ${actor.id}`;
+  return ok(c, { removed: true });
+});
+
 profileRoutes.delete("/me", async (c) => {
   const actor = c.get("actor");
 
@@ -148,6 +215,45 @@ profileRoutes.delete("/me", async (c) => {
     throw forbidden(
       "owns_active_groups",
       `Hand over or archive ${owned.length} group(s) you own before deleting your account.`,
+    );
+  }
+
+  /**
+   * Money outstanding blocks deletion, for the same reason attendance rows
+   * survive it: those rows feed other people's meters, and these feed other
+   * people's wallets. Deleting now would leave somebody owed by "Deleted user",
+   * with the payout proxy they were meant to pay gone with the account.
+   */
+  const owing = await sql`
+    SELECT g.id, g.name FROM groups g
+    WHERE EXISTS (
+      SELECT 1 FROM expenses e JOIN expense_shares es ON es.expense_id = e.id
+      WHERE e.group_id = g.id AND e.voided_at IS NULL AND e.collected_by = 'member'
+        AND (es.user_id = ${actor.id} OR e.paid_by = ${actor.id})
+    )
+    GROUP BY g.id, g.name`;
+
+  const unsettled: string[] = [];
+  for (const g of owing) {
+    const [row] = await sql`
+      SELECT COALESCE((
+        SELECT SUM(CASE WHEN e.paid_by = ${actor.id} THEN es.amount_cents ELSE 0 END)
+             - SUM(CASE WHEN es.user_id = ${actor.id} THEN es.amount_cents ELSE 0 END)
+        FROM expenses e JOIN expense_shares es ON es.expense_id = e.id
+        WHERE e.group_id = ${g.id} AND e.voided_at IS NULL AND e.collected_by = 'member'
+      ), 0) + COALESCE((
+        SELECT SUM(CASE WHEN s.from_user_id = ${actor.id} THEN s.amount_cents
+                        WHEN s.to_user_id   = ${actor.id} THEN -s.amount_cents ELSE 0 END)
+        FROM settlements s
+        WHERE s.group_id = ${g.id} AND s.status IN ('claimed', 'confirmed')
+      ), 0) AS net`;
+    if (Number(row!.net) !== 0) unsettled.push(g.name as string);
+  }
+
+  if (unsettled.length > 0) {
+    throw forbidden(
+      "has_unsettled_balance",
+      `Settle up in ${unsettled.join(", ")} before deleting your account.`,
     );
   }
 

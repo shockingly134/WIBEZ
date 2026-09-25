@@ -190,3 +190,29 @@ export function paymentReference(requestId: string, kind: "activity" | "deposit"
   const short = requestId.replace(/-/g, "").slice(0, 8).toUpperCase();
   return normaliseReference(`WIBEZ-${kind === "deposit" ? "D" : "A"}${short}`);
 }
+
+/**
+ * The reference on a member-to-member transfer.
+ *
+ * A distinct prefix from `paymentReference`, and deliberately so: that one
+ * marks money WIBEZ receives and reconciles against a bank statement. This
+ * marks money WIBEZ never sees. A `WIBEZ-` reference sitting against a transfer
+ * WIBEZ did not receive would make the admin's statement unreadable.
+ */
+export function settlementReference(settlementId: string): string {
+  const short = settlementId.replace(/-/g, "").slice(0, 8).toUpperCase();
+  return normaliseReference(`SPLIT-${short}`);
+}
+
+/**
+ * The reference on one member's share, when the group has chosen to each pay
+ * WIBEZ directly rather than nominate a payer.
+ *
+ * Keyed on the payment row, not the request: `paymentReference` derives purely
+ * from the request id, and `payments.reference` is uniquely indexed, so six
+ * members paying one request would collide on insert.
+ */
+export function shareReference(paymentId: string): string {
+  const short = paymentId.replace(/-/g, "").slice(0, 8).toUpperCase();
+  return normaliseReference(`WIBEZ-S${short}`);
+}

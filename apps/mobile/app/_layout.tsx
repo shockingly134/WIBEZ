@@ -35,6 +35,13 @@ export default function RootLayout() {
         <Stack.Screen name="groups/[id]/members" options={{ title: "Members" }} />
         <Stack.Screen name="groups/[id]/plan" options={{ title: "Plan something" }} />
         <Stack.Screen name="groups/[id]/settings" options={{ title: "Group settings" }} />
+        <Stack.Screen name="groups/[id]/money" options={{ title: "Money" }} />
+        <Stack.Screen
+          name="groups/[id]/expenses/new"
+          options={{ title: "Add an expense", presentation: "modal" }}
+        />
+        <Stack.Screen name="expenses/[id]" options={{ title: "" }} />
+        <Stack.Screen name="settle/[groupId]/[userId]" options={{ title: "Settle up" }} />
         <Stack.Screen name="requests/[id]" options={{ title: "" }} />
         <Stack.Screen name="requests/pay" options={{ title: "Pay" }} />
         <Stack.Screen name="feed/[postId]" options={{ title: "" }} />

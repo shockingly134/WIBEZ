@@ -50,7 +50,9 @@ packages/ai   The per-group AI host: prompts, tools, agent loop, evals
 9. **Admin routes check `users.role = 'admin'` server-side** on every request and server action. Never rely on routing to hide the console.
 10. **18+ enforced server-side, always — including in dev.** Never disable a safety rule for convenience.
 11. **Dev-only tooling** (the account switcher, email auth) is gated on `__DEV__` **and** an env flag, with a test proving it cannot ship.
-12. **Soft-delete users and posts.** Attendance rows survive deletion — they feed other people's Wibez meters.
+12. **Soft-delete users and posts.** Attendance rows survive deletion — they feed other people's Wibez meters. Ledger rows survive too, for the same reason: they feed other people's wallets. A user with money outstanding cannot delete their account.
+13. **An expense's shares sum to its total, exactly.** Enforced by a deferred constraint trigger (migration 0009, `P0010`) as well as by `packages/core/src/split.ts`; `apps/api/src/services/expenses.ts` only maps the codes. Expenses are immutable — a correction supersedes (`P0011`). Splitting a quote divides `total_cents`; never multiply `per_head_cents` back, it is rounded up.
+14. **WIBEZ never holds member-to-member money.** The ledger records who owes whom; members settle each other directly. Per-member collection by WIBEZ is opt-in per request, because it costs one bank reconciliation per member.
 
 ## Commands
 

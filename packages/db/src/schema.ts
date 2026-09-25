@@ -3,6 +3,7 @@ import {
   numeric, jsonb, timestamp, date, doublePrecision,
   primaryKey, uniqueIndex, index,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ENUMS
@@ -44,6 +45,32 @@ export const paymentRailEnum = pgEnum("payment_rail", ["card_hold", "paynow"]);
 export const paymentStatusEnum = pgEnum("payment_status", [
   "pending", "authorized", "captured", "failed", "refunded", "cancelled",
 ]);
+
+/**
+ * Expense splitting — the money splitter.
+ *
+ * All six modes are declared now even though the first release ships on a
+ * subset: a new enum value cannot be used in the same transaction that adds it,
+ * and the set is known.
+ */
+export const expenseSplitModeEnum = pgEnum("expense_split_mode", [
+  "equal", "exact", "percent", "shares", "adjustment", "itemised",
+]);
+
+/**
+ * Who collected the money, which decides whether the expense is a debt at all.
+ *
+ *   'member' — one member paid and the others owe them. WIBEZ takes no custody.
+ *   'wibez'  — each member paid WIBEZ directly. No member-to-member debt exists,
+ *              so these expenses stay out of the ledger entirely.
+ */
+export const expenseCollectorEnum = pgEnum("expense_collector", ["member", "wibez"]);
+
+export const settlementStatusEnum = pgEnum("settlement_status", [
+  "claimed", "confirmed", "disputed", "cancelled",
+]);
+
+export const payoutProxyKindEnum = pgEnum("payout_proxy_kind", ["mobile", "uen"]);
 
 export const postKindEnum = pgEnum("post_kind", ["recap", "open_event"]);
 export const postVisibilityEnum = pgEnum("post_visibility", ["public", "groups"]);
@@ -159,6 +186,9 @@ export const groups = pgTable("groups", {
   host_enabled:  boolean("host_enabled").notNull().default(true),
   /** A matched group's first meet carries extra rules until it has happened. */
   first_meet_done: boolean("first_meet_done").notNull().default(false),
+  /** Off by default: simplification changes who pays whom, which is the group's
+   *  call and not ours. */
+  simplify_debts: boolean("simplify_debts").notNull().default(false),
   created_at:    timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   archived_at:   timestamp("archived_at", { withTimezone: true }),
 }, (t) => ({
@@ -334,7 +364,123 @@ export const payments = pgTable("payments", {
 }, (t) => ({
   stripe_ref_key: uniqueIndex("payments_stripe_ref_key").on(t.stripe_ref),
   request_idx:    index("payments_request_idx").on(t.request_id),
+  /** Added in migration 0008 and undeclared here until 0009 — the drift meant
+   *  a generated migration would have tried to create it a second time. */
+  reference_key:  uniqueIndex("payments_reference_key").on(t.reference)
+                    .where(sql`reference IS NOT NULL`),
 }));
+
+// ─────────────────────────────────────────────────────────────────────────────
+// THE SPLITTER
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A group expense.
+ *
+ * Immutable in every field that affects money. A correction is a new row
+ * referencing the one it replaces — the same rule receipts follow (CLAUDE.md
+ * rule 8), enforced by `guard_expense_immutable()` in migration 0009.
+ */
+export const expenses = pgTable("expenses", {
+  id:           uuid("id").primaryKey().defaultRandom(),
+  group_id:     uuid("group_id").notNull().references(() => groups.id, { onDelete: "cascade" }),
+  /** Null when nothing was booked — "Sarah bought the drinks". */
+  request_id:   uuid("request_id").references(() => activityRequests.id, { onDelete: "set null" }),
+  collected_by: expenseCollectorEnum("collected_by").notNull().default("member"),
+  /** The member the group owes. Null exactly when WIBEZ collected it, because
+   *  then nobody in the group is out of pocket. Multi-payer is out of v1. */
+  paid_by:      uuid("paid_by").references(() => users.id),
+  created_by:   uuid("created_by").notNull().references(() => users.id),
+  description:  varchar("description", { length: 140 }).notNull(),
+  /** Integer cents, strictly positive. A refund is its own expense, reversed. */
+  total_cents:  integer("total_cents").notNull(),
+  split_mode:   expenseSplitModeEnum("split_mode").notNull(),
+  /** The inputs the shares were derived from, so a disputed split can be
+   *  recomputed rather than argued about. */
+  split_input:  jsonb("split_input").notNull().default({}),
+  /** Handed to the largest-remainder tie-break. Stored so a re-derivation is
+   *  identical rather than merely close. */
+  rounding_offset: integer("rounding_offset").notNull().default(0),
+  spent_at:     timestamp("spent_at", { withTimezone: true }).notNull().defaultNow(),
+  /** A correction points at the row it replaces — receipts.supersedes. */
+  supersedes:   uuid("supersedes"),
+  voided_at:    timestamp("voided_at", { withTimezone: true }),
+  voided_by:    uuid("voided_by").references(() => users.id),
+  created_at:   timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  group_idx:   index("expenses_group_idx").on(t.group_id, t.spent_at),
+  request_idx: index("expenses_request_idx").on(t.request_id),
+  paid_by_idx: index("expenses_paid_by_idx").on(t.paid_by),
+}));
+
+/**
+ * One row per person on an expense. These sum to `expenses.total_cents`
+ * exactly, always — a deferred constraint trigger checks it at COMMIT, so no
+ * expense can exist with an unallocated cent.
+ */
+export const expenseShares = pgTable("expense_shares", {
+  expense_id:   uuid("expense_id").notNull().references(() => expenses.id, { onDelete: "cascade" }),
+  user_id:      uuid("user_id").notNull().references(() => users.id),
+  amount_cents: integer("amount_cents").notNull(),
+  /** The cents, basis points or weight this member was given. */
+  input_value:  integer("input_value"),
+  /** Set only when WIBEZ collected this share directly. Null for every debt
+   *  settled between members. */
+  payment_id:   uuid("payment_id").references(() => payments.id),
+}, (t) => ({
+  pk:       primaryKey({ columns: [t.expense_id, t.user_id] }),
+  user_idx: index("expense_shares_user_idx").on(t.user_id),
+}));
+
+/**
+ * A transfer from one member to another.
+ *
+ * Deliberately not scoped to an expense: settlements settle *balances*. That
+ * one decision means an expense can be corrected without orphaning a payment,
+ * and nobody can over-settle a bill.
+ */
+export const settlements = pgTable("settlements", {
+  id:              uuid("id").primaryKey().defaultRandom(),
+  group_id:        uuid("group_id").notNull().references(() => groups.id, { onDelete: "cascade" }),
+  from_user_id:    uuid("from_user_id").notNull().references(() => users.id),
+  to_user_id:      uuid("to_user_id").notNull().references(() => users.id),
+  amount_cents:    integer("amount_cents").notNull(),
+  status:          settlementStatusEnum("status").notNull().default("claimed"),
+  method:          varchar("method", { length: 20 }).notNull().default("paynow"),
+  /** What the payer's bank shows. WIBEZ never sees this money. */
+  reference:       varchar("reference", { length: 25 }),
+  note:            text("note"),
+  /** Two taps on "I sent it" must not become two settlements. */
+  idempotency_key: varchar("idempotency_key", { length: 64 }),
+  claimed_at:      timestamp("claimed_at", { withTimezone: true }).notNull().defaultNow(),
+  confirmed_at:    timestamp("confirmed_at", { withTimezone: true }),
+  disputed_at:     timestamp("disputed_at", { withTimezone: true }),
+  created_at:      timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  group_idx: index("settlements_group_idx").on(t.group_id, t.created_at),
+  pair_idx:  index("settlements_pair_idx").on(t.from_user_id, t.to_user_id),
+}));
+
+/**
+ * Where to send somebody money.
+ *
+ * Deliberately not `users.phone`. That number is nullable, unverified outside
+ * matchmaking, nulled on account deletion, and documented as never exposed to
+ * other users. Inheriting it would send real money to a mistyped number and
+ * quietly reverse a privacy rule. This one is entered on purpose, as a payout
+ * instrument, and `shared_at` is the revocable consent to show it to the group.
+ */
+export const payoutProxies = pgTable("payout_proxies", {
+  user_id:      uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  kind:         payoutProxyKindEnum("kind").notNull(),
+  value:        varchar("value", { length: 32 }).notNull(),
+  /** The name the payer's bank will show, so they can check before sending. */
+  display_name: varchar("display_name", { length: 60 }),
+  shared_at:    timestamp("shared_at", { withTimezone: true }),
+  verified_at:  timestamp("verified_at", { withTimezone: true }),
+  created_at:   timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updated_at:   timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 /**
  * Stripe retries. Every processed event id lands here first, so a replay is a

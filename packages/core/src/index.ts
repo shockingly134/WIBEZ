@@ -8,6 +8,7 @@ export * from "./matching";
 export * from "./paynow";
 export * from "./priority";
 export * from "./receipt";
+export * from "./split";
 export * from "./wibez";
 export * from "./chat";
 export * from "./client";

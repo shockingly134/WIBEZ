@@ -15,6 +15,7 @@ import { chatRoutes } from "./routes/chat";
 import { searchRoutes } from "./routes/search";
 import { matchingRoutes } from "./routes/matching";
 import { paymentRoutes } from "./routes/payments";
+import { expenseRoutes } from "./routes/expenses";
 
 export function createApp() {
   const app = new Hono();
@@ -58,6 +59,7 @@ export function createApp() {
   app.route("/", searchRoutes);
   app.route("/", matchingRoutes);
   app.route("/", paymentRoutes);
+  app.route("/", expenseRoutes);
   app.route("/admin", adminRoutes);
 
   /** Every thrown HttpError becomes `{ error: { code, message } }`. */

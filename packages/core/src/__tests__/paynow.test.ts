@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import {
   crc16, tlv, amountField, normaliseMobile, normaliseUen, normaliseReference,
   buildPayNowPayload, parseEmvQr, verifyPayNowPayload, paymentReference, SGD, SG,
+  settlementReference,
+  shareReference,
 } from "../paynow";
 
 describe("CRC-16/CCITT-FALSE", () => {
@@ -178,5 +180,33 @@ describe("the payload", () => {
   it("refuses to build for an invalid proxy rather than emitting a dead QR", () => {
     expect(() => buildPayNowPayload({ ...base, proxy: { kind: "uen", value: "nope" } }))
       .toThrow();
+  });
+});
+
+describe("references", () => {
+  const REQUEST = "a87c4c23-5630-44fc-9f12-0b5e1d7a4e91";
+  const SETTLEMENT = "3f9a11bc-7d02-4e55-8a31-c40b9e6d2f77";
+  const PAYMENT = "9c2e04af-11d8-4b76-a0e3-5d81f6b7c209";
+
+  it("keeps money WIBEZ receives and money it never sees apart", () => {
+    // The admin reconciles WIBEZ- references against a bank statement. A peer
+    // transfer WIBEZ did not receive must never wear one.
+    expect(paymentReference(REQUEST)).toBe("WIBEZ-AA87C4C23");
+    expect(settlementReference(SETTLEMENT)).toBe("SPLIT-3F9A11BC");
+    expect(shareReference(PAYMENT)).toBe("WIBEZ-S9C2E04AF");
+  });
+
+  it("gives each member's share its own reference", () => {
+    // payments.reference is uniquely indexed, so two members paying the same
+    // request must not derive the same string. paymentReference would.
+    const a = shareReference("11111111-0000-0000-0000-000000000000");
+    const b = shareReference("22222222-0000-0000-0000-000000000000");
+    expect(a).not.toBe(b);
+    expect(paymentReference(REQUEST)).toBe(paymentReference(REQUEST));
+  });
+
+  it("stays short enough for a bank app to show all of it", () => {
+    expect(settlementReference(SETTLEMENT).length).toBeLessThanOrEqual(25);
+    expect(shareReference(PAYMENT).length).toBeLessThanOrEqual(25);
   });
 });

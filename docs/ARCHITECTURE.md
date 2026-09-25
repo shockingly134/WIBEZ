@@ -240,7 +240,26 @@ Admin enters line items  ──►  totals computed in SQL, never by the model
 
 ## 7. Payments
 
-Unchanged from v1, and the constraint still holds: **PayNow cannot do authorisation holds** — it's a push transfer at ~1.3%. So deposits are **card pre-auths with `capture_method: 'manual'`** (free unless captured), and the activity payment plus the S$2 fee goes over **PayNow**. One member pays per request in v0.1; per-member splitting is deferred until you've seen whether one-payer is genuinely a problem.
+The constraint still holds: **PayNow cannot do authorisation holds** — it's a push transfer at ~1.3%. So deposits are **card pre-auths with `capture_method: 'manual'`** (free unless captured), and the activity payment plus the S$2 fee goes over **PayNow**.
+
+One member paying per request remains the **default**, because one payment is one line to find on a bank statement. The deferral this section used to record — *"per-member splitting is deferred until you've seen whether one-payer is genuinely a problem"* — is answered as of 2026-09-25, in two distinct ways that must not be conflated:
+
+| | Who holds the money | Reconciliation cost | Where |
+|---|---|---|---|
+| **One payer** (default) | WIBEZ | 1 statement line per request | `routes/payments.ts` |
+| **The ledger** | Nobody — members settle each other directly | none | `routes/expenses.ts` |
+| **Per-member collection** (opt-in) | WIBEZ | *n* statement lines per request | `POST /requests/:id/collect-per-member` |
+
+**The ledger is the important one.** WIBEZ takes no custody of member-to-member money, which keeps it clear of payment-services regulation and adds nothing to the admin's day. A group expense records who paid and who owes; members settle between themselves, optionally through a PayNow QR addressed to the payee's own account. Those QRs carry a `SPLIT-` reference so a peer transfer can never be mistaken for something WIBEZ received.
+
+**Per-member collection is the expensive one**, and the cost is exactly what this section warned about — six QRs are six reconciliations. It exists because a group with no obvious payer is worse off without it, not because the cost went away. Opt-in per request, never the default, and `GET /admin/payments/by-request` groups the rows so a missing one is visible.
+
+Two invariants hold the whole thing up:
+
+1. **Allocation** — the shares of an expense sum to the expense total, exactly. Enforced by a deferred constraint trigger (migration 0009, error `P0010`) as well as by `packages/core/src/split.ts`.
+2. **Ledger zero-sum** — within a group, every balance sums to zero. Not a constraint — that would need a whole-group sum on every write — but a consequence of invariant 1, one payer per expense, and a settlement being a single two-party row. Proved as a property, and watched by a drift check on the 15-minute cron.
+
+Expenses are **immutable** once written; a correction supersedes (error `P0011`), the same rule receipts follow. Settlements deliberately carry **no `expense_id`** — they settle balances, so correcting an expense can never orphan a payment and nobody can over-settle one bill. A claimed settlement moves the balance before it is confirmed, rendered as a claim, because somebody who has paid should not read as a debtor while they wait for a friend to open the app.
 
 ## 8. Multi-user development
 

@@ -1,13 +1,46 @@
-import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useEffect, useState } from "react";
+import { Alert, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { router } from "expo-router";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { Button, Card, Loading, Screen } from "@/components/ui";
+import { radius } from "@/components/theme";
 import { space, t, type } from "@/components/theme";
 import { DevAccountSwitcher } from "@/components/dev-switcher";
 
 export default function SettingsScreen() {
   const blocks = useApi(() => api.listBlocks());
+  const proxy = useApi(() => api.payoutProxy.get(), []);
+
+  const [payNow, setPayNow] = useState("");
+  const [bankName, setBankName] = useState("");
+  const [shared, setShared] = useState(false);
+  const [savingProxy, setSavingProxy] = useState(false);
+
+  useEffect(() => {
+    if (!proxy.data) return;
+    setPayNow(proxy.data.value);
+    setBankName(proxy.data.display_name ?? "");
+    setShared(proxy.data.shared_at !== null);
+  }, [proxy.data]);
+
+  async function savePayout() {
+    setSavingProxy(true);
+    try {
+      await api.payoutProxy.set({
+        kind: "mobile", value: payNow.trim(),
+        display_name: bankName.trim() || undefined, shared,
+      });
+      await proxy.reload();
+      Alert.alert("Saved", shared
+        ? "People you split with can now get a QR that pays you."
+        : "Saved, but not shared — nobody can see it yet.");
+    } catch (e) {
+      Alert.alert("Couldn't save that", e instanceof Error ? e.message : "Try again");
+    } finally {
+      setSavingProxy(false);
+    }
+  }
 
   async function exportData() {
     try {
@@ -49,6 +82,42 @@ export default function SettingsScreen() {
     <Screen>
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.heading}>Settings</Text>
+
+        {/* Deliberately separate from the number you sign in with. That one is
+            never shown to anybody; this one is a payout instrument you enter on
+            purpose and can withdraw at any time. */}
+        <Card style={{ gap: space.md }}>
+          <Text style={styles.cardTitle}>Getting paid back</Text>
+          <Text style={styles.body}>
+            Add a PayNow number so people who owe you can pay you in one tap. We
+            never touch this money — it goes straight from their bank to yours.
+          </Text>
+          <TextInput style={styles.input} value={payNow} onChangeText={setPayNow}
+                     placeholder="Mobile number" placeholderTextColor={t.dim}
+                     keyboardType="phone-pad" />
+          <TextInput style={styles.input} value={bankName} onChangeText={setBankName}
+                     placeholder="Name your bank shows (optional)" placeholderTextColor={t.dim} />
+          <View style={styles.switchRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.switchLabel}>Share it with people you split with</Text>
+              {/* Said plainly: the number is inside the QR in plaintext. There is
+                  no version of this where they get the QR and not the number. */}
+              <Text style={styles.switchHint}>
+                They&apos;ll be able to see the number — it&apos;s part of the QR code.
+              </Text>
+            </View>
+            <Switch value={shared} onValueChange={setShared} />
+          </View>
+          <Button label={savingProxy ? "Saving…" : "Save"} onPress={savePayout}
+                  disabled={savingProxy || payNow.trim().length < 8} />
+          {proxy.data ? (
+            <Button label="Remove it" variant="secondary" onPress={async () => {
+              await api.payoutProxy.remove();
+              setPayNow(""); setBankName(""); setShared(false);
+              await proxy.reload();
+            }} />
+          ) : null}
+        </Card>
 
         <Card style={{ gap: space.md }}>
           <Text style={styles.cardTitle}>Blocked people</Text>
@@ -101,6 +170,11 @@ export default function SettingsScreen() {
 }
 
 const styles = StyleSheet.create({
+  input:       { backgroundColor: t.surfaceAlt, borderRadius: radius.sm,
+                 padding: space.md, color: t.text, ...type.body },
+  switchRow:   { flexDirection: "row", alignItems: "center", gap: space.sm },
+  switchLabel: { ...type.body, color: t.text },
+  switchHint:  { ...type.micro, color: t.muted, marginTop: 2 },
   content: { padding: space.lg, gap: space.lg },
   heading: { ...type.display, color: t.text },
   cardTitle: { ...type.heading, color: t.text },

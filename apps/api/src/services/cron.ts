@@ -1,6 +1,7 @@
 import { recomputeOpenRequests } from "@wibez/db";
 import { sql } from "../db";
 import { expirePastWindows, expireStaleQuotes } from "./expiry";
+import { checkLedgerDrift } from "./expenses";
 
 /**
  * The 15-minute tick — ARCHITECTURE §4.
@@ -30,11 +31,13 @@ export type CronTickResult = {
   quotes_expired: number;
   windows_expired: number;
   recomputed: number;
+  /** Expenses that would break the ledger's zero-sum property. Always empty. */
+  ledger_drift: string[];
   duration_ms: number;
 };
 
 const SKIPPED: Omit<CronTickResult, "duration_ms"> = {
-  skipped: true, quotes_expired: 0, windows_expired: 0, recomputed: 0,
+  skipped: true, quotes_expired: 0, windows_expired: 0, recomputed: 0, ledger_drift: [],
 };
 
 /**
@@ -66,6 +69,24 @@ export async function cronTick(now = new Date()): Promise<CronTickResult> {
       const quotes = await expireStaleQuotes(now);
       const windows = await expirePastWindows(now);
       const recomputed = await recomputeOpenRequests(sql, now);
+
+      /**
+       * The ledger's assumptions, watched rather than enforced.
+       *
+       * Zero-sum follows by construction, so summing the balances would prove
+       * nothing. What this looks for is the two states that would break it, both
+       * of which Postgres already makes unreachable — which is the point: if one
+       * appears, a guarantee the whole feature rests on has been removed.
+       * Alarming beats blocking; a drifted row is a bug to find, not a reason to
+       * stop the cron.
+       */
+      const drift = await checkLedgerDrift();
+      if (drift.length > 0) {
+        console.error(
+          `[cron] LEDGER DRIFT: ${drift.length} expense(s) break zero-sum: ${drift.join(", ")}`,
+        );
+      }
+
       const duration_ms = Date.now() - started;
 
       console.log(
@@ -79,6 +100,7 @@ export async function cronTick(now = new Date()): Promise<CronTickResult> {
         quotes_expired: quotes.length,
         windows_expired: windows.length,
         recomputed,
+        ledger_drift: drift,
         duration_ms,
       };
     } finally {

@@ -64,6 +64,13 @@
       "when": 1787661924190,
       "tag": "0008_payments_and_chat",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1787661924191,
+      "tag": "0009_expense_splitter",
+      "breakpoints": true
     }
   ]
 }

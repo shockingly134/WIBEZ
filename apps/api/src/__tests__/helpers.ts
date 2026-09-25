@@ -44,6 +44,24 @@ export async function makeUser(
 /** Deletes everything a test created, in dependency order. */
 export async function cleanupUsers(ids: string[]) {
   if (ids.length === 0) return;
+  // The splitter's rows, and the payments rows that were already being left
+  // behind before it existed. Shares cascade from expenses, but a share row
+  // pointing at somebody else's expense does not.
+  await sql`DELETE FROM settlements WHERE from_user_id = ANY(${ids}::uuid[])
+            OR to_user_id = ANY(${ids}::uuid[])`;
+  // Expenses before shares, never the other way round: deleting a share on its
+  // own leaves the rest of the expense unbalanced and the P0010 trigger rejects
+  // it at COMMIT. Dropping the expense cascades every share with it.
+  await sql`DELETE FROM expenses
+            WHERE created_by = ANY(${ids}::uuid[])
+               OR paid_by = ANY(${ids}::uuid[])
+               OR group_id IN (SELECT id FROM groups WHERE created_by = ANY(${ids}::uuid[]))
+               OR id IN (SELECT expense_id FROM expense_shares
+                          WHERE user_id = ANY(${ids}::uuid[]))`;
+  await sql`DELETE FROM payout_proxies WHERE user_id = ANY(${ids}::uuid[])`;
+  await sql`DELETE FROM payments WHERE user_id = ANY(${ids}::uuid[])
+            OR request_id IN (SELECT id FROM activity_requests
+                              WHERE created_by = ANY(${ids}::uuid[]))`;
   await sql`DELETE FROM bookings WHERE booked_by = ANY(${ids}::uuid[])`;
   await sql`DELETE FROM quotes WHERE admin_id = ANY(${ids}::uuid[])`;
   await sql`DELETE FROM request_votes WHERE user_id = ANY(${ids}::uuid[])`;

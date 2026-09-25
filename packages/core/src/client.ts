@@ -5,6 +5,7 @@
  * Transport only. No caching, no state; the callers own that.
  */
 
+import type { SplitInput } from "./split";
 import type { Group } from "./schemas/group";
 import type { GroupMember } from "./schemas/group-member";
 import type { ActivityRequest, CreateActivityRequest, Vote } from "./schemas/activity-request";
@@ -102,6 +103,31 @@ export type MyProfile = {
   current_streak: number; best_streak: number;
   history: { id: string; title: string; activity_type: string; outcome: string;
              recorded_at: string; group_name: string }[];
+};
+
+export type ExpenseRow = {
+  id: string; description: string; total_cents: number; split_mode: string;
+  spent_at: string; created_at: string; voided_at: string | null;
+  collected_by: "member" | "wibez";
+  paid_by: string | null; paid_by_name: string | null; paid_by_avatar: string | null;
+  participant_count: number; your_share_cents: number | null;
+  request_id: string | null;
+};
+
+export type ExpenseDetail = ExpenseRow & {
+  supersedes: string | null;
+  shares: {
+    user_id: string; amount_cents: number; input_value: number | null;
+    payment_id: string | null; display_name: string; avatar_url: string | null;
+  }[];
+};
+
+export type SettlementRow = {
+  id: string; group_id: string; from_user_id: string; to_user_id: string;
+  amount_cents: number; status: "claimed" | "confirmed" | "disputed" | "cancelled";
+  method: string; reference: string | null; note: string | null;
+  claimed_at: string; confirmed_at: string | null; disputed_at: string | null;
+  from_name?: string; to_name?: string;
 };
 
 export function createClient(opts: ClientOptions) {
@@ -355,6 +381,72 @@ export function createClient(opts: ClientOptions) {
       status: string; reference: string | null; created_at: string;
       captured_at: string | null; payer_name: string;
     }[]>("GET", `/requests/${requestId}/payments`),
+
+    // ── the splitter ──────────────────────────────────────────────────────
+    // The ledger is per group and never touches the membership list: somebody
+    // who has left still appears, still owes, and the column still sums to zero.
+    money: {
+      expenses: (groupId: string) => request<ExpenseRow[]>(
+        "GET", `/groups/${groupId}/expenses`),
+      addExpense: (groupId: string, body: {
+        description: string; total_cents: number; split: SplitInput;
+        paid_by?: string; request_id?: string; spent_at?: string;
+      }) => request<ExpenseDetail>("POST", `/groups/${groupId}/expenses`, body),
+      expense: (id: string) => request<ExpenseDetail>("GET", `/expenses/${id}`),
+      revise: (id: string, body: {
+        description: string; total_cents: number; split: SplitInput; paid_by?: string;
+      }) => request<ExpenseDetail>("POST", `/expenses/${id}/revise`, body),
+      void: (id: string) => request<Record<string, unknown>>("POST", `/expenses/${id}/void`),
+
+      balances: (groupId: string) => request<{
+        simplified: boolean;
+        balances: {
+          user_id: string; net_cents: number; display_name: string;
+          avatar_url: string | null; has_left: boolean;
+        }[];
+        transfers: { from_user_id: string; to_user_id: string; amount_cents: number }[];
+        you: number;
+      }>("GET", `/groups/${groupId}/balances`),
+
+      settlements: (groupId: string) => request<SettlementRow[]>(
+        "GET", `/groups/${groupId}/settlements`),
+      settle: (groupId: string, body: {
+        to_user_id: string; amount_cents: number;
+        method?: "paynow" | "cash" | "other"; note?: string; idempotency_key?: string;
+      }) => request<SettlementRow>("POST", `/groups/${groupId}/settlements`, body),
+      confirmSettlement: (id: string) =>
+        request<SettlementRow>("POST", `/settlements/${id}/confirm`),
+      disputeSettlement: (id: string, reason?: string) =>
+        request<SettlementRow>("POST", `/settlements/${id}/dispute`, { reason }),
+      cancelSettlement: (id: string) =>
+        request<SettlementRow>("POST", `/settlements/${id}/cancel`),
+
+      /** A QR addressed to another member. WIBEZ is not in this transaction. */
+      peerPaynow: (groupId: string, toUserId: string, amountCents: number) => request<{
+        qr_payload: string; reference: string; amount_cents: number;
+        payee_display_name: string; confirmation: "peer";
+      }>("GET", `/groups/${groupId}/settlements/${toUserId}/paynow?amount_cents=${amountCents}`),
+
+      /** Each member pays WIBEZ their own share. Opt-in, never the default. */
+      collectPerMember: (requestId: string) => request<{
+        expense_id: string; total_cents: number; payee: string; expires_at: string;
+        payments: {
+          payment_id: string; user_id: string; amount_cents: number;
+          reference: string; qr_payload: string;
+        }[];
+      }>("POST", `/requests/${requestId}/collect-per-member`),
+    },
+
+    payoutProxy: {
+      get: () => request<{
+        kind: "mobile" | "uen"; value: string;
+        display_name: string | null; shared_at: string | null;
+      } | null>("GET", "/me/payout-proxy"),
+      set: (body: {
+        kind: "mobile" | "uen"; value: string; display_name?: string; shared: boolean;
+      }) => request<Record<string, unknown>>("PUT", "/me/payout-proxy", body),
+      remove: () => request<{ removed: true }>("DELETE", "/me/payout-proxy"),
+    },
 
     // ── the console ───────────────────────────────────────────────────────
     admin: {

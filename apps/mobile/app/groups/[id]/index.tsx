@@ -118,6 +118,8 @@ export default function GroupDetailScreen() {
                     onPress={() => router.push(`/groups/${id}/chat`)} />
             <Action icon="sparkles" label="Plan"
                     onPress={() => router.push(`/groups/${id}/plan`)} />
+            <Action icon="wallet" label="Money"
+                    onPress={() => router.push(`/groups/${id}/money`)} />
             <Action icon="person-add" label="Invite" onPress={shareInvite} />
             <Action icon="options" label="Settings"
                     onPress={() => router.push(`/groups/${id}/settings`)} />
