@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import booked from "../booked.json";
 import queued from "../queued.json";
 import invite from "../invite.json";
+import logoLight from "../logo-light.json";
+import logoDark from "../logo-dark.json";
 
 /**
  * Structural checks on the hand-authored Lottie scenes.
@@ -12,7 +14,7 @@ import invite from "../invite.json";
  * building these: an animated property carrying a single keyframe silently
  * dropped the whole layer.
  */
-const SCENES = { booked, queued, invite } as Record<string, any>;
+const SCENES = { booked, queued, invite, logoLight, logoDark } as Record<string, any>;
 
 /** Walks every `{ a: 1, k: [...] }` animated property in a scene. */
 function animatedProps(node: unknown, path = "", found: [string, any][] = []) {

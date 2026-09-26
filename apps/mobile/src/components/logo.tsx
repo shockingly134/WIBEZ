@@ -1,4 +1,6 @@
 import { Image, type ImageStyle, type StyleProp } from "react-native";
+import { logoDarkAnimation, logoLightAnimation } from "@/animations";
+import { Lottie } from "./lottie";
 import { useTheme } from "./theme";
 
 /**
@@ -25,6 +27,35 @@ export function Logo({ size = 32, style }: { size?: number; style?: StyleProp<Im
       resizeMode="contain"
       accessibilityRole="image"
       accessibilityLabel="WIBEZ"
+    />
+  );
+}
+
+const SCENES = {
+  light: logoLightAnimation,
+  dark:  logoDarkAnimation,
+} as const;
+
+/**
+ * The mark, animated.
+ *
+ * Plays once. The W rises and settles, the drop shadow slides out from behind
+ * it, and the loop fades up last — the eye reads the letter, then its depth,
+ * then the thing that completes it.
+ *
+ * One place only: the first screen of the session. A logo that replays every
+ * time a screen mounts stops being an arrival and becomes a tic.
+ */
+export function LogoAnimation({
+  size = 96, playKey, style,
+}: { size?: number; playKey?: string | number; style?: StyleProp<ImageStyle> }) {
+  const { scheme } = useTheme();
+  return (
+    <Lottie
+      source={SCENES[scheme]}
+      size={size}
+      playKey={playKey ?? scheme}
+      style={style as never}
     />
   );
 }

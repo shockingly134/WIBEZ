@@ -8,3 +8,11 @@
 export { default as bookedAnimation } from "./booked.json";
 export { default as queuedAnimation } from "./queued.json";
 export { default as inviteAnimation } from "./invite.json";
+
+/**
+ * The logo, traced from the artwork by `build_logo.py` rather than redrawn.
+ * Two variants for the same reason the static mark has two: the drop shadow and
+ * the loop are near-black and would vanish on a dark background.
+ */
+export { default as logoLightAnimation } from "./logo-light.json";
+export { default as logoDarkAnimation } from "./logo-dark.json";

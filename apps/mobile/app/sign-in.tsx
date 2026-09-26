@@ -4,7 +4,7 @@ import { router } from "expo-router";
 import { looksLikeCode, looksLikeEmail } from "@wibez/core";
 import { api, setSessionToken } from "@/lib/session";
 import { Button, Card, Screen } from "@/components/ui";
-import { Logo } from "@/components/logo";
+import { LogoAnimation } from "@/components/logo";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 type Step = "email" | "code" | "register";
@@ -95,7 +95,7 @@ export default function SignInScreen() {
         style={styles.fill}
       >
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <Logo size={56} style={styles.brand} />
+          <LogoAnimation size={84} style={styles.brand} />
 
           <Text style={styles.heading}>
             {step === "email" ? "Sign in"
