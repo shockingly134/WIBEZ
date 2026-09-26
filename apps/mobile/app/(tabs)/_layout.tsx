@@ -1,7 +1,7 @@
 import { Tabs } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { StyleSheet } from "react-native";
-import { t, type } from "@/components/theme";
+import { makeStyles, type, useTheme } from "@/components/theme";
 
 /**
  * The four surfaces — PRODUCT §3. Groups is home.
@@ -17,6 +17,8 @@ const ICON = {
 } as const;
 
 export default function TabLayout() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   return (
     <Tabs
       screenOptions={{
@@ -45,7 +47,7 @@ export default function TabLayout() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   bar: {
     backgroundColor: t.bg,
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -54,4 +56,4 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
   },
   label: { ...type.micro, letterSpacing: 0.1, marginTop: 2 },
-});
+}));

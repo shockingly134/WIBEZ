@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Pressable, ScrollView, Text, TextInput, View,
 } from "react-native";
 import { router } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
@@ -10,7 +10,7 @@ import { relative, sgDate } from "@/lib/format";
 import {
   Avatar, Button, Card, Empty, Pill, Screen, SectionLabel, Touchable,
 } from "@/components/ui";
-import { radius, space, t, type } from "@/components/theme";
+import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 type Results = Awaited<ReturnType<typeof api.search>>;
 
@@ -26,6 +26,8 @@ function Door({ icon, title, body, action, onPress, tone }: {
   title: string; body: string; action: string; onPress: () => void;
   tone: readonly [string, string];
 }) {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   return (
     <Card style={{ gap: space.md }}>
       <LinearGradient
@@ -42,6 +44,7 @@ function Door({ icon, title, body, action, onPress, tone }: {
 }
 
 function Row({ children, onPress }: { children: React.ReactNode; onPress: () => void }) {
+  const styles = useStylesSheet();
   return (
     <Touchable onPress={onPress}>
       <View style={styles.result}>{children}</View>
@@ -50,6 +53,8 @@ function Row({ children, onPress }: { children: React.ReactNode; onPress: () => 
 }
 
 export default function DiscoverScreen() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Results | null>(null);
   const [busy, setBusy] = useState(false);
@@ -215,7 +220,7 @@ export default function DiscoverScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   content: { padding: space.lg, gap: space.lg, paddingBottom: space.xxl },
   hello: { ...type.display, color: t.text },
 
@@ -246,4 +251,4 @@ const styles = StyleSheet.create({
   lockIcon: { width: 30, height: 30, borderRadius: 15, backgroundColor: t.surfaceAlt,
               alignItems: "center", justifyContent: "center" },
   lockedTitle: { ...type.bodyMed, color: t.muted, flex: 1 },
-});
+}));

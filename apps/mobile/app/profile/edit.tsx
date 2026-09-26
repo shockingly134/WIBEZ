@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import {
   Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView,
-  StyleSheet, Text, TextInput, View,
+  Text, TextInput, View,
 } from "react-native";
 import { router } from "expo-router";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { Avatar, Button, Card, Loading, Screen } from "@/components/ui";
-import { radius, space, t, type } from "@/components/theme";
+import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 /** The things a group actually uses to decide whether you'd get on. */
 const INTERESTS = [
@@ -22,6 +22,8 @@ const NEIGHBOURHOODS = [
 ];
 
 export default function EditProfileScreen() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const profile = useApi(() => api.myProfile());
   const [name, setName] = useState("");
   const [bio, setBio] = useState("");
@@ -146,7 +148,7 @@ export default function EditProfileScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   content: { padding: space.lg, gap: space.lg, paddingBottom: space.xxl },
   preview: { alignItems: "center" },
   label: { ...type.micro, color: t.dim, marginBottom: 8, textTransform: "uppercase" },
@@ -165,4 +167,4 @@ const styles = StyleSheet.create({
   chipOn: { backgroundColor: t.brand },
   chipText: { ...type.smallMed, color: t.muted },
   chipTextOn: { color: t.onBrand },
-});
+}));

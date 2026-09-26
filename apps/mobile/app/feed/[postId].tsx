@@ -12,9 +12,11 @@ import { relative, sgDate } from "@/lib/format";
 import {
   Avatar, Button, Card, ErrorNotice, Loading, Screen, SectionLabel,
 } from "@/components/ui";
-import { radius, space, t, type } from "@/components/theme";
+import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 export default function PostScreen() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const { postId } = useLocalSearchParams<{ postId: string }>();
   const { data, error, loading, reload } = useApi(() => api.getPost(postId!), [postId]);
   const [comment, setComment] = useState("");
@@ -166,7 +168,7 @@ export default function PostScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   content: { padding: space.lg, gap: space.lg, paddingBottom: space.xxl },
   head: { flexDirection: "row", alignItems: "center", gap: space.md },
   author: { ...type.bodyMed, color: t.text },
@@ -202,4 +204,4 @@ const styles = StyleSheet.create({
   },
   send: { width: 38, height: 38, borderRadius: 19, backgroundColor: t.brand,
           alignItems: "center", justifyContent: "center" },
-});
+}));

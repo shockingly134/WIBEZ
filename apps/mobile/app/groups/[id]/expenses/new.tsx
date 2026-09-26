@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Alert, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, ScrollView, Text, TextInput, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { splitExpense, type SplitInput } from "@wibez/core";
@@ -9,7 +9,7 @@ import { money } from "@/lib/format";
 import {
   Avatar, Button, Card, ErrorNotice, ListSkeleton, Screen, SectionLabel, Touchable,
 } from "@/components/ui";
-import { radius, space, t, type } from "@/components/theme";
+import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 type Mode = "equal" | "exact" | "percent" | "shares" | "adjustment";
 
@@ -30,6 +30,8 @@ const MODE_COPY: Record<Mode, { label: string; hint: string }> = {
  * somebody sees before tapping Add is the number that lands in the database.
  */
 export default function NewExpenseScreen() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const { id } = useLocalSearchParams<{ id: string }>();
   const members = useApi(() => api.listMembers(id!), [id]);
   const me = useApi(() => api.me(), []);
@@ -208,7 +210,7 @@ export default function NewExpenseScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   content:      { padding: space.lg, gap: space.sm, paddingBottom: space.xxl },
   amountBlock:  { flexDirection: "row", alignItems: "center", justifyContent: "center",
                   gap: space.xs, paddingVertical: space.lg },
@@ -239,4 +241,4 @@ const styles = StyleSheet.create({
   problem:      { ...type.small, color: t.text },
   total:        { ...type.small, color: t.muted, textAlign: "center",
                   paddingVertical: space.xs },
-});
+}));

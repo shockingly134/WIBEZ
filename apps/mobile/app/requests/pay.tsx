@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, ScrollView, Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import QRCode from "react-native-qrcode-svg";
@@ -7,7 +7,7 @@ import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { money, sgDate } from "@/lib/format";
 import { Button, Card, ErrorNotice, Loading, Pill, Screen, SectionLabel } from "@/components/ui";
-import { radius, space, t, type } from "@/components/theme";
+import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 /**
  * Paying by PayNow.
@@ -19,6 +19,8 @@ import { radius, space, t, type } from "@/components/theme";
  * showing a tick it has not earned.
  */
 export default function PayScreen() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const { id } = useLocalSearchParams<{ id: string }>();
   const paynow = useApi(() => api.paynow(id!), [id]);
   const payments = useApi(() => api.paymentsFor(id!), [id]);
@@ -138,7 +140,7 @@ export default function PayScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   content: { padding: space.lg, gap: space.lg, paddingBottom: space.xxl },
   done: { flex: 1, alignItems: "center", justifyContent: "center", gap: space.md,
           padding: space.xl },
@@ -164,4 +166,4 @@ const styles = StyleSheet.create({
 
   claimed: { alignItems: "center", gap: space.sm },
   fine: { ...type.micro, color: t.dim, letterSpacing: 0, textAlign: "center", lineHeight: 16 },
-});
+}));

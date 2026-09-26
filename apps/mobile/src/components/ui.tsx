@@ -6,9 +6,10 @@ import {
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
-import { avatarGradient, elevation, initials, radius, space, t, type } from "./theme";
+import { avatarGradient, elevationFor, initials, makeStyles, radius, space, type, useTheme } from "./theme";
 
 export function Screen({ children }: { children: ReactNode }) {
+  const styles = useStylesSheet();
   return <View style={styles.screen}>{children}</View>;
 }
 
@@ -23,6 +24,8 @@ export function Card({
   children: ReactNode; style?: ViewStyle; outlined?: boolean;
   tone?: "brand" | "amber" | "green" | "red";
 }) {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const toneBg = tone && { brand: t.brandSoft, amber: t.amberSoft,
                            green: t.greenSoft, red: t.redSoft }[tone];
   return (
@@ -79,6 +82,8 @@ export function Button({
   variant?: "primary" | "secondary" | "ghost" | "danger";
   disabled?: boolean; icon?: ReactNode; full?: boolean;
 }) {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const body = (
     <View style={[styles.buttonInner, !full && { alignSelf: "flex-start" }]}>
       {icon}
@@ -124,6 +129,8 @@ export function Pill({ label, tone = "neutral", solid }: {
   tone?: "neutral" | "brand" | "good" | "warn" | "bad" | "info";
   solid?: boolean;
 }) {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const map = {
     neutral: [t.surfaceAlt, t.muted],
     brand:   [t.brandSoft, t.brand],
@@ -144,6 +151,7 @@ export function Pill({ label, tone = "neutral", solid }: {
 }
 
 export function SectionLabel({ children }: { children: ReactNode }) {
+  const styles = useStylesSheet();
   return <Text style={styles.sectionLabel}>{children}</Text>;
 }
 
@@ -154,6 +162,8 @@ export function SectionLabel({ children }: { children: ReactNode }) {
 export function Avatar({ name, url, size = 44, ring }: {
   name: string; url?: string | null; size?: number; ring?: boolean;
 }) {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const box = {
     width: size, height: size, borderRadius: size / 2,
     ...(ring ? { borderWidth: 2, borderColor: t.bg } : null),
@@ -184,6 +194,7 @@ export function AvatarStack({ people, max = 5, size = 32 }: {
   people: { id: string; display_name: string; avatar_url?: string | null }[];
   max?: number; size?: number;
 }) {
+  const styles = useStylesSheet();
   const shown = people.slice(0, max);
   const rest = people.length - shown.length;
   return (
@@ -209,6 +220,7 @@ export function AvatarStack({ people, max = 5, size = 32 }: {
 export function Skeleton({ height = 16, width = "100%", radius: r = radius.sm, style }: {
   height?: number; width?: number | `${number}%`; radius?: number; style?: ViewStyle;
 }) {
+  const { t } = useTheme();
   const pulse = useRef(new Animated.Value(0.4)).current;
   useEffect(() => {
     const loop = Animated.loop(Animated.sequence([
@@ -230,6 +242,7 @@ export function Skeleton({ height = 16, width = "100%", radius: r = radius.sm, s
 }
 
 export function ListSkeleton({ rows = 3 }: { rows?: number }) {
+  const styles = useStylesSheet();
   return (
     <View style={{ padding: space.lg, gap: space.md }}>
       {Array.from({ length: rows }, (_, i) => (
@@ -249,6 +262,8 @@ export function ListSkeleton({ rows = 3 }: { rows?: number }) {
 }
 
 export function Loading() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   return (
     <View style={styles.centre}>
       <ActivityIndicator color={t.brand} />
@@ -262,6 +277,7 @@ export function Empty({ emoji, art, title, body, action }: {
   art?: ReactNode;
   title: string; body: string; action?: ReactNode;
 }) {
+  const styles = useStylesSheet();
   return (
     <View style={styles.centre}>
       {art ? (
@@ -279,6 +295,7 @@ export function Empty({ emoji, art, title, body, action }: {
 }
 
 export function ErrorNotice({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  const styles = useStylesSheet();
   return (
     <View style={styles.error}>
       <Text style={styles.errorTitle}>That didn&apos;t work</Text>
@@ -314,9 +331,9 @@ export function FadeIn({ children, delay = 0, style }: {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   screen: { flex: 1, backgroundColor: t.bg },
-  card: { backgroundColor: t.surface, borderRadius: radius.lg, padding: space.lg, ...elevation },
+  card: { backgroundColor: t.surface, borderRadius: radius.lg, padding: space.lg, ...elevationFor(t) },
 
   button: { borderRadius: radius.md, paddingVertical: 15, paddingHorizontal: space.lg },
   buttonBare: { backgroundColor: "transparent", paddingVertical: 11 },
@@ -350,4 +367,4 @@ const styles = StyleSheet.create({
   },
   errorTitle: { ...type.bodyMed, color: t.red, marginBottom: 4 },
   errorText: { ...type.small, color: t.muted, lineHeight: 19 },
-});
+}));

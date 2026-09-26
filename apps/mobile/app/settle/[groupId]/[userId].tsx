@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, ScrollView, Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import QRCode from "react-native-qrcode-svg";
@@ -7,7 +7,7 @@ import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { money } from "@/lib/format";
 import { Button, Card, ErrorNotice, Loading, Screen, SectionLabel } from "@/components/ui";
-import { radius, space, t, type } from "@/components/theme";
+import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 /**
  * Paying somebody back.
@@ -20,6 +20,8 @@ import { radius, space, t, type } from "@/components/theme";
  * payer can check against their own banking app before the money is gone.
  */
 export default function SettleScreen() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const { groupId, userId, amount } = useLocalSearchParams<{
     groupId: string; userId: string; amount?: string;
   }>();
@@ -110,7 +112,7 @@ export default function SettleScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   content:       { padding: space.lg, gap: space.sm, alignItems: "center",
                    paddingBottom: space.xxl },
   amount:        { ...type.display, color: t.text, paddingTop: space.lg },
@@ -129,4 +131,4 @@ const styles = StyleSheet.create({
                    alignItems: "center", justifyContent: "center" },
   heading:       { ...type.title, color: t.text },
   sub:           { ...type.body, color: t.muted, textAlign: "center", lineHeight: 22 },
-});
+}));

@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
-import { Alert, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { Alert, Pressable, ScrollView, Switch, Text, TextInput, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { Button, Card, Loading, Screen } from "@/components/ui";
-import { radius } from "@/components/theme";
-import { space, t, type } from "@/components/theme";
+import { makeStyles, radius, space, type, useTheme, type ThemeMode } from "@/components/theme";
 import { DevAccountSwitcher } from "@/components/dev-switcher";
 import { signOut } from "@/lib/session";
 
 export default function SettingsScreen() {
+  const { t, mode, scheme, setMode } = useTheme();
+  const styles = useStylesSheet();
   const blocks = useApi(() => api.listBlocks());
   const proxy = useApi(() => api.payoutProxy.get(), []);
 
@@ -87,6 +89,41 @@ export default function SettingsScreen() {
         {/* Deliberately separate from the number you sign in with. That one is
             never shown to anybody; this one is a payout instrument you enter on
             purpose and can withdraw at any time. */}
+        {/* System first, because it is the default and the one that keeps
+            working when the phone changes on its own at sunset. */}
+        <Card style={{ gap: space.md }}>
+          <Text style={styles.cardTitle}>Appearance</Text>
+          <View style={styles.modeRow}>
+            {([
+              { id: "system", label: "System", icon: "phone-portrait-outline" },
+              { id: "light",  label: "Light",  icon: "sunny-outline" },
+              { id: "dark",   label: "Dark",   icon: "moon-outline" },
+            ] as { id: ThemeMode; label: string; icon: keyof typeof Ionicons.glyphMap }[]).map((option) => {
+              const active = mode === option.id;
+              return (
+                <Pressable
+                  key={option.id}
+                  onPress={() => setMode(option.id)}
+                  style={[styles.mode, active && styles.modeOn]}
+                >
+                  <Ionicons
+                    name={option.icon} size={18}
+                    color={active ? t.brand : t.muted}
+                  />
+                  <Text style={[styles.modeLabel, active && styles.modeLabelOn]}>
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={styles.body}>
+            {mode === "system"
+              ? `Following your phone — currently ${scheme}.`
+              : `Always ${mode}, whatever your phone is set to.`}
+          </Text>
+        </Card>
+
         <Card style={{ gap: space.md }}>
           <Text style={styles.cardTitle}>Account</Text>
           <Button label="Sign out" variant="secondary" onPress={async () => {
@@ -178,7 +215,13 @@ export default function SettingsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
+  modeRow:     { flexDirection: "row", gap: space.xs },
+  mode:        { flex: 1, alignItems: "center", gap: 6, paddingVertical: space.md,
+                 borderRadius: radius.md, borderWidth: 1, borderColor: t.border },
+  modeOn:      { borderColor: t.brand, backgroundColor: t.brandSoft },
+  modeLabel:   { ...type.smallMed, color: t.muted },
+  modeLabelOn: { color: t.brand },
   input:       { backgroundColor: t.surfaceAlt, borderRadius: radius.sm,
                  padding: space.md, color: t.text, ...type.body },
   switchRow:   { flexDirection: "row", alignItems: "center", gap: space.sm },
@@ -191,4 +234,4 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   rowText: { ...type.small, color: t.text },
   legal: { ...type.micro, color: t.dim, letterSpacing: 0, textAlign: "center", marginTop: space.lg },
-});
+}));

@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, View } from "react-native";
 import { router } from "expo-router";
 import { looksLikeCode, looksLikeEmail } from "@wibez/core";
 import { api, setSessionToken } from "@/lib/session";
 import { Button, Card, Screen } from "@/components/ui";
-import { radius, space, t, type } from "@/components/theme";
+import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 type Step = "email" | "code" | "register";
 
@@ -17,6 +17,8 @@ type Step = "email" | "code" | "register";
  * would walk straight past the 18+ check.
  */
 export default function SignInScreen() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const [step, setStep] = useState<Step>("email");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -164,7 +166,7 @@ export default function SignInScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   fill:      { flex: 1 },
   content:   { padding: space.xl, gap: space.sm, flexGrow: 1, justifyContent: "center" },
   brand:     { ...type.label, color: t.muted, letterSpacing: 2, marginBottom: space.xl },
@@ -175,4 +177,4 @@ const styles = StyleSheet.create({
   codeInput: { ...type.heading, textAlign: "center", letterSpacing: 8 },
   fine:      { ...type.micro, color: t.muted, paddingHorizontal: space.xs },
   error:     { ...type.small, color: t.text },
-});
+}));

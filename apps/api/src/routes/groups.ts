@@ -46,6 +46,7 @@ groupRoutes.get("/", async (c) => {
   const rows = await sql`
     SELECT g.id, g.name, g.avatar_url, g.kind, g.neighbourhood, g.host_enabled,
            g.created_at, g.archived_at, gm.role AS my_role,
+           gm.notifications_muted,
            (SELECT count(*)::int FROM group_members m
              WHERE m.group_id = g.id AND m.left_at IS NULL) AS member_count,
            (SELECT row_to_json(x) FROM (

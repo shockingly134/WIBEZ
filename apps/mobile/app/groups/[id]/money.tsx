@@ -1,4 +1,4 @@
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { api } from "@/lib/session";
@@ -8,7 +8,7 @@ import {
   Avatar, Button, Card, Empty, ErrorNotice, ListSkeleton, Pill, Screen,
   SectionLabel, Touchable,
 } from "@/components/ui";
-import { radius, space, t, type } from "@/components/theme";
+import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 /**
  * The money in a group.
@@ -21,6 +21,8 @@ import { radius, space, t, type } from "@/components/theme";
  * the one way to make the column stop summing to zero.
  */
 export default function MoneyScreen() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const { id } = useLocalSearchParams<{ id: string }>();
   const sheet = useApi(() => api.money.balances(id!), [id]);
   const expenses = useApi(() => api.money.expenses(id!), [id]);
@@ -174,7 +176,7 @@ export default function MoneyScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   content:     { padding: space.lg, gap: space.sm, paddingBottom: space.xxl },
   hero:        { alignItems: "center", paddingVertical: space.xl, gap: space.xs },
   heroLabel:   { ...type.body, color: t.muted },
@@ -193,4 +195,4 @@ const styles = StyleSheet.create({
   quietText:   { ...type.small, color: t.muted },
   footnote:    { ...type.micro, color: t.muted, marginTop: space.md,
                  paddingHorizontal: space.xs, lineHeight: 16 },
-});
+}));

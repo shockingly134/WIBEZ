@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, Pressable, ScrollView, Text, View } from "react-native";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { Button, Card, ErrorNotice, Loading, Screen } from "@/components/ui";
-import { radius, space, t, type } from "@/components/theme";
+import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 /**
  * The quiz. Six questions on a five-point scale.
@@ -17,6 +17,7 @@ import { radius, space, t, type } from "@/components/theme";
 const SCALE = [0, 1, 2, 3, 4];
 
 export default function QuizScreen() {
+  const styles = useStylesSheet();
   const quiz = useApi(() => api.matching.quiz());
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
@@ -96,7 +97,7 @@ export default function QuizScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   content: { padding: space.lg, gap: space.lg, paddingBottom: space.xxl },
   heading: { ...type.display, color: t.text },
   sub: { ...type.small, color: t.muted, lineHeight: 20, marginTop: -space.sm },
@@ -108,4 +109,4 @@ const styles = StyleSheet.create({
   dotOn: { backgroundColor: t.brand },
   ends: { flexDirection: "row", justifyContent: "space-between", gap: space.md },
   end: { ...type.micro, color: t.dim, letterSpacing: 0, flex: 1, lineHeight: 15 },
-});
+}));

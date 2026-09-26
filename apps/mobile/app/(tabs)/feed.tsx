@@ -13,11 +13,13 @@ import { relative, sgDate } from "@/lib/format";
 import {
   Avatar, Button, Card, Empty, ErrorNotice, FadeIn, ListSkeleton, Pill, Screen, Touchable,
 } from "@/components/ui";
-import { radius, space, t, type } from "@/components/theme";
+import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 function PostCard({ post, onLike, index }: {
   post: FeedPost; onLike: () => void; index: number;
 }) {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const isEvent = post.kind === "open_event";
   const burst = useRef(new Animated.Value(0)).current;
   const lastTap = useRef(0);
@@ -137,6 +139,8 @@ function PostCard({ post, onLike, index }: {
 }
 
 export default function FeedScreen() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const { data, error, loading, reload } = useApi(() => api.feed({ limit: 30 }));
 
   async function toggleLike(post: FeedPost) {
@@ -189,7 +193,7 @@ export default function FeedScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   list: { padding: space.lg, gap: space.md, flexGrow: 1 },
   header: {
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
@@ -212,4 +216,4 @@ const styles = StyleSheet.create({
   actions: { flexDirection: "row", alignItems: "center", gap: space.lg, padding: space.md },
   actionButton: { flexDirection: "row", alignItems: "center", gap: 6 },
   actionText: { ...type.small, color: t.muted },
-});
+}));

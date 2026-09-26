@@ -1,4 +1,4 @@
-import { Alert, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import { Alert, RefreshControl, ScrollView, Share, Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
@@ -9,7 +9,7 @@ import {
   Avatar, AvatarStack, Button, Card, ErrorNotice, Loading, Pill, Screen,
   SectionLabel, Touchable,
 } from "@/components/ui";
-import { avatarGradient, radius, space, t, type } from "@/components/theme";
+import { avatarGradient, makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 /**
  * What the group is told about each status. Deliberately plain: the host never
@@ -42,6 +42,8 @@ function statusTone(s: string): "brand" | "good" | "warn" | "neutral" {
 function Action({ icon, label, onPress }: {
   icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void;
 }) {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   return (
     <Touchable onPress={onPress} style={styles.action}>
       <View style={styles.actionIcon}>
@@ -53,6 +55,8 @@ function Action({ icon, label, onPress }: {
 }
 
 export default function GroupDetailScreen() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const { id } = useLocalSearchParams<{ id: string }>();
   const group = useApi(() => api.getGroup(id!), [id]);
   const members = useApi(() => api.listMembers(id!), [id]);
@@ -205,7 +209,7 @@ export default function GroupDetailScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   hero: { alignItems: "center", paddingTop: space.md, paddingBottom: space.xl },
   title: { ...type.display, color: t.text, marginTop: space.md },
   sub: { ...type.small, color: t.dim, marginTop: 4 },
@@ -233,4 +237,4 @@ const styles = StyleSheet.create({
   pastRow: { flexDirection: "row", alignItems: "center", gap: space.md, padding: space.md },
   pastTitle: { ...type.small, color: t.text },
   pastMeta: { ...type.micro, color: t.dim, marginTop: 2 },
-});
+}));

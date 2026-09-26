@@ -1,12 +1,14 @@
 import { useState } from "react";
-import { Alert, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Alert, ScrollView, Switch, Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { Button, Card, ErrorNotice, Loading, Screen } from "@/components/ui";
-import { space, t, type } from "@/components/theme";
+import { makeStyles, space, type, useTheme } from "@/components/theme";
 
 export default function GroupSettingsScreen() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { data, error, loading, reload } = useApi(() => api.getGroup(id!), [id]);
   const [busy, setBusy] = useState(false);
@@ -98,10 +100,10 @@ export default function GroupSettingsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   content: { padding: space.lg, gap: space.lg },
   heading: { ...type.display, color: t.text },
   row: { flexDirection: "row", alignItems: "flex-start", gap: space.md },
   label: { ...type.bodyMed, color: t.text },
   hint: { ...type.small, color: t.dim, marginTop: 5, lineHeight: 19 },
-});
+}));

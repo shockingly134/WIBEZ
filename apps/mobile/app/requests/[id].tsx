@@ -9,7 +9,7 @@ import { REQUEST_STATUS_COPY, money, sgDate } from "@/lib/format";
 import {
   Avatar, Button, Card, ErrorNotice, Loading, Pill, Screen, SectionLabel, Touchable,
 } from "@/components/ui";
-import { radius, space, t, type } from "@/components/theme";
+import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 import { Lottie } from "@/components/lottie";
 import { bookedAnimation, queuedAnimation } from "@/animations";
 
@@ -26,6 +26,8 @@ const VOTE = {
 };
 
 export default function RequestScreen() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { data, error, loading, reload } = useApi(() => api.getRequest(id!), [id]);
   const pending = useApi(() => api.pendingVoters(id!), [id]);
@@ -342,7 +344,7 @@ export default function RequestScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   content: { padding: space.lg, gap: space.lg, paddingBottom: space.xxl },
   head: { gap: space.sm },
   moment: { alignItems: "center", gap: space.xs, paddingVertical: space.sm },
@@ -397,4 +399,4 @@ const styles = StyleSheet.create({
 
   declineLabel: { ...type.micro, color: t.red },
   decline: { ...type.small, color: t.text, lineHeight: 20 },
-});
+}));

@@ -1,11 +1,11 @@
-import { FlatList, StyleSheet, Text, View } from "react-native";
+import { FlatList, Text, View } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { sgDate } from "@/lib/format";
 import { Avatar, ErrorNotice, FadeIn, ListSkeleton, Pill, Screen } from "@/components/ui";
-import { space, t, type } from "@/components/theme";
+import { makeStyles, space, type, useTheme } from "@/components/theme";
 
 /** The meter is shown because it is a ranking input, not a secret score. */
 function meterTone(score: number): "good" | "warn" | "bad" | "neutral" {
@@ -16,6 +16,8 @@ function meterTone(score: number): "good" | "warn" | "bad" | "neutral" {
 }
 
 export default function MembersScreen() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { data, error, loading, reload } = useApi(() => api.listMembers(id!), [id]);
 
@@ -52,7 +54,7 @@ export default function MembersScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   row: {
     flexDirection: "row", alignItems: "center", gap: space.md,
     backgroundColor: t.surface, borderRadius: 20, padding: space.md,
@@ -60,4 +62,4 @@ const styles = StyleSheet.create({
   nameRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   name: { ...type.bodyMed, color: t.text, flexShrink: 1 },
   meta: { ...type.micro, color: t.dim, marginTop: 2, textTransform: "capitalize" },
-});
+}));

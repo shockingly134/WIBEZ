@@ -1,17 +1,19 @@
 import { useState } from "react";
 import {
-  Alert, ScrollView, Share, StyleSheet, Text, TextInput, View,
+  Alert, ScrollView, Share, Text, TextInput, View,
 } from "react-native";
 import { router } from "expo-router";
 import { api } from "@/lib/session";
 import { Avatar, Button, Card, Screen } from "@/components/ui";
-import { radius, space, t, type } from "@/components/theme";
+import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 /**
  * Creating a group hands you the invite link immediately. The link is the whole
  * growth mechanic, so there is no separate "now share it" step to forget.
  */
 export default function NewGroupScreen() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const [name, setName] = useState("");
   const [neighbourhood, setNeighbourhood] = useState("");
   const [busy, setBusy] = useState(false);
@@ -80,7 +82,7 @@ export default function NewGroupScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   content: { padding: space.lg, paddingTop: space.xl },
   preview: { alignItems: "center", marginBottom: space.xl },
   heading: { ...type.display, color: t.text },
@@ -92,4 +94,4 @@ const styles = StyleSheet.create({
     ...type.body, color: t.text,
   },
   hint: { ...type.micro, color: t.dim, marginTop: 7, letterSpacing: 0 },
-});
+}));

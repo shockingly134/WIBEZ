@@ -15,7 +15,7 @@ import { api } from "@/lib/session";
 import { chat } from "@/lib/chat";
 import { useApi } from "@/lib/use-api";
 import { Avatar, Empty, Loading, Screen } from "@/components/ui";
-import { radius, space, t, type } from "@/components/theme";
+import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 type Row = ReturnType<typeof groupMessages>[number] & { pending?: boolean; failed?: boolean };
 
@@ -26,6 +26,7 @@ const clock = (iso: string) =>
 
 /** A centred note. Joins, status changes — things that are not anyone's words. */
 function SystemNote({ body }: { body: string }) {
+  const styles = useStylesSheet();
   return (
     <View style={styles.systemWrap}>
       <Text style={styles.systemText}>{body}</Text>
@@ -34,6 +35,7 @@ function SystemNote({ body }: { body: string }) {
 }
 
 function DayDivider({ label }: { label: string }) {
+  const styles = useStylesSheet();
   return (
     <View style={styles.dayWrap}>
       <Text style={styles.dayText}>{label}</Text>
@@ -44,6 +46,7 @@ function DayDivider({ label }: { label: string }) {
 function Reactions({ message, onToggle, mine }: {
   message: ChatMessage; onToggle: (emoji: string) => void; mine: boolean;
 }) {
+  const styles = useStylesSheet();
   if (message.reactions.length === 0) return null;
   return (
     <View style={[styles.reactions, mine && { justifyContent: "flex-end" }]}>
@@ -74,6 +77,8 @@ function MessageSheet({
   onReply: () => void; onEdit: () => void; onDelete: () => void; onPin: () => void;
   onClose: () => void;
 }) {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const pop = useRef(new Animated.Value(0)).current;
   const visible = message !== null;
 
@@ -129,6 +134,8 @@ function Bubble({ row, mine, onLongPress, onToggleReaction }: {
   row: Row; mine: boolean;
   onLongPress: () => void; onToggleReaction: (emoji: string) => void;
 }) {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const { message, firstOfBurst, lastOfBurst } = row;
   const isHost = message.kind === "host";
 
@@ -247,6 +254,8 @@ function Bubble({ row, mine, onLongPress, onToggleReaction }: {
 }
 
 export default function ChatScreen() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const { id } = useLocalSearchParams<{ id: string }>();
   const group = useApi(() => api.getGroup(id!), [id]);
   const me = useApi(() => api.me(), []);
@@ -634,7 +643,7 @@ export default function ChatScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   headerTitle: { flexDirection: "row", alignItems: "center", gap: space.sm },
   headerName: { ...type.bodyMed, color: t.text, maxWidth: 190 },
   headerMeta: { fontSize: 11, color: t.dim, marginTop: 1 },
@@ -752,4 +761,4 @@ const styles = StyleSheet.create({
     width: 38, height: 38, borderRadius: 19, backgroundColor: t.brand,
     alignItems: "center", justifyContent: "center",
   },
-});
+}));

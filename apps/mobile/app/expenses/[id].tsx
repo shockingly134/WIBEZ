@@ -1,4 +1,4 @@
-import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, ScrollView, Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
@@ -6,7 +6,7 @@ import { money, sgDate } from "@/lib/format";
 import {
   Avatar, Button, Card, ErrorNotice, ListSkeleton, Pill, Screen, SectionLabel,
 } from "@/components/ui";
-import { space, t, type } from "@/components/theme";
+import { makeStyles, space, type, useTheme } from "@/components/theme";
 
 /**
  * One expense, and who owes what on it.
@@ -16,6 +16,7 @@ import { space, t, type } from "@/components/theme";
  * somebody may already have settled against them.
  */
 export default function ExpenseScreen() {
+  const styles = useStylesSheet();
   const { id } = useLocalSearchParams<{ id: string }>();
   const expense = useApi(() => api.money.expense(id!), [id]);
   const me = useApi(() => api.me(), []);
@@ -87,7 +88,7 @@ export default function ExpenseScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   content:     { padding: space.lg, gap: space.sm, paddingBottom: space.xxl },
   hero:        { alignItems: "center", gap: space.xs, paddingVertical: space.xl },
   amount:      { ...type.display, color: t.text },
@@ -98,4 +99,4 @@ const styles = StyleSheet.create({
   share:       { ...type.bodyMed, color: t.text },
   footnote:    { ...type.micro, color: t.muted, textAlign: "center",
                  paddingVertical: space.md },
-});
+}));

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { loadSession } from "@/lib/session";
-import { statusBarStyle, t } from "@/components/theme";
+import { ThemeProvider, useTheme } from "@/components/theme";
 
 /**
  * Root stack. The tab bar lives in `app/(tabs)/_layout.tsx` — keeping Tabs at
@@ -13,9 +13,22 @@ export default function RootLayout() {
   useEffect(() => { void loadSession().finally(() => setReady(true)); }, []);
   if (!ready) return null;
 
+  // The provider has to sit above anything that reads a colour, which is every
+  // screen — so it wraps the navigator rather than living inside it.
+  return (
+    <ThemeProvider>
+      <Navigation />
+    </ThemeProvider>
+  );
+}
+
+function Navigation() {
+  const { t, scheme } = useTheme();
+
   return (
     <>
-      <StatusBar style={statusBarStyle} />
+      {/* Follows the palette: dark icons on a light bar, and the reverse. */}
+      <StatusBar style={scheme === "dark" ? "light" : "dark"} />
       <Stack
         screenOptions={{
           headerStyle: { backgroundColor: t.bg },

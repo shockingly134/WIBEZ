@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { router } from "expo-router";
 import { DEV_AUTH_ENABLED, api, currentDevUser, setDevUser } from "@/lib/session";
 import { Avatar, Card } from "./ui";
-import { space, t, type } from "./theme";
+import { makeStyles, space, type, useTheme } from "./theme";
 
 type SeededUser = { id: string; display_name: string; wibez_score: number };
 
@@ -15,6 +15,8 @@ type SeededUser = { id: string; display_name: string; wibez_score: number };
  * it cannot ship, and the API applies the same two-part check on its side.
  */
 export function DevAccountSwitcher() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const [users, setUsers] = useState<SeededUser[]>([]);
   const [current, setCurrent] = useState<string | null>(currentDevUser());
 
@@ -69,10 +71,10 @@ export function DevAccountSwitcher() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   title: { ...type.bodyMed, color: t.amber },
   body: { ...type.small, color: t.muted, lineHeight: 19 },
   row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   rowText: { ...type.small, color: t.text },
   meta: { ...type.micro, color: t.dim },
-});
+}));

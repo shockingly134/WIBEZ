@@ -11,7 +11,7 @@ import { sgDate } from "@/lib/format";
 import {
   Avatar, Card, ErrorNotice, FadeIn, Loading, Pill, Screen, SectionLabel, Touchable,
 } from "@/components/ui";
-import { avatarGradient, radius, space, t, type } from "@/components/theme";
+import { avatarGradient, makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 const BAND_COPY: Record<string, string> = {
   excellent: "You turn up. Groups you're in get served first.",
@@ -56,6 +56,7 @@ function useCountUp(value: number, duration = 550) {
 }
 
 function Stat({ value, label }: { value: number | string; label: string }) {
+  const styles = useStylesSheet();
   return (
     <View style={styles.stat}>
       <Text style={styles.statValue}>{value}</Text>
@@ -66,6 +67,8 @@ function Stat({ value, label }: { value: number | string; label: string }) {
 
 /** The meter, animated on arrival: the digits count and the bar fills together. */
 function Meter({ score }: { score: number }) {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const { shown, progress } = useCountUp(score);
   return (
     <>
@@ -91,6 +94,8 @@ function Meter({ score }: { score: number }) {
 }
 
 export default function ProfileScreen() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const { data, error, loading, reload } = useApi(() => api.myProfile());
 
   if (loading && !data) return <Screen><Loading /></Screen>;
@@ -204,7 +209,7 @@ export default function ProfileScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   hero: { alignItems: "center", paddingBottom: space.xl },
   heroTop: { flexDirection: "row", alignSelf: "stretch", gap: space.sm,
              paddingHorizontal: space.lg, paddingTop: space.md, marginBottom: space.sm },
@@ -245,4 +250,4 @@ const styles = StyleSheet.create({
   historyRow: { flexDirection: "row", alignItems: "center", gap: space.md, padding: space.md },
   historyTitle: { ...type.small, color: t.text },
   historyMeta: { ...type.micro, color: t.dim, marginTop: 2 },
-});
+}));

@@ -1,16 +1,18 @@
 import { useState } from "react";
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { router } from "expo-router";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { Button, Card, Screen } from "@/components/ui";
-import { radius, space, t, type } from "@/components/theme";
+import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 import { sgDate } from "@/lib/format";
 
 const ACTIVITIES = ["badminton", "bowling", "karaoke", "dining", "bouldering", "futsal"];
 
 /** Media upload lands with the storage bucket; the composer takes a URL for now. */
 export default function NewPostScreen() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const groups = useApi(() => api.listGroups());
   const [kind, setKind] = useState<"recap" | "open_event">("recap");
   const [caption, setCaption] = useState("");
@@ -142,7 +144,7 @@ export default function NewPostScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   content: { padding: space.lg },
   heading: { ...type.display, color: t.text, marginBottom: space.lg },
   tabs: { flexDirection: "row", gap: space.sm },
@@ -172,4 +174,4 @@ const styles = StyleSheet.create({
   chipText: { ...type.smallMed, color: t.muted },
   chipTextOn: { color: t.onBrand },
   inline: { flexDirection: "row", gap: space.md },
-});
+}));

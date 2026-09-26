@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, Pressable, ScrollView, Text, View } from "react-native";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { api } from "@/lib/session";
@@ -7,7 +7,7 @@ import { useApi } from "@/lib/use-api";
 import { Button, Card, ErrorNotice, Loading, Screen, SectionLabel } from "@/components/ui";
 import { Lottie } from "@/components/lottie";
 import { queuedAnimation } from "@/animations";
-import { radius, space, t, type } from "@/components/theme";
+import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 const ACTIVITIES = [
   "badminton", "bowling", "karaoke", "dining", "bouldering",
@@ -44,6 +44,8 @@ const BLOCKED_COPY: Record<string, { title: string; body: string; action?: strin
 };
 
 export default function PoolScreen() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const pool = useApi(() => api.matching.pool());
   const [activities, setActivities] = useState<string[]>([]);
   const [slots, setSlots] = useState<string[]>([]);
@@ -197,7 +199,7 @@ export default function PoolScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   content: { padding: space.lg, gap: space.lg, paddingBottom: space.xxl },
   closed: { flex: 1, justifyContent: "center", padding: space.xl, gap: space.md },
   waiting: { padding: space.lg, gap: space.md, alignItems: "center", paddingTop: space.xxl },
@@ -217,4 +219,4 @@ const styles = StyleSheet.create({
   safety: { flexDirection: "row", gap: space.sm, alignItems: "flex-start",
             paddingHorizontal: space.xs },
   safetyText: { ...type.micro, color: t.muted, letterSpacing: 0, lineHeight: 16, flex: 1 },
-});
+}));

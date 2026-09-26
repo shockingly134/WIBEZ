@@ -1,11 +1,11 @@
 import { useState } from "react";
 import {
-  Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View,
+  Alert, Pressable, ScrollView, Switch, Text, TextInput, View,
 } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { api } from "@/lib/session";
 import { Button, Card, Screen } from "@/components/ui";
-import { radius, space, t, type } from "@/components/theme";
+import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 import { sgDate } from "@/lib/format";
 
 /**
@@ -36,6 +36,8 @@ function nextWeekends(count = 4): { start: Date; end: Date }[] {
 }
 
 export default function PlanScreen() {
+  const { t } = useTheme();
+  const styles = useStylesSheet();
   const { id } = useLocalSearchParams<{ id: string }>();
   const windows = nextWeekends();
 
@@ -176,7 +178,7 @@ export default function PlanScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStylesSheet = makeStyles((t) => ({
   content: { padding: space.lg },
   heading: { ...type.display, color: t.text, marginBottom: space.lg },
   label: { ...type.micro, color: t.dim, marginBottom: 8, textTransform: "uppercase" },
@@ -206,4 +208,4 @@ const styles = StyleSheet.create({
   inline: { flexDirection: "row", gap: space.md },
   switchRow: { flexDirection: "row", alignItems: "flex-start", gap: space.md },
   switchLabel: { ...type.bodyMed, color: t.text },
-});
+}));

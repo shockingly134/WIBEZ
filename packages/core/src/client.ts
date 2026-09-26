@@ -58,6 +58,8 @@ export type GroupSummary = Group & {
     author_name: string; mine: boolean;
   } | null;
   unread_count: number;
+  /** Drives the bell on the chat list — a muted group still counts unread. */
+  notifications_muted: boolean;
   last_activity_at: string;
 };
 

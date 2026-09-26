@@ -1,12 +1,14 @@
 /**
  * The mobile app's visual language.
  *
- * Light by default. The palette is warm rather than clinical — a pure white
- * background under a pink accent reads as a hospital form; a hint of warmth in
- * the surfaces makes the same layout feel like somewhere you'd plan a weekend.
+ * Two palettes, switchable at runtime and persisted. The default follows the
+ * phone: somebody who has set their phone to dark has already said what they
+ * want, and asking again is a worse first impression than guessing right.
  *
- * Both palettes are defined. Screens only ever read `t`, so switching them is a
- * one-line change here — nothing in a screen knows which is active.
+ * Screens never import a palette directly. They call `useTheme()` for values
+ * used inline and `makeStyles()` for a stylesheet, and both re-run when the
+ * scheme changes — a `StyleSheet.create` at module scope captures its colours
+ * once at import and would keep them forever.
  */
 
 type Palette = Record<
@@ -83,11 +85,11 @@ const dark: Palette = {
 
 export const palettes = { light, dark } as const;
 
-/** Swap this to `palettes.dark` to flip the whole app. */
-export const t = palettes.light;
+export type Scheme = keyof typeof palettes;
+/** `system` is a real choice, not the absence of one — it keeps following. */
+export type ThemeMode = Scheme | "system";
 
-/** Status bar style has to match whichever palette is active. */
-export const statusBarStyle: "dark" | "light" = t === palettes.light ? "dark" : "light";
+export type { Palette };
 
 export const radius = {
   sm: 10, md: 14, lg: 20, xl: 26, pill: 999,
@@ -98,16 +100,19 @@ export const space = {
 } as const;
 
 /**
- * A card's lift. Light surfaces need a shadow to read as raised, where dark
- * ones got that for free from the surface step.
+ * A card's lift.
+ *
+ * Light surfaces need a shadow to read as raised; dark ones get that from the
+ * surface step alone, and a shadow on near-black is a smudge. So the opacity
+ * follows the palette rather than being one number for both.
  */
-export const elevation = {
-  shadowColor: t.shadow,
-  shadowOpacity: 0.06,
+export const elevationFor = (p: Palette) => ({
+  shadowColor: p.shadow,
+  shadowOpacity: p === dark ? 0.35 : 0.06,
   shadowRadius: 14,
   shadowOffset: { width: 0, height: 4 },
   elevation: 2,
-} as const;
+});
 
 /**
  * Type scale. Headings carry negative tracking because at large sizes the
@@ -157,4 +162,92 @@ export function initials(name: string): string {
     .map((w) => w[0] ?? "")
     .join("")
     .toUpperCase();
+}
+
+/* ── runtime ──────────────────────────────────────────────────────────────── */
+
+import { createContext, createElement, useContext, useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
+import { StyleSheet, useColorScheme } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
+const MODE_KEY = "wibez.theme_mode";
+
+type ThemeValue = {
+  /** The active palette. */
+  t: Palette;
+  scheme: Scheme;
+  /** What the person chose, which is not the same as what is showing. */
+  mode: ThemeMode;
+  setMode: (mode: ThemeMode) => void;
+  elevation: ReturnType<typeof elevationFor>;
+};
+
+const ThemeContext = createContext<ThemeValue | null>(null);
+
+export function ThemeProvider({ children }: { children: ReactNode }) {
+  // Re-reads on its own when the phone flips, so `system` keeps meaning system
+  // rather than "whatever it was when the app started".
+  const system = useColorScheme();
+  const [mode, setModeState] = useState<ThemeMode>("system");
+
+  useEffect(() => {
+    void AsyncStorage.getItem(MODE_KEY)
+      .then((stored) => {
+        if (stored === "light" || stored === "dark" || stored === "system") {
+          setModeState(stored);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const value = useMemo<ThemeValue>(() => {
+    const scheme: Scheme = mode === "system" ? (system === "dark" ? "dark" : "light") : mode;
+    const palette = palettes[scheme];
+    return {
+      t: palette,
+      scheme,
+      mode,
+      elevation: elevationFor(palette),
+      setMode: (next) => {
+        setModeState(next);
+        void AsyncStorage.setItem(MODE_KEY, next).catch(() => {});
+      },
+    };
+  }, [mode, system]);
+
+  return createElement(ThemeContext.Provider, { value }, children);
+}
+
+export function useTheme(): ThemeValue {
+  const value = useContext(ThemeContext);
+  if (!value) {
+    throw new Error("useTheme needs a <ThemeProvider> above it — see app/_layout.tsx");
+  }
+  return value;
+}
+
+/**
+ * A stylesheet that follows the palette.
+ *
+ * `StyleSheet.create` at module scope runs once at import and captures whatever
+ * colours were current then, so a theme switch would leave every screen on the
+ * palette the app booted with. This rebuilds the sheet when — and only when —
+ * the palette actually changes, and caches one sheet per palette so flipping
+ * back and forth does not rebuild anything.
+ */
+export function makeStyles<T extends StyleSheet.NamedStyles<T>>(
+  factory: (t: Palette) => T,
+): () => T {
+  const cache = new Map<Palette, T>();
+  return function useStyles(): T {
+    const { t } = useTheme();
+    return useMemo(() => {
+      const hit = cache.get(t);
+      if (hit) return hit;
+      const sheet = StyleSheet.create(factory(t));
+      cache.set(t, sheet);
+      return sheet;
+    }, [t]);
+  };
 }
