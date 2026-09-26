@@ -26,6 +26,8 @@ export default function RootLayout() {
         }}
       >
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        {/* No header and no back: there is nowhere to go until you are in. */}
+        <Stack.Screen name="sign-in" options={{ headerShown: false, gestureEnabled: false }} />
         <Stack.Screen name="groups/new" options={{ title: "New group", presentation: "modal" }} />
         <Stack.Screen name="groups/[id]/index" options={{ title: "" }} />
         <Stack.Screen

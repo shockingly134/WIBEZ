@@ -11,7 +11,7 @@ Read `docs/PRODUCT.md` for scope and `docs/ARCHITECTURE.md` for the data model, 
 - **Web:** Next.js 15 App Router, TypeScript, Tailwind — landing, `/join/[token]`, feed, and the `/admin` queue console
 - **API:** Hono on Node
 - **DB:** Postgres (Neon) via Drizzle ORM
-- **Auth:** Firebase Auth (phone OTP; email/password in dev only)
+- **Auth:** email one-time codes (own implementation — Firebase has no email-OTP product), database-backed sessions; Firebase Auth for phone OTP when it lands
 - **Chat:** Firestore
 - **Push:** FCM via expo-notifications
 - **Payments:** Stripe — card pre-auth for deposits, PayNow for activity payments
@@ -52,7 +52,9 @@ packages/ai   The per-group AI host: prompts, tools, agent loop, evals
 11. **Dev-only tooling** (the account switcher, email auth) is gated on `__DEV__` **and** an env flag, with a test proving it cannot ship.
 12. **Soft-delete users and posts.** Attendance rows survive deletion — they feed other people's Wibez meters. Ledger rows survive too, for the same reason: they feed other people's wallets. A user with money outstanding cannot delete their account.
 13. **An expense's shares sum to its total, exactly.** Enforced by a deferred constraint trigger (migration 0009, `P0010`) as well as by `packages/core/src/split.ts`; `apps/api/src/services/expenses.ts` only maps the codes. Expenses are immutable — a correction supersedes (`P0011`). Splitting a quote divides `total_cents`; never multiply `per_head_cents` back, it is rounded up.
-14. **WIBEZ never holds member-to-member money.** The ledger records who owes whom; members settle each other directly. Per-member collection by WIBEZ is opt-in per request, because it costs one bank reconciliation per member.
+14. **Sign-in is an email one-time code.** Codes are HMAC-ed with `AUTH_SECRET`, expire in 10 minutes, die after 5 wrong guesses, and are rate-limited per address and per IP. Sessions live in Postgres so they can be revoked. The sign-in form answers identically whether or not an address has an account — that difference is account enumeration.
+15. **Verifying a code never creates an account.** An account with no date of birth would walk past the 18+ check, so a new address gets a signed signup ticket and comes back with a name and a birthday.
+16. **WIBEZ never holds member-to-member money.** The ledger records who owes whom; members settle each other directly. Per-member collection by WIBEZ is opt-in per request, because it costs one bank reconciliation per member.
 
 ## Commands
 

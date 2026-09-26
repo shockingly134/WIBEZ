@@ -71,6 +71,13 @@
       "when": 1787661924191,
       "tag": "0009_expense_splitter",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1787661924192,
+      "tag": "0010_email_otp_auth",
+      "breakpoints": true
     }
   ]
 }

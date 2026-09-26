@@ -7,6 +7,7 @@ import { Button, Card, Loading, Screen } from "@/components/ui";
 import { radius } from "@/components/theme";
 import { space, t, type } from "@/components/theme";
 import { DevAccountSwitcher } from "@/components/dev-switcher";
+import { signOut } from "@/lib/session";
 
 export default function SettingsScreen() {
   const blocks = useApi(() => api.listBlocks());
@@ -86,6 +87,14 @@ export default function SettingsScreen() {
         {/* Deliberately separate from the number you sign in with. That one is
             never shown to anybody; this one is a payout instrument you enter on
             purpose and can withdraw at any time. */}
+        <Card style={{ gap: space.md }}>
+          <Text style={styles.cardTitle}>Account</Text>
+          <Button label="Sign out" variant="secondary" onPress={async () => {
+            await signOut();
+            router.replace("/sign-in");
+          }} />
+        </Card>
+
         <Card style={{ gap: space.md }}>
           <Text style={styles.cardTitle}>Getting paid back</Text>
           <Text style={styles.body}>

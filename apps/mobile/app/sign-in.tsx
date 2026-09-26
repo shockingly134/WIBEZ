@@ -1,0 +1,178 @@
+import { useState } from "react";
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { router } from "expo-router";
+import { looksLikeCode, looksLikeEmail } from "@wibez/core";
+import { api, setSessionToken } from "@/lib/session";
+import { Button, Card, Screen } from "@/components/ui";
+import { radius, space, t, type } from "@/components/theme";
+
+type Step = "email" | "code" | "register";
+
+/**
+ * Signing in.
+ *
+ * Email, then a six-digit code, and for an address nobody has used yet, a name
+ * and a date of birth. That third step is not optional friction: verifying a
+ * code cannot create the account, because an account with no date of birth
+ * would walk straight past the 18+ check.
+ */
+export default function SignInScreen() {
+  const [step, setStep] = useState<Step>("email");
+  const [email, setEmail] = useState("");
+  const [code, setCode] = useState("");
+  const [name, setName] = useState("");
+  const [dob, setDob] = useState("");
+  const [ticket, setTicket] = useState("");
+  const [note, setNote] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const fail = (e: unknown, fallback: string) =>
+    setError(e instanceof Error ? e.message : fallback);
+
+  async function sendCode() {
+    if (!looksLikeEmail(email)) return setError("That does not look like an email address.");
+    setBusy(true); setError(null);
+    try {
+      const r = await api.requestCode(email.trim());
+      setNote(r.message);
+      setStep("code");
+    } catch (e) {
+      fail(e, "Could not send that code.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verify() {
+    if (!looksLikeCode(code)) return setError("Codes are six digits.");
+    setBusy(true); setError(null);
+    try {
+      const r = await api.verifyCode(email.trim(), code.trim());
+      if (r.registration_required) {
+        setTicket(r.signup_ticket);
+        setNote(r.message);
+        setStep("register");
+        return;
+      }
+      await setSessionToken(r.token);
+      router.replace("/(tabs)/groups");
+    } catch (e) {
+      fail(e, "That code did not work.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function register() {
+    if (name.trim().length < 2) return setError("What should we call you?");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dob.trim())) {
+      return setError("Date of birth as YYYY-MM-DD, please.");
+    }
+    setBusy(true); setError(null);
+    try {
+      const r = await api.register({
+        signup_ticket: ticket, display_name: name.trim(), dob: dob.trim(),
+      });
+      // The 18+ refusal arrives as an error and is shown as written, not
+      // flattened into "something went wrong".
+      if (r.token) await setSessionToken(r.token);
+      router.replace("/(tabs)/groups");
+    } catch (e) {
+      fail(e, "Could not finish signing up.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Screen>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        style={styles.fill}
+      >
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          <Text style={styles.brand}>WIBEZ</Text>
+
+          <Text style={styles.heading}>
+            {step === "email" ? "Sign in"
+              : step === "code" ? "Check your email"
+              : "One more thing"}
+          </Text>
+          <Text style={styles.sub}>
+            {step === "email" ? "We'll email you a six-digit code. No password to forget."
+              : step === "code" ? (note ?? `Code sent to ${email}.`)
+              : "We haven't seen that address before."}
+          </Text>
+
+          {step === "email" && (
+            <TextInput
+              style={styles.input} value={email} onChangeText={setEmail}
+              placeholder="you@gmail.com" placeholderTextColor={t.dim}
+              keyboardType="email-address" autoCapitalize="none" autoCorrect={false}
+              autoComplete="email" autoFocus
+              onSubmitEditing={sendCode}
+            />
+          )}
+
+          {step === "code" && (
+            <TextInput
+              style={[styles.input, styles.codeInput]} value={code} onChangeText={setCode}
+              placeholder="000000" placeholderTextColor={t.dim}
+              keyboardType="number-pad" maxLength={6}
+              // Lets iOS offer the code straight from the notification.
+              textContentType="oneTimeCode" autoComplete="one-time-code" autoFocus
+              onSubmitEditing={verify}
+            />
+          )}
+
+          {step === "register" && (
+            <>
+              <TextInput
+                style={styles.input} value={name} onChangeText={setName}
+                placeholder="Your name" placeholderTextColor={t.dim} autoFocus
+              />
+              <TextInput
+                style={styles.input} value={dob} onChangeText={setDob}
+                placeholder="Date of birth — YYYY-MM-DD" placeholderTextColor={t.dim}
+                keyboardType="numbers-and-punctuation" maxLength={10}
+              />
+              <Text style={styles.fine}>
+                WIBEZ is 18+. We check this and never show it to anybody else.
+              </Text>
+            </>
+          )}
+
+          {error && <Card tone="red"><Text style={styles.error}>{error}</Text></Card>}
+
+          <Button
+            label={busy ? "…"
+              : step === "email" ? "Email me a code"
+              : step === "code" ? "Sign in"
+              : "Create my account"}
+            onPress={step === "email" ? sendCode : step === "code" ? verify : register}
+            disabled={busy}
+          />
+
+          {step === "code" && (
+            <Button label="Send another code" variant="secondary" onPress={sendCode}
+                    disabled={busy} />
+          )}
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  fill:      { flex: 1 },
+  content:   { padding: space.xl, gap: space.sm, flexGrow: 1, justifyContent: "center" },
+  brand:     { ...type.label, color: t.muted, letterSpacing: 2, marginBottom: space.xl },
+  heading:   { ...type.title, color: t.text },
+  sub:       { ...type.body, color: t.muted, marginBottom: space.lg, lineHeight: 22 },
+  input:     { backgroundColor: t.surface, borderRadius: radius.md, padding: space.md,
+               color: t.text, ...type.body },
+  codeInput: { ...type.heading, textAlign: "center", letterSpacing: 8 },
+  fine:      { ...type.micro, color: t.muted, paddingHorizontal: space.xs },
+  error:     { ...type.small, color: t.text },
+});

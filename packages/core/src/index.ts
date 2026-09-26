@@ -3,6 +3,7 @@ export * from "./schemas/group";
 export * from "./schemas/group-member";
 export * from "./schemas/activity-request";
 export * from "./age";
+export * from "./auth-otp";
 export * from "./dev-auth";
 export * from "./matching";
 export * from "./paynow";

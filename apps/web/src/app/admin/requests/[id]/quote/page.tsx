@@ -23,7 +23,7 @@ export default async function QuoteBuilderPage({
 
   let detail: any;
   try {
-    detail = await adminApi().admin.requestDetail(id);
+    detail = await (await adminApi()).admin.requestDetail(id);
   } catch (e) {
     return (
       <div className="p-8">

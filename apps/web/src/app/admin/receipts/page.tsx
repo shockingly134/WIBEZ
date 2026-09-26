@@ -6,7 +6,7 @@ export default async function ReceiptsPage() {
   let rows: Record<string, any>[] = [];
   let error: string | null = null;
   try {
-    rows = await adminApi().admin.receipts();
+    rows = await (await adminApi()).admin.receipts();
   } catch (e) {
     error = e instanceof Error ? e.message : "Could not load receipts";
   }

@@ -27,7 +27,7 @@ export default async function AdminQueuePage({
   searchParams,
 }: { searchParams: Promise<{ status?: string }> }) {
   const { status } = await searchParams;
-  const api = adminApi();
+  const api = await adminApi();
 
   let rows: QueueRow[] = [];
   let summary: { by_status: { status: string; count: number }[]; median_hours_to_first_touch: number } | null = null;

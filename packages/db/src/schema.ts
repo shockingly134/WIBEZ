@@ -98,7 +98,8 @@ export const reportStatusEnum = pgEnum("report_status", [
 /** `dob` gates 18+, enforced server-side. Never exposed to other users. */
 export const users = pgTable("users", {
   id:           uuid("id").primaryKey().defaultRandom(),
-  firebase_uid: varchar("firebase_uid", { length: 128 }).notNull(),
+  /** Null for accounts created by email OTP — Firebase owns phone auth only. */
+  firebase_uid: varchar("firebase_uid", { length: 128 }),
   phone:        varchar("phone", { length: 20 }),
   email:        varchar("email", { length: 320 }),
   display_name: varchar("display_name", { length: 60 }).notNull(),
@@ -111,6 +112,51 @@ export const users = pgTable("users", {
   firebase_uid_key: uniqueIndex("users_firebase_uid_key").on(t.firebase_uid),
   phone_key:        uniqueIndex("users_phone_key").on(t.phone),
   role_idx:         index("users_role_idx").on(t.role),
+}));
+
+/**
+ * A one-time code emailed to somebody signing in.
+ *
+ * The code itself is never stored — only an HMAC of it, keyed by a server-side
+ * secret, so a stolen database is not a list of live codes. Six digits is a
+ * small space; what protects it is the expiry, the attempt cap and the request
+ * limits in `packages/core/src/auth-otp.ts`.
+ */
+export const authCodes = pgTable("auth_codes", {
+  id:         uuid("id").primaryKey().defaultRandom(),
+  email:      varchar("email", { length: 320 }).notNull(),
+  code_hash:  varchar("code_hash", { length: 64 }).notNull(),
+  attempts:   integer("attempts").notNull().default(0),
+  expires_at: timestamp("expires_at", { withTimezone: true }).notNull(),
+  consumed_at: timestamp("consumed_at", { withTimezone: true }),
+  /** Rate limiting only. Never shown to anybody, never joined to a user. */
+  request_ip: varchar("request_ip", { length: 45 }),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  email_idx: index("auth_codes_email_idx").on(t.email, t.created_at),
+  ip_idx:    index("auth_codes_ip_idx").on(t.request_ip, t.created_at),
+}));
+
+/**
+ * A signed-in session.
+ *
+ * The token is a random 32 bytes that exists only in the client's cookie or
+ * keychain; this row holds its SHA-256. Revoking is a row update, which is the
+ * whole reason sessions are in the database rather than a self-contained JWT —
+ * a stolen JWT cannot be taken back.
+ */
+export const sessions = pgTable("sessions", {
+  id:           uuid("id").primaryKey().defaultRandom(),
+  user_id:      uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  token_hash:   varchar("token_hash", { length: 64 }).notNull(),
+  user_agent:   varchar("user_agent", { length: 200 }),
+  created_at:   timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  last_seen_at: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  expires_at:   timestamp("expires_at", { withTimezone: true }).notNull(),
+  revoked_at:   timestamp("revoked_at", { withTimezone: true }),
+}, (t) => ({
+  token_key: uniqueIndex("sessions_token_hash_key").on(t.token_hash),
+  user_idx:  index("sessions_user_idx").on(t.user_id),
 }));
 
 export const profiles = pgTable("profiles", {

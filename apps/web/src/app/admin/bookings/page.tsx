@@ -6,7 +6,7 @@ export default async function AdminBookingsPage() {
   let rows: Record<string, any>[] = [];
   let error: string | null = null;
   try {
-    rows = await adminApi().admin.bookings();
+    rows = await (await adminApi()).admin.bookings();
   } catch (e) {
     error = e instanceof Error ? e.message : "Could not load bookings";
   }

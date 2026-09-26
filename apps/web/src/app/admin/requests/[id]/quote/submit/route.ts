@@ -31,7 +31,7 @@ export async function POST(
   }
 
   try {
-    await adminApi().admin.quote(id, {
+    await (await adminApi()).admin.quote(id, {
       line_items,
       chosen_window: {
         start: new Date(String(form.get("start"))).toISOString(),

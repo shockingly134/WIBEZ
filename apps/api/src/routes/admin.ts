@@ -69,6 +69,222 @@ adminRoutes.get("/queue", requireAuth, requireAdmin, async (c) => {
   return ok(c, rows);
 });
 
+/* ── people and groups ────────────────────────────────────────────────────── */
+
+/**
+ * Everybody, searchable.
+ *
+ * `requireAuth, requireAdmin` named on the route as well as on the router —
+ * rule 9. The listing deliberately shows no date of birth and no phone: an
+ * admin needs to know somebody is over 18, not when they were born.
+ */
+adminRoutes.get("/users", requireAuth, requireAdmin, async (c) => {
+  const q = (c.req.query("q") ?? "").trim();
+  const limit = Math.min(Number(c.req.query("limit") ?? 100) || 100, 500);
+
+  const rows = await sql`
+    SELECT u.id, u.display_name, u.email, u.avatar_url, u.role,
+           u.created_at, u.deleted_at,
+           coalesce(w.score, 60) AS wibez_score,
+           coalesce(w.attended_count, 0) AS attended_count,
+           coalesce(w.no_show_count, 0) AS no_show_count,
+           (SELECT count(*)::int FROM group_members m
+             WHERE m.user_id = u.id AND m.left_at IS NULL) AS group_count,
+           (SELECT count(*)::int FROM activity_requests r
+             WHERE r.created_by = u.id) AS request_count,
+           (SELECT count(*)::int FROM reports rep
+             WHERE rep.reported_user_id = u.id) AS reports_against,
+           (SELECT count(*)::int FROM reports rep
+             WHERE rep.reported_user_id = u.id AND rep.status IN ('open', 'investigating'))
+             AS open_reports
+    FROM users u
+    LEFT JOIN wibez_scores w ON w.user_id = u.id
+    WHERE ${q
+      ? sql`(u.display_name ILIKE ${"%" + q + "%"} OR u.email ILIKE ${"%" + q + "%"})`
+      : sql`TRUE`}
+    ORDER BY open_reports DESC, u.created_at DESC
+    LIMIT ${limit}`;
+  return ok(c, rows);
+});
+
+/**
+ * One person, whole.
+ *
+ * What they are in, what they have asked for, what they paid, who has reported
+ * them and who they have reported. This is the screen you open when a name
+ * comes up, so it answers the question in one request rather than five.
+ */
+adminRoutes.get("/users/:id", requireAuth, requireAdmin, async (c) => {
+  const id = c.req.param("id");
+
+  const [user] = await sql`
+    SELECT u.id, u.display_name, u.email, u.phone, u.avatar_url, u.role,
+           u.created_at, u.deleted_at,
+           coalesce(w.score, 60) AS wibez_score,
+           coalesce(w.attended_count, 0) AS attended_count,
+           coalesce(w.no_show_count, 0) AS no_show_count,
+           coalesce(w.conduct_flags, 0) AS conduct_flags,
+           coalesce(w.current_streak, 0) AS current_streak,
+           p.bio, p.neighbourhood, p.languages, p.interests
+    FROM users u
+    LEFT JOIN wibez_scores w ON w.user_id = u.id
+    LEFT JOIN profiles p ON p.user_id = u.id
+    WHERE u.id = ${id}::uuid`;
+  if (!user) throw notFound("user_not_found", "No such user");
+
+  const groups = await sql`
+    SELECT g.id, g.name, g.kind, g.neighbourhood, m.role, m.joined_at, m.left_at
+    FROM group_members m JOIN groups g ON g.id = m.group_id
+    WHERE m.user_id = ${id}::uuid
+    ORDER BY m.left_at NULLS FIRST, m.joined_at DESC`;
+
+  // What they asked for — created, and separately what they said yes to.
+  const requests = await sql`
+    SELECT r.id, r.title, r.activity_type, r.status, r.priority_score,
+           r.headcount_requested, r.headcount_confirmed, r.budget_per_head_cents,
+           r.created_at, r.queued_at, r.resolved_at,
+           g.name AS group_name,
+           (r.created_by = ${id}::uuid) AS they_created_it,
+           v.vote
+    FROM activity_requests r
+    JOIN groups g ON g.id = r.group_id
+    LEFT JOIN request_votes v ON v.request_id = r.id AND v.user_id = ${id}::uuid
+    WHERE r.created_by = ${id}::uuid OR v.user_id IS NOT NULL
+    ORDER BY r.created_at DESC
+    LIMIT 100`;
+
+  const attendance = await sql`
+    SELECT a.outcome, a.method, a.recorded_at, r.title, r.activity_type
+    FROM attendance a JOIN activity_requests r ON r.id = a.request_id
+    WHERE a.user_id = ${id}::uuid
+    ORDER BY a.recorded_at DESC LIMIT 50`;
+
+  const reportsAgainst = await sql`
+    SELECT rep.id, rep.reason, rep.detail, rep.status, rep.created_at, rep.resolved_at,
+           u.display_name AS reporter_name, g.name AS group_name
+    FROM reports rep
+    LEFT JOIN users u ON u.id = rep.reporter_id
+    LEFT JOIN groups g ON g.id = rep.group_id
+    WHERE rep.reported_user_id = ${id}::uuid
+    ORDER BY rep.created_at DESC`;
+
+  const reportsBy = await sql`
+    SELECT rep.id, rep.reason, rep.status, rep.created_at,
+           u.display_name AS reported_name
+    FROM reports rep
+    LEFT JOIN users u ON u.id = rep.reported_user_id
+    WHERE rep.reporter_id = ${id}::uuid
+    ORDER BY rep.created_at DESC`;
+
+  const payments = await sql`
+    SELECT p.id, p.amount_cents, p.status, p.kind, p.rail, p.reference,
+           p.created_at, p.captured_at, r.title
+    FROM payments p JOIN activity_requests r ON r.id = p.request_id
+    WHERE p.user_id = ${id}::uuid
+    ORDER BY p.created_at DESC LIMIT 50`;
+
+  // What they currently owe or are owed, per group.
+  const balances = await sql`
+    SELECT g.id AS group_id, g.name AS group_name, (
+      COALESCE((
+        SELECT SUM(es.amount_cents) FROM expenses e
+          JOIN expense_shares es ON es.expense_id = e.id
+         WHERE e.group_id = g.id AND e.voided_at IS NULL
+           AND e.collected_by = 'member' AND e.paid_by = ${id}::uuid
+      ), 0)
+      - COALESCE((
+        SELECT SUM(es.amount_cents) FROM expenses e
+          JOIN expense_shares es ON es.expense_id = e.id
+         WHERE e.group_id = g.id AND e.voided_at IS NULL
+           AND e.collected_by = 'member' AND es.user_id = ${id}::uuid
+      ), 0)
+      + COALESCE((
+        SELECT SUM(CASE WHEN s.from_user_id = ${id}::uuid THEN s.amount_cents
+                        WHEN s.to_user_id   = ${id}::uuid THEN -s.amount_cents
+                        ELSE 0 END)
+        FROM settlements s
+        WHERE s.group_id = g.id AND s.status IN ('claimed', 'confirmed')
+      ), 0)
+    )::int AS net_cents
+    FROM groups g
+    WHERE EXISTS (SELECT 1 FROM group_members m
+                   WHERE m.group_id = g.id AND m.user_id = ${id}::uuid)`;
+
+  return ok(c, {
+    user, groups, requests, attendance,
+    reports_against: reportsAgainst, reports_by: reportsBy,
+    payments,
+    balances: balances.filter((b) => b.net_cents !== 0),
+  });
+});
+
+/** Every group, with enough to tell a live one from a dead one. */
+adminRoutes.get("/groups", requireAuth, requireAdmin, async (c) => {
+  const q = (c.req.query("q") ?? "").trim();
+  const limit = Math.min(Number(c.req.query("limit") ?? 100) || 100, 500);
+
+  const rows = await sql`
+    SELECT g.id, g.name, g.kind, g.neighbourhood, g.created_at, g.archived_at,
+           g.first_meet_done, g.simplify_debts,
+           u.display_name AS created_by_name,
+           (SELECT count(*)::int FROM group_members m
+             WHERE m.group_id = g.id AND m.left_at IS NULL) AS member_count,
+           (SELECT count(*)::int FROM activity_requests r
+             WHERE r.group_id = g.id) AS request_count,
+           (SELECT count(*)::int FROM activity_requests r
+             WHERE r.group_id = g.id AND r.status = 'booked') AS booked_count,
+           (SELECT max(r.created_at) FROM activity_requests r
+             WHERE r.group_id = g.id) AS last_request_at,
+           EXISTS (
+             SELECT 1 FROM reports rep
+              JOIN group_members m2 ON m2.user_id = rep.reported_user_id
+             WHERE m2.group_id = g.id AND rep.status IN ('open', 'investigating')
+           ) AS has_open_report
+    FROM groups g
+    LEFT JOIN users u ON u.id = g.created_by
+    WHERE ${q ? sql`g.name ILIKE ${"%" + q + "%"}` : sql`TRUE`}
+    ORDER BY has_open_report DESC, last_request_at DESC NULLS LAST
+    LIMIT ${limit}`;
+  return ok(c, rows);
+});
+
+adminRoutes.get("/groups/:id", requireAuth, requireAdmin, async (c) => {
+  const id = c.req.param("id");
+
+  const [group] = await sql`
+    SELECT g.*, u.display_name AS created_by_name
+    FROM groups g LEFT JOIN users u ON u.id = g.created_by
+    WHERE g.id = ${id}::uuid`;
+  if (!group) throw notFound("group_not_found", "No such group");
+
+  const members = await sql`
+    SELECT u.id, u.display_name, u.avatar_url, m.role, m.joined_at, m.left_at,
+           coalesce(w.score, 60) AS wibez_score,
+           (SELECT count(*)::int FROM reports rep
+             WHERE rep.reported_user_id = u.id AND rep.status IN ('open', 'investigating'))
+             AS open_reports
+    FROM group_members m
+    JOIN users u ON u.id = m.user_id
+    LEFT JOIN wibez_scores w ON w.user_id = u.id
+    WHERE m.group_id = ${id}::uuid
+    ORDER BY m.left_at NULLS FIRST, m.joined_at`;
+
+  const requests = await sql`
+    SELECT id, title, activity_type, status, priority_score,
+           headcount_requested, headcount_confirmed, created_at, queued_at, resolved_at
+    FROM activity_requests WHERE group_id = ${id}::uuid
+    ORDER BY created_at DESC LIMIT 100`;
+
+  const expenses = await sql`
+    SELECT e.id, e.description, e.total_cents, e.collected_by, e.spent_at,
+           e.voided_at, u.display_name AS paid_by_name
+    FROM expenses e LEFT JOIN users u ON u.id = e.paid_by
+    WHERE e.group_id = ${id}::uuid
+    ORDER BY e.spent_at DESC LIMIT 50`;
+
+  return ok(c, { group, members, requests, expenses });
+});
+
 /** Counts per status, for the console's filter chips. */
 adminRoutes.get("/queue/summary", async (c) => {
   const rows = await sql`

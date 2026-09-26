@@ -35,7 +35,7 @@ export default async function RequestDetailPage({
 
   let d: Detail;
   try {
-    d = (await adminApi().admin.requestDetail(id)) as unknown as Detail;
+    d = (await (await adminApi()).admin.requestDetail(id)) as unknown as Detail;
   } catch (e) {
     return (
       <div className="p-8">

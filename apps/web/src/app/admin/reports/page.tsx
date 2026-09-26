@@ -9,7 +9,7 @@ export default async function AdminReportsPage() {
   let rows: Record<string, any>[] = [];
   let error: string | null = null;
   try {
-    rows = await adminApi().admin.reports();
+    rows = await (await adminApi()).admin.reports();
   } catch (e) {
     error = e instanceof Error ? e.message : "Could not load reports";
   }

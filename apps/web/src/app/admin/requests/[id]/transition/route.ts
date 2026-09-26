@@ -17,7 +17,7 @@ export async function POST(
 
   const back = new URL(`/admin/requests/${id}`, req.url);
   try {
-    await adminApi().admin.transition(id, to, reason ? String(reason) : undefined);
+    await (await adminApi()).admin.transition(id, to, reason ? String(reason) : undefined);
   } catch (e) {
     back.searchParams.set("error", e instanceof Error ? e.message : "Transition failed");
   }

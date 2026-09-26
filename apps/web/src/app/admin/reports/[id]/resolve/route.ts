@@ -12,7 +12,7 @@ export async function POST(
 
   const back = new URL("/admin/reports", req.url);
   try {
-    await adminApi().admin.resolveReport(id, status);
+    await (await adminApi()).admin.resolveReport(id, status);
   } catch (e) {
     back.searchParams.set("error", e instanceof Error ? e.message : "Could not update report");
   }

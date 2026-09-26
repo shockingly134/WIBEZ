@@ -32,6 +32,13 @@ export type ClientOptions = {
   /** Firebase ID token. A function, so a refreshed token is picked up. */
   getToken?: () => string | null | Promise<string | null>;
   /**
+   * An email-OTP session token. Sent as `Authorization: Session <token>`, a
+   * different scheme from the Firebase `Bearer` deliberately: the two are
+   * verified in completely different ways and silently trying one as the other
+   * is how an authentication bug hides.
+   */
+  getSessionToken?: () => string | null | Promise<string | null>;
+  /**
    * Dev account switcher. Only honoured when the API also has ALLOW_DEV_AUTH
    * set and is not running in production — see `apps/api/src/env.ts`.
    */
@@ -137,8 +144,10 @@ export function createClient(opts: ClientOptions) {
   async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
     const headers: Record<string, string> = { "content-type": "application/json" };
 
+    const session = await opts.getSessionToken?.();
     const token = await opts.getToken?.();
-    if (token) headers.authorization = `Bearer ${token}`;
+    if (session) headers.authorization = `Session ${session}`;
+    else if (token) headers.authorization = `Bearer ${token}`;
     else if (opts.devUserId) headers["x-dev-user-id"] = opts.devUserId;
 
     const res = await doFetch(`${base}${path}`, {
@@ -164,7 +173,14 @@ export function createClient(opts: ClientOptions) {
     health: () => request<{ status: string; timestamp: string }>("GET", "/health"),
 
     // ── identity ──────────────────────────────────────────────────────────
-    register: (body: RegisterUser) => request<PrivateUser>("POST", "/auth/register", body),
+    /**
+     * Two ways in. With a Firebase token the response is the user; with a
+     * signup ticket from `verifyCode` it also carries a session, because
+     * proving the same address twice in a row is ceremony, not security.
+     */
+    register: (body: RegisterUser & { signup_ticket?: string }) => request<
+      PrivateUser & { user?: PrivateUser; token?: string; expires_at?: string }
+    >("POST", "/auth/register", body),
     me: () => request<PrivateUser & { wibez_score: number | null }>("GET", "/auth/me"),
 
     // ── groups ────────────────────────────────────────────────────────────
@@ -382,6 +398,24 @@ export function createClient(opts: ClientOptions) {
       captured_at: string | null; payer_name: string;
     }[]>("GET", `/requests/${requestId}/payments`),
 
+    // ── signing in ────────────────────────────────────────────────────────
+    // Public: no identity is attached to either of these.
+    requestCode: (email: string) =>
+      request<{ sent: true; message: string }>("POST", "/auth/otp/request", { email }),
+    verifyCode: (email: string, code: string) => request<
+      | { registration_required: true; email: string; signup_ticket: string; message: string }
+      | {
+          registration_required: false; token: string; expires_at: string;
+          user: { id: string; display_name: string; avatar_url: string | null; role: string };
+        }
+    >("POST", "/auth/otp/verify", { email, code }),
+    logout: () => request<{ signed_out: true }>("POST", "/auth/logout"),
+    logoutEverywhere: () => request<{ revoked: number }>("POST", "/auth/logout-everywhere"),
+    sessions: () => request<{
+      id: string; user_agent: string | null;
+      created_at: string; last_seen_at: string; expires_at: string;
+    }[]>("GET", "/auth/sessions"),
+
     // ── the splitter ──────────────────────────────────────────────────────
     // The ledger is per group and never touches the membership list: somebody
     // who has left still appears, still owes, and the column still sums to zero.
@@ -487,7 +521,22 @@ export function createClient(opts: ClientOptions) {
         user_id: string; outcome: "attended" | "no_show" | "excused";
       }[]) => request<{ user_id: string; outcome: string; score: number }[]>(
         "POST", `/admin/requests/${id}/attendance`, { entries }),
-      cronTick: () => request<{
+      users: (q = "") => request<{
+        id: string; display_name: string; email: string | null; avatar_url: string | null;
+        role: string; created_at: string; deleted_at: string | null;
+        wibez_score: number; attended_count: number; no_show_count: number;
+        group_count: number; request_count: number;
+        reports_against: number; open_reports: number;
+      }[]>("GET", `/admin/users${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+      user: (id: string) => request<Record<string, any>>("GET", `/admin/users/${id}`),
+      groups: (q = "") => request<{
+        id: string; name: string; kind: string; neighbourhood: string | null;
+        created_at: string; archived_at: string | null; created_by_name: string | null;
+        member_count: number; request_count: number; booked_count: number;
+        last_request_at: string | null; has_open_report: boolean;
+      }[]>("GET", `/admin/groups${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+      group: (id: string) => request<Record<string, any>>("GET", `/admin/groups/${id}`),
+            cronTick: () => request<{
         quotes_expired: number; windows_expired: number; recomputed: number;
       }>("POST", "/admin/cron/tick"),
       payments: (status = "authorized") =>
