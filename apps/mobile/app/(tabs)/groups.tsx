@@ -11,6 +11,7 @@ import {
   Avatar, Button, Empty, ErrorNotice, FadeIn, ListSkeleton, Screen, Touchable,
 } from "@/components/ui";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
+import { Logo } from "@/components/logo";
 import { Lottie } from "@/components/lottie";
 import { inviteAnimation } from "@/animations";
 
@@ -206,13 +207,7 @@ export default function GroupsScreen() {
             <View style={styles.headerBlock}>
               <View style={styles.header}>
                 <View style={styles.titleRow}>
-                  <LinearGradient
-                    colors={[t.brand, t.brandDeep]}
-                    start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
-                    style={styles.mark}
-                  >
-                    <Ionicons name="chatbubble" size={15} color={t.onBrand} />
-                  </LinearGradient>
+                  <Logo size={30} />
                   <Text style={styles.title}>Chats</Text>
                 </View>
 
@@ -321,10 +316,6 @@ const useStylesSheet = makeStyles((t) => ({
 
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   titleRow: { flexDirection: "row", alignItems: "center", gap: space.sm },
-  mark: {
-    width: 30, height: 30, borderRadius: 9,
-    alignItems: "center", justifyContent: "center",
-  },
   title: { ...type.display, color: t.text },
   actions: { flexDirection: "row", gap: space.sm },
   action: {

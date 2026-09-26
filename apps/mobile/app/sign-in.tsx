@@ -4,6 +4,7 @@ import { router } from "expo-router";
 import { looksLikeCode, looksLikeEmail } from "@wibez/core";
 import { api, setSessionToken } from "@/lib/session";
 import { Button, Card, Screen } from "@/components/ui";
+import { Logo } from "@/components/logo";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 type Step = "email" | "code" | "register";
@@ -94,7 +95,7 @@ export default function SignInScreen() {
         style={styles.fill}
       >
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <Text style={styles.brand}>WIBEZ</Text>
+          <Logo size={56} style={styles.brand} />
 
           <Text style={styles.heading}>
             {step === "email" ? "Sign in"
@@ -169,7 +170,7 @@ export default function SignInScreen() {
 const useStylesSheet = makeStyles((t) => ({
   fill:      { flex: 1 },
   content:   { padding: space.xl, gap: space.sm, flexGrow: 1, justifyContent: "center" },
-  brand:     { ...type.label, color: t.muted, letterSpacing: 2, marginBottom: space.xl },
+  brand:     { marginBottom: space.xl },
   heading:   { ...type.title, color: t.text },
   sub:       { ...type.body, color: t.muted, marginBottom: space.lg, lineHeight: 22 },
   input:     { backgroundColor: t.surface, borderRadius: radius.md, padding: space.md,
