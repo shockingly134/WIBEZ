@@ -56,9 +56,19 @@ export default function NewExpenseScreen() {
     return Number(whole || 0) * 100 + Number(frac.padEnd(2, "0").slice(0, 2));
   }, [amount]);
 
-  const num = (userId: string) => Number(values[userId] ?? "") || 0;
+  /**
+   * The split depends on the *contents* of `participants` and `values`, not on
+   * their identity — both are rebuilt on every keystroke. These two keys make
+   * that dependency something the compiler can actually check, instead of an
+   * expression inside the dependency array that it has to take on trust.
+   */
+  const participantKey = participants.join(",");
+  const valuesKey = JSON.stringify(values);
 
   const split: SplitInput = useMemo(() => {
+    const num = (userId: string) => Number(values[userId] ?? "") || 0;
+    const participants = participantKey ? participantKey.split(",") : [];
+
     switch (mode) {
       case "exact":
         return { mode, amounts: participants.map((u) => ({
@@ -76,7 +86,8 @@ export default function NewExpenseScreen() {
       default:
         return { mode: "equal", participants };
     }
-  }, [mode, participants.join(","), JSON.stringify(values)]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, participantKey, valuesKey]);
 
   const preview = totalCents > 0 && participants.length > 0
     ? splitExpense({ total_cents: totalCents, input: split })

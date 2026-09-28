@@ -5,10 +5,10 @@ import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { money, relative } from "@/lib/format";
 import {
-  Avatar, Button, Card, Empty, ErrorNotice, ListSkeleton, Pill, Screen,
+  Avatar, Button, Card, Empty, ErrorNotice, ListSkeleton, Screen,
   SectionLabel, Touchable,
 } from "@/components/ui";
-import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
+import { makeStyles, space, type, useTheme } from "@/components/theme";
 
 /**
  * The money in a group.

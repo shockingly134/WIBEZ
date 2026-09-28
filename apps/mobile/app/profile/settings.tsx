@@ -2,12 +2,11 @@ import { useEffect, useState } from "react";
 import { Alert, Pressable, ScrollView, Switch, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
-import { api } from "@/lib/session";
+import { api , signOut } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { Button, Card, Loading, Screen } from "@/components/ui";
 import { makeStyles, radius, space, type, useTheme, type ThemeMode } from "@/components/theme";
 import { DevAccountSwitcher } from "@/components/dev-switcher";
-import { signOut } from "@/lib/session";
 
 export default function SettingsScreen() {
   const { t, mode, scheme, setMode } = useTheme();

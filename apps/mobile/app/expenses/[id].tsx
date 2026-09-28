@@ -6,7 +6,7 @@ import { money, sgDate } from "@/lib/format";
 import {
   Avatar, Button, Card, ErrorNotice, ListSkeleton, Pill, Screen, SectionLabel,
 } from "@/components/ui";
-import { makeStyles, space, type, useTheme } from "@/components/theme";
+import { makeStyles, space, type } from "@/components/theme";
 
 /**
  * One expense, and who owes what on it.

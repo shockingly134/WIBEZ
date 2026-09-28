@@ -7,8 +7,7 @@ import { Stack, router, useLocalSearchParams } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import {
-  EDIT_WINDOW_MINUTES, REACTIONS, dayLabel, groupMessages, withinEditWindow,
+import { REACTIONS, dayLabel, groupMessages, withinEditWindow,
   type ChatMessage,
 } from "@wibez/core";
 import { api } from "@/lib/session";
@@ -265,7 +264,6 @@ export default function ChatScreen() {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [reacting, setReacting] = useState<ChatMessage | null>(null);
   const [acting, setActing] = useState<ChatMessage | null>(null);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [editing, setEditing] = useState<ChatMessage | null>(null);

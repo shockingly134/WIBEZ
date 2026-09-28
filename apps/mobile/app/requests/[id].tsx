@@ -2,7 +2,7 @@ import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from "react
 import { router, useLocalSearchParams } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { REQUEST_STATUS_COPY, money, sgDate } from "@/lib/format";
@@ -42,7 +42,6 @@ export default function RequestScreen() {
   const r = data!;
   const votes = (r.votes ?? []) as Vote[];
   const quote = r.quote as Quote;
-  const myVote = votes.find((v) => v.user_id === (r as any).__me);
   const canVote = ["draft", "voting", "queued", "info_needed"].includes(r.status);
   const canSubmit = ["draft", "voting"].includes(r.status);
   /** Repeating is the most common thing a group does, so offer it where it ended. */

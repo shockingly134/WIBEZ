@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
 import { Alert, Pressable, ScrollView, Text, View } from "react-native";
 import { router } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { Button, Card, ErrorNotice, Loading, Screen } from "@/components/ui";
-import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
+import { makeStyles, space, type } from "@/components/theme";
 
 /**
  * The quiz. Six questions on a five-point scale.

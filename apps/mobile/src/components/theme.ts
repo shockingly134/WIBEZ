@@ -1,3 +1,8 @@
+import { createContext, createElement, useContext, useEffect, useMemo, useState } from "react";
+import type { ReactNode } from "react";
+import { StyleSheet, useColorScheme } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
 /**
  * The mobile app's visual language.
  *
@@ -10,6 +15,9 @@
  * scheme changes — a `StyleSheet.create` at module scope captures its colours
  * once at import and would keep them forever.
  */
+
+/* ── runtime ──────────────────────────────────────────────────────────────── */
+
 
 type Palette = Record<
   | "bg" | "surface" | "surfaceAlt" | "border"
@@ -163,13 +171,6 @@ export function initials(name: string): string {
     .join("")
     .toUpperCase();
 }
-
-/* ── runtime ──────────────────────────────────────────────────────────────── */
-
-import { createContext, createElement, useContext, useEffect, useMemo, useState } from "react";
-import type { ReactNode } from "react";
-import { StyleSheet, useColorScheme } from "react-native";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 
 const MODE_KEY = "wibez.theme_mode";
 

@@ -6,7 +6,7 @@ import QRCode from "react-native-qrcode-svg";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { money } from "@/lib/format";
-import { Button, Card, ErrorNotice, Loading, Screen, SectionLabel } from "@/components/ui";
+import { Button, Card, Loading, Screen, SectionLabel } from "@/components/ui";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 /**

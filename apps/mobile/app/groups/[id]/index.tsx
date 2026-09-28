@@ -9,7 +9,7 @@ import {
   Avatar, AvatarStack, Button, Card, ErrorNotice, Loading, Pill, Screen,
   SectionLabel, Touchable,
 } from "@/components/ui";
-import { avatarGradient, makeStyles, radius, space, type, useTheme } from "@/components/theme";
+import { avatarGradient, makeStyles, space, type, useTheme } from "@/components/theme";
 
 /**
  * What the group is told about each status. Deliberately plain: the host never

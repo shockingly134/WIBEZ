@@ -43,6 +43,18 @@ export type ClientOptions = {
    * set and is not running in production — see `apps/api/src/env.ts`.
    */
   devUserId?: string | null;
+  /**
+   * Called when the API says the caller is not authenticated.
+   *
+   * A session lasts a month and can be revoked at any time, so "expired" is a
+   * normal thing to happen mid-use rather than an error. Without this the app
+   * shows the same failure on every screen with a Retry button that can never
+   * work, because retrying an expired token fails identically forever.
+   *
+   * Not called for the sign-in endpoints themselves: a wrong code is a wrong
+   * code, not a lapsed session.
+   */
+  onUnauthorized?: () => void;
   fetch?: typeof globalThis.fetch;
 };
 
@@ -160,6 +172,13 @@ export function createClient(opts: ClientOptions) {
 
     const payload = (await res.json().catch(() => ({}))) as ApiEnvelope<T>;
     if (!res.ok || payload.error) {
+      const code = payload.error?.code;
+      // `unauthenticated` means the identity is gone. Every other 401 — a wrong
+      // one-time code, most of all — is the caller's answer being wrong, not
+      // their session being over.
+      if (res.status === 401 && code === "unauthenticated" && !path.startsWith("/auth/otp")) {
+        opts.onUnauthorized?.();
+      }
       throw new ApiClientError(
         res.status,
         payload.error?.code ?? "unknown_error",

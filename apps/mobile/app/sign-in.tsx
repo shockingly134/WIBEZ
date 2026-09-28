@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, Platform, ScrollView, Text, TextInput } from "react-native";
 import { router } from "expo-router";
 import { looksLikeCode, looksLikeEmail } from "@wibez/core";
 import { api, setSessionToken } from "@/lib/session";

@@ -13,7 +13,7 @@ import { relative, sgDate } from "@/lib/format";
 import {
   Avatar, Button, Card, Empty, ErrorNotice, FadeIn, ListSkeleton, Pill, Screen, Touchable,
 } from "@/components/ui";
-import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
+import { makeStyles, space, type, useTheme } from "@/components/theme";
 
 function PostCard({ post, onLike, index }: {
   post: FeedPost; onLike: () => void; index: number;

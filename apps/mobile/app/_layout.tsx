@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
-import { Stack } from "expo-router";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { Stack, router, useRootNavigationState, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { loadSession } from "@/lib/session";
+import { isSignedIn, loadSession, onSessionChange } from "@/lib/session";
 import { ThemeProvider, useTheme } from "@/components/theme";
 
 /**
@@ -22,8 +22,39 @@ export default function RootLayout() {
   );
 }
 
+/**
+ * Sends a signed-out visitor to the sign-in screen, from wherever they are.
+ *
+ * `app/index.tsx` only guards the very first route. Everything else — a deep
+ * link, a notification tap, a back gesture, or a session expiring while the app
+ * is open — lands on a screen that renders fine and then fails every request it
+ * makes. This watches the identity itself rather than any one entry point.
+ */
+function useAuthGate() {
+  const segments = useSegments();
+  // Navigating before the navigator has mounted is silently dropped, which
+  // leaves a signed-out visitor on a blank screen instead of at sign-in.
+  const navReady = useRootNavigationState()?.key;
+  // The session lives outside React because the API client reads it on every
+  // request; this subscribes so a sign-out or an expiry re-runs the check.
+  const signedIn = useSyncExternalStore(onSessionChange, isSignedIn, isSignedIn);
+
+  useEffect(() => {
+    if (!navReady) return;
+    const onSignIn = segments[0] === "sign-in";
+    if (!signedIn && !onSignIn) {
+      // replace, not push: there is nothing behind a screen you were bounced
+      // off, and a back gesture should not return to it.
+      router.replace("/sign-in");
+    } else if (signedIn && onSignIn) {
+      router.replace("/(tabs)/groups");
+    }
+  }, [signedIn, segments, navReady]);
+}
+
 function Navigation() {
   const { t, scheme } = useTheme();
+  useAuthGate();
 
   return (
     <>

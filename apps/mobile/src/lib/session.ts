@@ -38,15 +38,36 @@ export async function setSessionToken(token: string | null): Promise<void> {
   sessionTokenValue = token;
   if (token) await AsyncStorage.setItem(SESSION_KEY, token);
   else await AsyncStorage.removeItem(SESSION_KEY);
+  announce();
 }
 
 export const currentSessionToken = () => sessionTokenValue;
+
+/**
+ * Anything that needs to re-render when the identity changes.
+ *
+ * The session lives in module state rather than React state because the API
+ * client reads it on every request, long before any component mounts. This is
+ * the bridge back: the auth gate subscribes, so signing out — or a session
+ * expiring mid-use — moves the app to the sign-in screen instead of leaving it
+ * on a screen full of failed requests.
+ */
+type Listener = () => void;
+const listeners = new Set<Listener>();
+
+export function onSessionChange(fn: Listener): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+const announce = () => listeners.forEach((fn) => fn());
 
 export async function setDevUser(id: string | null): Promise<void> {
   if (!DEV_AUTH_ENABLED) return;
   devUserId = id;
   if (id) await AsyncStorage.setItem(DEV_USER_KEY, id);
   else await AsyncStorage.removeItem(DEV_USER_KEY);
+  announce();
 }
 
 export const currentDevUser = () => (DEV_AUTH_ENABLED ? devUserId : null);
@@ -62,6 +83,18 @@ export const api: WibezClient = createClient({
   getToken: () => firebaseToken,
   get devUserId() {
     return currentDevUser();
+  },
+  /**
+   * The API has told us this identity is finished — expired, revoked, or the
+   * account deleted. Drop it locally so the gate moves to sign-in rather than
+   * every screen showing the same unfixable error.
+   */
+  onUnauthorized: () => {
+    if (!sessionTokenValue && !currentDevUser()) return;
+    sessionTokenValue = null;
+    firebaseToken = null;
+    void AsyncStorage.removeItem(SESSION_KEY).catch(() => {});
+    announce();
   },
 } as Parameters<typeof createClient>[0]);
 
