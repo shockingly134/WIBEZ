@@ -5,7 +5,10 @@ import { DEV_AUTH_ENABLED, api, currentDevUser, setDevUser } from "@/lib/session
 import { Avatar, Card } from "./ui";
 import { makeStyles, space, type, useTheme } from "./theme";
 
-type SeededUser = { id: string; display_name: string; wibez_score: number };
+type SeededUser = {
+  id: string; display_name: string; email: string | null;
+  role: string; wibez_score: number; group_count: number;
+};
 
 /**
  * Dev-only account switcher — CLAUDE.md rule 11.
@@ -22,17 +25,11 @@ export function DevAccountSwitcher() {
 
   useEffect(() => {
     if (!DEV_AUTH_ENABLED) return;
-    // The seeded users are reachable through any authenticated call; the queue
-    // console's own listing is admin-only, so this uses the group it can see.
-    void api.listGroups()
-      .then(async (groups) => {
-        if (groups.length === 0) return;
-        const members = await api.listMembers(groups[0]!.id);
-        setUsers(members.map((m) => ({
-          id: m.user_id, display_name: m.display_name, wibez_score: m.wibez_score,
-        })));
-      })
-      .catch(() => undefined);
+    // Every seeded account, from the development-only listing. This used to
+    // read the members of whichever group you happened to be in, so it was
+    // empty for anybody in no groups — the admin, most obviously — and could
+    // never show somebody you had not already met.
+    void api.devUsers().then(setUsers).catch(() => undefined);
   }, []);
 
   if (!DEV_AUTH_ENABLED) return null;
@@ -41,7 +38,8 @@ export function DevAccountSwitcher() {
     <Card tone="amber" style={{ gap: space.md }}>
       <Text style={styles.title}>Dev: become someone else</Text>
       <Text style={styles.body}>
-        Development builds only. Never present in a release build.
+        Tap somebody to become them. Signs you out of your own session first.
+        Development builds only, never present in a release build.
       </Text>
       {users.map((u) => (
         <Pressable
@@ -55,17 +53,20 @@ export function DevAccountSwitcher() {
         >
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flex: 1 }}>
             <Avatar name={u.display_name} size={26} />
-            <Text style={[styles.rowText, current === u.id && { color: t.amber }]}>
-              {u.display_name}
-            </Text>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.rowText, current === u.id && { color: t.amber }]}>
+                {u.display_name}{u.role === "admin" ? " · admin" : ""}
+              </Text>
+              <Text style={styles.meta}>{u.email ?? "no email"}</Text>
+            </View>
           </View>
-          <Text style={styles.meta}>Wibez {u.wibez_score}</Text>
+          <Text style={styles.meta}>
+            {u.group_count} {u.group_count === 1 ? "group" : "groups"}
+          </Text>
         </Pressable>
       ))}
       {users.length === 0 && (
-        <Text style={styles.body}>
-          Run `pnpm db:seed` and set EXPO_PUBLIC_DEV_USER_ID to a seeded id.
-        </Text>
+        <Text style={styles.body}>No accounts yet — run `pnpm db:seed`.</Text>
       )}
     </Card>
   );

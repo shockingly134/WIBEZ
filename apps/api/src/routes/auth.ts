@@ -6,9 +6,9 @@ import {
   isAdult, looksLikeCode, looksLikeEmail, normaliseEmail,
 } from "@wibez/core";
 import { sql } from "../db";
-import { HttpError, badRequest, conflict, forbidden, ok, unauthorized } from "../http";
+import { HttpError, badRequest, conflict, forbidden, notFound, ok, unauthorized } from "../http";
 import { resolveFirebaseUid, requireAuth } from "../middleware/auth";
-import { isProduction } from "../env";
+import { devAuthAllowed, isProduction } from "../env";
 import { mailer, signInMail } from "../services/mailer";
 import {
   WRONG_CODE_MESSAGE, checkCode, createSession, issueCode, issueSignupTicket,
@@ -226,6 +226,35 @@ authRoutes.post("/register", async (c) => {
   }
 
   return ok(c, user, 201);
+});
+
+/**
+ * The seeded accounts, for the development account switcher — CLAUDE.md rule 11.
+ *
+ * Gated on `devAuthAllowed()`, which needs both the env flag and a
+ * non-production NODE_ENV, and answers 404 rather than 403 when it is off: a
+ * route that exists only in development should not advertise itself in a
+ * deployment. `apps/api/src/__tests__/dev-auth.test.ts` proves the gate.
+ *
+ * Unauthenticated on purpose — you use it to pick who to become, which is
+ * before you are anybody. That is only acceptable because it cannot exist
+ * outside development, and it returns no credential: `x-dev-user-id` is
+ * separately gated on the same flag.
+ */
+authRoutes.get("/dev/users", async (c) => {
+  if (!devAuthAllowed()) throw notFound("not_found", "No such route");
+
+  const rows = await sql`
+    SELECT u.id, u.display_name, u.email, u.role, u.avatar_url,
+           coalesce(w.score, 60) AS wibez_score,
+           (SELECT count(*)::int FROM group_members m
+             WHERE m.user_id = u.id AND m.left_at IS NULL) AS group_count
+    FROM users u
+    LEFT JOIN wibez_scores w ON w.user_id = u.id
+    WHERE u.deleted_at IS NULL
+    ORDER BY u.role DESC, group_count DESC, u.created_at
+    LIMIT 60`;
+  return ok(c, rows);
 });
 
 authRoutes.get("/me", requireAuth, async (c) => {

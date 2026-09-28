@@ -430,6 +430,11 @@ export function createClient(opts: ClientOptions) {
           user: { id: string; display_name: string; avatar_url: string | null; role: string };
         }
     >("POST", "/auth/otp/verify", { email, code }),
+    /** Development only — 404s unless the API has ALLOW_DEV_AUTH set. */
+    devUsers: () => request<{
+      id: string; display_name: string; email: string | null; role: string;
+      avatar_url: string | null; wibez_score: number; group_count: number;
+    }[]>("GET", "/auth/dev/users"),
     logout: () => request<{ signed_out: true }>("POST", "/auth/logout"),
     logoutEverywhere: () => request<{ revoked: number }>("POST", "/auth/logout-everywhere"),
     sessions: () => request<{

@@ -415,6 +415,39 @@ async function main() {
     ),
   )} ON CONFLICT DO NOTHING`;
 
+  /**
+   * Comments, because a feed with likes and no replies reads as a graveyard —
+   * and the post detail screen had nothing at all to show. Recaps get a reaction
+   * to something that happened; open events get the question people actually
+   * ask, which is whether there is still room.
+   */
+  const RECAP_REPLIES = [
+    "Was good, count me in next time.",
+    "Same slot next week?",
+    "Gutted I missed this one.",
+    "Best one so far.",
+    "Who is organising the next?",
+  ];
+  const EVENT_REPLIES = [
+    "Is there still space?",
+    "What time does it finish?",
+    "First time — is that alright?",
+    "Can I bring a friend?",
+    "Just joined, see you there.",
+  ];
+
+  const comments = posts.flatMap((p) =>
+    sample(members, randInt(0, 3)).map((m) => ({
+      post_id: p.id,
+      user_id: m.id,
+      body: rand(p.kind === "recap" ? RECAP_REPLIES : EVENT_REPLIES),
+      created_at: hoursFromNow(-randInt(1, 24 * 14)),
+    })),
+  );
+  if (comments.length > 0) {
+    await sql`INSERT INTO post_comments ${sql(comments)}`;
+  }
+
   const openEvents = posts.filter((p) => p.kind === "open_event");
   if (openEvents.length > 0) {
     await sql`INSERT INTO event_interests ${sql(
@@ -425,7 +458,7 @@ async function main() {
       ),
     )} ON CONFLICT DO NOTHING`;
   }
-  console.log(`  posts            ${posts.length} (${openEvents.length} open events)`);
+  console.log(`  posts            ${posts.length} (${openEvents.length} open events, ${comments.length} comments)`);
 
   // ── one open report, so /admin/reports and the `held` rule have a subject ──
   await sql`INSERT INTO reports ${sql({

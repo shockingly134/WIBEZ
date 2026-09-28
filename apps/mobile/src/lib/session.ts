@@ -67,6 +67,19 @@ export async function setDevUser(id: string | null): Promise<void> {
   devUserId = id;
   if (id) await AsyncStorage.setItem(DEV_USER_KEY, id);
   else await AsyncStorage.removeItem(DEV_USER_KEY);
+
+  /**
+   * Becoming somebody else means stopping being yourself.
+   *
+   * The API client sends a session token in preference to the dev header, so a
+   * live session outranked the switcher and picking a different person silently
+   * did nothing — you stayed who you were. The session belongs to the identity
+   * you are leaving, so it goes with it.
+   */
+  if (id && sessionTokenValue) {
+    sessionTokenValue = null;
+    await AsyncStorage.removeItem(SESSION_KEY).catch(() => {});
+  }
   announce();
 }
 
