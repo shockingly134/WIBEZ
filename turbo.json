@@ -10,6 +10,10 @@
         ".next/**",
         "!.next/cache/**",
         "dist/**"
+      ],
+      "env": [
+        "NEXT_PUBLIC_*",
+        "EXPO_PUBLIC_*"
       ]
     },
     "dev": {
@@ -32,7 +36,8 @@
       ],
       "outputs": [
         "coverage/**"
-      ]
+      ],
+      "cache": false
     },
     "db:generate": {
       "cache": false
@@ -47,5 +52,24 @@
       "cache": false,
       "persistent": false
     }
-  }
+  },
+  "globalEnv": [
+    "NODE_ENV",
+    "DATABASE_URL",
+    "ALLOW_DEV_AUTH",
+    "AUTH_SECRET",
+    "MATCHMAKING_ENABLED",
+    "ADMIN_DEV_USER_ID",
+    "FEED_DEV_USER_ID",
+    "CORS_ORIGINS",
+    "PAYNOW_UEN",
+    "PAYNOW_MOBILE",
+    "PAYNOW_NAME",
+    "RESEND_API_KEY",
+    "MAIL_FROM",
+    "PORT"
+  ],
+  "globalPassThroughEnv": [
+    "FIREBASE_*"
+  ]
 }

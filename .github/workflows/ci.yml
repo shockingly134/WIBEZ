@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # So a feature branch can be checked before there is a pull request to open.
+  workflow_dispatch:
 
 jobs:
   test:
@@ -47,6 +49,8 @@ jobs:
         run: pnpm db:migrate
 
       - run: pnpm typecheck
+
+      - run: pnpm lint
 
       - run: pnpm test
 

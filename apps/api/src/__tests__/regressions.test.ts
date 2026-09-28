@@ -235,10 +235,19 @@ describe("money records stay consistent", () => {
 
   it("a stale quote does not expire a request that has a live newer one", async () => {
     const id = await quoted();
-    await sql`UPDATE quotes SET expires_at = NOW() - interval '1 hour' WHERE request_id = ${id}`;
+
+    // The replacement is issued first, and only the superseded quote is aged.
+    // Doing it the other way round leaves a moment where the newest quote on
+    // the request is the expired one, and `/admin/cron/tick` is global — a tick
+    // from another test file landing in that gap expired the request and made
+    // this fail only when the whole suite ran.
     await post(admin, `/admin/requests/${id}/quote`, {
       line_items: [{ label: "New", qty: 1, unit_cents: 5000 }], chosen_window: WINDOW,
     });
+    await sql`
+      UPDATE quotes SET expires_at = NOW() - interval '1 hour'
+      WHERE request_id = ${id} AND status = 'superseded'`;
+
     await post(admin, "/admin/cron/tick");
     const [row] = await sql`SELECT status FROM activity_requests WHERE id = ${id}`;
     expect(row!.status).toBe("quoted");
