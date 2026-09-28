@@ -20,6 +20,9 @@ export default function LoginPage() {
   const [state, act, pending] = useActionState<LoginState, FormData>(
     async (prev, form) => {
       const step = String(form.get("step") ?? "email");
+      // Back to a blank address field, carrying nothing forward from the
+      // attempt that went to the wrong place.
+      if (step === "restart") return { step: "email" };
       if (step === "code") return submitCode(prev, form);
       if (step === "register") return completeRegistration(prev, form);
       return requestCode(prev, form);
@@ -42,7 +45,9 @@ export default function LoginPage() {
 
         <p className="text-sm text-neutral-400 mb-8 leading-relaxed">
           {state.step === "email" && "We'll email you a six-digit code. No password to forget."}
-          {state.step === "code" && (state.message ?? `Code sent to ${state.email}.`)}
+          {/* The address is shown, not just the generic confirmation: it is the
+              only way to notice you mistyped it. */}
+          {state.step === "code" && `Sent to ${state.email}. It expires in 10 minutes.`}
           {state.step === "register" && "We haven't seen that address before."}
         </p>
 
@@ -89,17 +94,33 @@ export default function LoginPage() {
           <Submit step={state.step} />
         </form>
 
-        {state.step === "code" && (
-          <form action={act} className="mt-4">
-            <input type="hidden" name="step" value="email" />
-            <input type="hidden" name="email" value={state.email ?? ""} />
-            <button
-              type="submit" disabled={pending}
-              className="text-sm text-neutral-400 hover:text-neutral-200 underline underline-offset-4"
-            >
-              Send another code
-            </button>
-          </form>
+        {/* Both steps past the first need a way out. Without it a typo in the
+            address was a dead end: the only control resent the code to the same
+            wrong place. */}
+        {state.step !== "email" && (
+          <div className="mt-4 flex gap-4">
+            {state.step === "code" && (
+              <form action={act}>
+                <input type="hidden" name="step" value="email" />
+                <input type="hidden" name="email" value={state.email ?? ""} />
+                <button
+                  type="submit" disabled={pending}
+                  className="text-sm text-neutral-400 hover:text-neutral-200 underline underline-offset-4"
+                >
+                  Send another code
+                </button>
+              </form>
+            )}
+            <form action={act}>
+              <input type="hidden" name="step" value="restart" />
+              <button
+                type="submit" disabled={pending}
+                className="text-sm text-neutral-400 hover:text-neutral-200 underline underline-offset-4"
+              >
+                Use a different email
+              </button>
+            </form>
+          </div>
         )}
       </div>
     </main>

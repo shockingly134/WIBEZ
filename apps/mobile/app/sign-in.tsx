@@ -33,6 +33,15 @@ export default function SignInScreen() {
   const fail = (e: unknown, fallback: string) =>
     setError(e instanceof Error ? e.message : fallback);
 
+  /** Back to the address, clearing what the last one produced. */
+  function changeEmail() {
+    setStep("email");
+    setCode("");
+    setTicket("");
+    setNote(null);
+    setError(null);
+  }
+
   async function sendCode() {
     if (!looksLikeEmail(email)) return setError("That does not look like an email address.");
     setBusy(true); setError(null);
@@ -104,7 +113,9 @@ export default function SignInScreen() {
           </Text>
           <Text style={styles.sub}>
             {step === "email" ? "We'll email you a six-digit code. No password to forget."
-              : step === "code" ? (note ?? `Code sent to ${email}.`)
+              // The address is shown, not just the generic confirmation: it is
+              // the only way to notice you mistyped it.
+              : step === "code" ? `Sent to ${email.trim()}. It expires in 10 minutes.`
               : "We haven't seen that address before."}
           </Text>
 
@@ -157,8 +168,15 @@ export default function SignInScreen() {
             disabled={busy}
           />
 
+          {/* Both steps past the first need a way out. Without it a typo in the
+              address was a dead end: the only button resent the code to the
+              same wrong place. */}
           {step === "code" && (
             <Button label="Send another code" variant="secondary" onPress={sendCode}
+                    disabled={busy} />
+          )}
+          {step !== "email" && (
+            <Button label="Use a different email" variant="ghost" onPress={changeEmail}
                     disabled={busy} />
           )}
         </ScrollView>
