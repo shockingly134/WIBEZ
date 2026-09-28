@@ -1,0 +1,103 @@
+import { z } from "zod";
+import { text } from "../text";
+
+/**
+ * The 13 queue states. Mirrors the `request_status` Postgres enum — the
+ * transition rules themselves live in `request_transitions`, not here.
+ */
+export const RequestStatusSchema = z.enum([
+  "draft", "voting", "queued", "under_review", "info_needed", "quoted",
+  "accepted", "booked", "declined", "expired", "self_serve", "cancelled", "held",
+]);
+
+export const RequestSourceSchema = z.enum(["host", "manual"]);
+
+export const PreferredWindowSchema = z.object({
+  start:      z.string().datetime({ offset: true }),
+  end:        z.string().datetime({ offset: true }),
+  preference: z.number().int().min(0).max(2).default(1),
+}).refine((w) => Date.parse(w.end) > Date.parse(w.start), {
+  message: "A window has to end after it starts",
+  path: ["end"],
+});
+
+export const ActivityRequestSchema = z.object({
+  id:                    z.string().uuid(),
+  group_id:              z.string().uuid(),
+  created_by:            z.string().uuid(),
+  source:                RequestSourceSchema,
+  activity_type:         text(50),
+  title:                 text(140),
+  description:           z.string().nullable(),
+  preferred_windows:     z.array(PreferredWindowSchema),
+  headcount_requested:   z.number().int().positive(),
+  headcount_confirmed:   z.number().int().nonnegative(),
+  /** integer cents, always */
+  budget_per_head_cents: z.number().int().nonnegative().nullable(),
+  venue_preference:      z.string().max(200).nullable(),
+  notes:                 z.string().nullable(),
+  needs_booking:         z.boolean(),
+  priority_score:        z.number().min(0).max(1),
+  status:                RequestStatusSchema,
+  admin_id:              z.string().uuid().nullable(),
+  decline_reason:        z.string().nullable(),
+  held_reason:           z.string().nullable(),
+  created_at:            z.string().datetime({ offset: true }),
+  queued_at:             z.string().datetime({ offset: true }).nullable(),
+  first_touched_at:      z.string().datetime({ offset: true }).nullable(),
+  resolved_at:           z.string().datetime({ offset: true }).nullable(),
+  updated_at:            z.string().datetime({ offset: true }),
+});
+
+/** What a client may send. Everything else is server-owned. */
+export const CreateActivityRequestSchema = ActivityRequestSchema.pick({
+  activity_type:         true,
+  title:                 true,
+  description:           true,
+  preferred_windows:     true,
+  headcount_requested:   true,
+  budget_per_head_cents: true,
+  venue_preference:      true,
+  notes:                 true,
+  needs_booking:         true,
+}).partial({
+  description:           true,
+  budget_per_head_cents: true,
+  venue_preference:      true,
+  notes:                 true,
+  needs_booking:         true,
+});
+
+/**
+ * What a client may change after the fact. Every field is optional, but an
+ * empty body is rejected rather than treated as a successful no-op — a PATCH
+ * that silently changes nothing reads as success to the caller.
+ *
+ * `needs_booking` is editable on purpose: a group realising it can organise
+ * something itself is the whole point of the `self_serve` branch, and the only
+ * honest way to say so is to change the request.
+ */
+export const UpdateActivityRequestSchema = CreateActivityRequestSchema
+  .partial()
+  .refine((b) => Object.keys(b).length > 0, {
+    message: "Nothing to update",
+  });
+
+export const VoteSchema = z.enum(["in", "out", "maybe"]);
+
+export const RequestVoteSchema = z.object({
+  request_id:   z.string().uuid(),
+  user_id:      z.string().uuid(),
+  vote:         VoteSchema,
+  window_prefs: z.array(z.number().int().nonnegative()),
+  voted_at:     z.string().datetime({ offset: true }),
+});
+
+export type ActivityRequest       = z.infer<typeof ActivityRequestSchema>;
+export type CreateActivityRequest = z.infer<typeof CreateActivityRequestSchema>;
+export type UpdateActivityRequest = z.infer<typeof UpdateActivityRequestSchema>;
+export type RequestStatus         = z.infer<typeof RequestStatusSchema>;
+export type RequestSource         = z.infer<typeof RequestSourceSchema>;
+export type PreferredWindow       = z.infer<typeof PreferredWindowSchema>;
+export type RequestVote           = z.infer<typeof RequestVoteSchema>;
+export type Vote                  = z.infer<typeof VoteSchema>;

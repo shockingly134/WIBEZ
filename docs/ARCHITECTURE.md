@@ -71,7 +71,7 @@ profiles         user_id pk, bio, neighbourhood, languages[],
 
 personality      user_id pk, quiz_version, traits jsonb, vector vector(16),
                  completed_at
-                 -- feeds matchmaking only. Optional until Phase 6.
+                 -- feeds matchmaking only. Unused until v0.2.
 
 verifications    user_id, kind ('phone'|'selfie'|'id'), status, verified_at
 
@@ -140,7 +140,7 @@ post_comments    id, post_id, user_id, body, created_at, deleted_at
 event_interests  post_id, user_id, status ('interested'|'joined'), created_at
                  -- an open_event post that fills becomes a group
 
--- ── MATCHING (Phase 6) ──────────────────────────────────────
+-- ── MATCHING (v0.2 — tables seeded in Sprint 0, unread until then) ──
 match_pool       user_id, activity_types[], neighbourhood, availability jsonb,
                  status ('waiting'|'matched'|'paused'), joined_at
 match_runs       id, ran_at, pool_size, groups_formed
@@ -240,7 +240,26 @@ Admin enters line items  ──►  totals computed in SQL, never by the model
 
 ## 7. Payments
 
-Unchanged from v1, and the constraint still holds: **PayNow cannot do authorisation holds** — it's a push transfer at ~1.3%. So deposits are **card pre-auths with `capture_method: 'manual'`** (free unless captured), and the activity payment plus the S$2 fee goes over **PayNow**. One member pays per request in v0.1; per-member splitting is deferred until you've seen whether one-payer is genuinely a problem.
+The constraint still holds: **PayNow cannot do authorisation holds** — it's a push transfer at ~1.3%. So deposits are **card pre-auths with `capture_method: 'manual'`** (free unless captured), and the activity payment plus the S$2 fee goes over **PayNow**.
+
+One member paying per request remains the **default**, because one payment is one line to find on a bank statement. The deferral this section used to record — *"per-member splitting is deferred until you've seen whether one-payer is genuinely a problem"* — is answered as of 2026-09-25, in two distinct ways that must not be conflated:
+
+| | Who holds the money | Reconciliation cost | Where |
+|---|---|---|---|
+| **One payer** (default) | WIBEZ | 1 statement line per request | `routes/payments.ts` |
+| **The ledger** | Nobody — members settle each other directly | none | `routes/expenses.ts` |
+| **Per-member collection** (opt-in) | WIBEZ | *n* statement lines per request | `POST /requests/:id/collect-per-member` |
+
+**The ledger is the important one.** WIBEZ takes no custody of member-to-member money, which keeps it clear of payment-services regulation and adds nothing to the admin's day. A group expense records who paid and who owes; members settle between themselves, optionally through a PayNow QR addressed to the payee's own account. Those QRs carry a `SPLIT-` reference so a peer transfer can never be mistaken for something WIBEZ received.
+
+**Per-member collection is the expensive one**, and the cost is exactly what this section warned about — six QRs are six reconciliations. It exists because a group with no obvious payer is worse off without it, not because the cost went away. Opt-in per request, never the default, and `GET /admin/payments/by-request` groups the rows so a missing one is visible.
+
+Two invariants hold the whole thing up:
+
+1. **Allocation** — the shares of an expense sum to the expense total, exactly. Enforced by a deferred constraint trigger (migration 0009, error `P0010`) as well as by `packages/core/src/split.ts`.
+2. **Ledger zero-sum** — within a group, every balance sums to zero. Not a constraint — that would need a whole-group sum on every write — but a consequence of invariant 1, one payer per expense, and a settlement being a single two-party row. Proved as a property, and watched by a drift check on the 15-minute cron.
+
+Expenses are **immutable** once written; a correction supersedes (error `P0011`), the same rule receipts follow. Settlements deliberately carry **no `expense_id`** — they settle balances, so correcting an expense can never orphan a payment and nobody can over-settle one bill. A claimed settlement moves the balance before it is confirmed, rendered as a claim, because somebody who has paid should not read as a debtor while they wait for a friend to open the app.
 
 ## 8. Multi-user development
 
@@ -258,7 +277,7 @@ You asked to be able to spin up as many users as you like. Build it properly so 
 2. **Money is integer cents.** Always.
 3. **Timestamps `timestamptz`, stored UTC, rendered `Asia/Singapore`.**
 4. **Only `apps/api` touches Postgres.**
-5. **Request status transitions go through one service** — `apps/api/src/services/request-queue.ts` — as a guarded state machine. Illegal transitions throw. Test the table of legal moves.
+5. **Postgres owns the request state machine.** The legal-transition table and the role checks live in the `transition_request()` plpgsql function; the `booking_request_status_guard` trigger raises on any status write that does not come through it. `apps/api/src/services/request-queue.ts` is a thin typed wrapper — it calls the function and maps `P0001`–`P0005` to API error codes, and holds no rules of its own. Accept the tradeoffs: every rule change is a migration, and transition tests require a live `DATABASE_URL` in CI. Test the full table of legal moves.
 6. **`priority.ts` is pure and tested.** No DB access inside it.
 7. **Receipts are immutable once issued.** A correction is a new receipt referencing the old one.
 8. **Soft-delete users and posts.**

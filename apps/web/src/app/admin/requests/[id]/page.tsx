@@ -1,22 +1,251 @@
-interface Props {
-  params: Promise<{ id: string }>;
+import { adminApi, formatCentsSGD, sgTime } from "@/lib/api";
+
+export const dynamic = "force-dynamic";
+
+type Member = {
+  id: string; display_name: string; role: string; wibez_score: number;
+  attended_count: number; no_show_count: number; vote: string | null;
+};
+type Detail = {
+  request: Record<string, any>;
+  members: Member[];
+  quotes: Record<string, any>[];
+  open_reports: Record<string, any>[];
+  venues: { id: string; name: string; address: string; bookable: boolean }[];
+  actions: { to_status: string; actor_scope: string; note: string | null }[];
+};
+
+const VOTE_STYLE: Record<string, string> = {
+  in: "text-emerald-400", out: "text-neutral-600", maybe: "text-amber-400",
+};
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex justify-between py-2 border-b border-neutral-800/60 text-sm">
+      <span className="text-neutral-500">{label}</span>
+      <span className="text-right">{children}</span>
+    </div>
+  );
 }
 
-export default async function RequestDetailPage({ params }: Props) {
+export default async function RequestDetailPage({
+  params,
+}: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+
+  let d: Detail;
+  try {
+    d = (await (await adminApi()).admin.requestDetail(id)) as unknown as Detail;
+  } catch (e) {
+    return (
+      <div className="p-8">
+        <a href="/admin" className="text-neutral-400 text-sm mb-6 block">← Queue</a>
+        <p className="text-red-300">{e instanceof Error ? e.message : "Could not load request"}</p>
+      </div>
+    );
+  }
+
+  const r = d.request;
+  const windows = (r.preferred_windows ?? []) as { start: string; end: string }[];
+  const confirmed = d.members.filter((m) => m.vote === "in").length;
+  const commitment = r.headcount_requested > 0 ? confirmed / r.headcount_requested : 0;
+  const bookableVenues = d.venues.filter((v) => v.bookable);
+  const latest = d.quotes[0];
+
+  /* The viability checklist — the same facts priority.ts scores, spelled out so
+     a decision takes seconds rather than a re-read of the whole page. */
+  const checklist = [
+    { ok: bookableVenues.length > 0,
+      label: `${bookableVenues.length} bookable venue${bookableVenues.length === 1 ? "" : "s"} for ${r.activity_type}` },
+    { ok: commitment >= 0.5,
+      label: `${confirmed}/${r.headcount_requested} confirmed (${Math.round(commitment * 100)}%)` },
+    { ok: windows.length > 0 && Date.parse(windows[0]!.start) - Date.now() > 24 * 3_600_000,
+      label: "Earliest window more than 24h away" },
+    { ok: d.open_reports.length === 0,
+      label: d.open_reports.length === 0 ? "No open reports" : `${d.open_reports.length} open report(s)` },
+    { ok: r.budget_per_head_cents !== null,
+      label: r.budget_per_head_cents === null
+        ? "No budget ceiling given" : `Budget ${formatCentsSGD(r.budget_per_head_cents)}/head` },
+  ];
+
   return (
-    <div className="p-8 max-w-3xl">
-      <a href="/admin" className="text-neutral-400 text-sm mb-6 block">← Queue</a>
-      <h1 className="text-2xl font-bold mb-1">Request {id}</h1>
-      <p className="text-neutral-400 text-sm mb-8">Group · members · extracted summary</p>
-      <div className="flex gap-3">
-        <a href={`/admin/requests/${id}/quote`}
-           className="bg-brand-primary text-white font-semibold px-5 py-2 rounded-lg text-sm">
-          Quote
-        </a>
-        <button className="bg-neutral-800 text-white px-5 py-2 rounded-lg text-sm">Decline</button>
-        <button className="bg-neutral-800 text-white px-5 py-2 rounded-lg text-sm">Ask for info</button>
-        <button className="bg-neutral-800 text-white px-5 py-2 rounded-lg text-sm">Hold</button>
+    <div className="p-8 max-w-5xl">
+      <a href="/admin" className="text-neutral-400 text-sm mb-5 block hover:text-neutral-200">← Queue</a>
+
+      <div className="flex items-start justify-between mb-6">
+        <div>
+          <h1 className="text-2xl font-bold">{r.title}</h1>
+          <p className="text-neutral-400 text-sm mt-1">
+            {r.group_name}{r.neighbourhood && ` · ${r.neighbourhood}`} · {r.activity_type}
+            {r.source === "host" && (
+              <span className="ml-2 text-xs px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300">
+                submitted by the host
+              </span>
+            )}
+          </p>
+        </div>
+        <div className="text-right">
+          <p className="text-xs text-neutral-500 uppercase tracking-wide">Priority</p>
+          <p className="text-2xl font-mono text-brand-primary">
+            {Number(r.priority_score).toFixed(3)}
+          </p>
+        </div>
+      </div>
+
+      {d.open_reports.length > 0 && (
+        <div className="mb-6 rounded-lg border border-red-900/50 bg-red-950/30 p-4">
+          <p className="text-red-300 text-sm font-medium">
+            {d.open_reports.length} unresolved report involving this group.
+          </p>
+          <p className="text-neutral-400 text-sm mt-1">
+            Hold this request until triage is done. Safety before throughput.
+          </p>
+        </div>
+      )}
+
+      <div className="grid grid-cols-3 gap-6">
+        <div className="col-span-2 space-y-6">
+          <section>
+            <h2 className="text-sm font-semibold text-neutral-400 uppercase tracking-wide mb-2">
+              What they asked for
+            </h2>
+            {r.description && <p className="text-sm text-neutral-300 mb-3">{r.description}</p>}
+            <Row label="Headcount">{r.headcount_confirmed}/{r.headcount_requested} confirmed</Row>
+            <Row label="Budget ceiling">
+              {r.budget_per_head_cents === null ? "—" : `${formatCentsSGD(r.budget_per_head_cents)}/head`}
+            </Row>
+            <Row label="Venue preference">{r.venue_preference ?? "—"}</Row>
+            <Row label="Needs booking">{r.needs_booking ? "Yes" : "No — self-serve"}</Row>
+            <Row label="Queued">{r.queued_at ? sgTime(r.queued_at) : "not yet"}</Row>
+            {r.notes && <Row label="Notes">{r.notes}</Row>}
+          </section>
+
+          <section>
+            <h2 className="text-sm font-semibold text-neutral-400 uppercase tracking-wide mb-2">
+              Requested windows
+            </h2>
+            <div className="space-y-1.5">
+              {windows.length === 0
+                ? <p className="text-sm text-neutral-500">None proposed yet.</p>
+                : windows.map((w, i) => (
+                  <div key={i} className="flex items-center gap-3 text-sm">
+                    <span className="text-xs text-neutral-600 font-mono w-6">{i + 1}</span>
+                    <span>{sgTime(w.start, { weekday: "short" })}</span>
+                    <span className="text-neutral-600">to</span>
+                    <span className="text-neutral-400">
+                      {sgTime(w.end, { day: undefined, month: undefined, weekday: undefined })}
+                    </span>
+                  </div>
+                ))}
+            </div>
+          </section>
+
+          <section>
+            <h2 className="text-sm font-semibold text-neutral-400 uppercase tracking-wide mb-2">
+              Members and how they voted
+            </h2>
+            <table className="w-full text-sm">
+              <tbody className="divide-y divide-neutral-800/60">
+                {d.members.map((m) => (
+                  <tr key={m.id}>
+                    <td className="py-2">{m.display_name}
+                      {m.role !== "member" && (
+                        <span className="ml-2 text-xs text-neutral-500">{m.role}</span>
+                      )}
+                    </td>
+                    <td className="py-2 text-neutral-400 tabular-nums">
+                      meter {m.wibez_score}
+                      <span className="text-neutral-600 text-xs ml-2">
+                        {m.attended_count} shown · {m.no_show_count} missed
+                      </span>
+                    </td>
+                    <td className={`py-2 text-right ${VOTE_STYLE[m.vote ?? ""] ?? "text-neutral-600"}`}>
+                      {m.vote ?? "no vote"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+
+          {latest && (
+            <section>
+              <h2 className="text-sm font-semibold text-neutral-400 uppercase tracking-wide mb-2">
+                Latest quote
+              </h2>
+              <Row label="Venue total">{formatCentsSGD(latest.venue_total_cents)}</Row>
+              <Row label="WIBEZ fee">{formatCentsSGD(latest.platform_fee_cents)}</Row>
+              <Row label="Total">{formatCentsSGD(latest.total_cents)}</Row>
+              <Row label="Per head">{formatCentsSGD(latest.per_head_cents)}</Row>
+              <Row label="Expires">{sgTime(latest.expires_at)}</Row>
+              <Row label="Status">{latest.status}</Row>
+            </section>
+          )}
+        </div>
+
+        <div className="space-y-6">
+          <section className="rounded-lg border border-neutral-800 p-4">
+            <h2 className="text-sm font-semibold mb-3">Viability</h2>
+            <ul className="space-y-2 text-sm">
+              {checklist.map((c, i) => (
+                <li key={i} className="flex gap-2">
+                  <span className={c.ok ? "text-emerald-400" : "text-amber-400"}>
+                    {c.ok ? "✓" : "!"}
+                  </span>
+                  <span className={c.ok ? "text-neutral-300" : "text-amber-200/90"}>{c.label}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          <section className="rounded-lg border border-neutral-800 p-4">
+            <h2 className="text-sm font-semibold mb-1">Actions</h2>
+            <p className="text-xs text-neutral-500 mb-3">
+              From <span className="font-mono">{r.status}</span>. Postgres decides what is legal.
+            </p>
+            <div className="flex flex-col gap-2">
+              {r.status === "under_review" && (
+                <a href={`/admin/requests/${id}/quote`}
+                   className="bg-brand-primary text-white font-semibold px-4 py-2 rounded-lg text-sm text-center">
+                  Quote
+                </a>
+              )}
+              {d.actions.filter((a) => a.to_status !== "quoted").map((a) => (
+                <form key={a.to_status} action={`/admin/requests/${id}/transition`} method="post">
+                  <input type="hidden" name="to" value={a.to_status} />
+                  <button type="submit"
+                          className="w-full bg-neutral-800 hover:bg-neutral-700 transition
+                                     text-white px-4 py-2 rounded-lg text-sm text-left">
+                    {a.to_status.replace(/_/g, " ")}
+                    {a.note && <span className="block text-xs text-neutral-500">{a.note}</span>}
+                  </button>
+                </form>
+              ))}
+              {d.actions.length === 0 && (
+                <p className="text-sm text-neutral-500">Terminal — nothing left to do here.</p>
+              )}
+            </div>
+          </section>
+
+          <section className="rounded-lg border border-neutral-800 p-4">
+            <h2 className="text-sm font-semibold mb-3">Venues</h2>
+            {d.venues.length === 0 ? (
+              <p className="text-sm text-neutral-500">
+                None on file for {r.activity_type}. This is one you have not booked before.
+              </p>
+            ) : (
+              <ul className="space-y-2 text-sm">
+                {d.venues.map((v) => (
+                  <li key={v.id}>
+                    <span className={v.bookable ? "" : "text-neutral-500"}>{v.name}</span>
+                    {v.bookable && <span className="ml-2 text-xs text-emerald-400">bookable</span>}
+                    <span className="block text-xs text-neutral-600">{v.address}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
       </div>
     </div>
   );

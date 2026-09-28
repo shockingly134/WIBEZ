@@ -2,14 +2,28 @@
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     "outDir": "./dist",
-    "rootDir": "./src",
-    "types": ["node"],
+    "types": [
+      "node"
+    ],
     "paths": {
-      "@wibez/core": ["../../packages/core/src/index.ts"],
-      "@wibez/db": ["../../packages/db/src/index.ts"],
-      "@wibez/ui": ["../../packages/ui/src/index.ts"],
-      "@wibez/ai": ["../../packages/ai/src/index.ts"]
+      "@wibez/core": [
+        "../../packages/core/src/index.ts"
+      ],
+      "@wibez/db": [
+        "../../packages/db/src/index.ts"
+      ],
+      "@wibez/ui": [
+        "../../packages/ui/src/index.ts"
+      ],
+      "@wibez/ai": [
+        "../../packages/ai/src/index.ts"
+      ],
+      "@wibez/core/node": [
+        "../../packages/core/src/node.ts"
+      ]
     }
   },
-  "include": ["src"]
+  "include": [
+    "src"
+  ]
 }

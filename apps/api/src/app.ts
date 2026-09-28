@@ -1,0 +1,87 @@
+import { Hono } from "hono";
+import { logger } from "hono/logger";
+import { cors } from "hono/cors";
+import { HttpError, fail } from "./http";
+import { isProduction } from "./env";
+import { authRoutes } from "./routes/auth";
+import { groupRoutes } from "./routes/groups";
+import { inviteRoutes } from "./routes/invites";
+import { requestRoutes } from "./routes/requests";
+import { adminRoutes } from "./routes/admin";
+import { safetyRoutes } from "./routes/safety";
+import { profileRoutes } from "./routes/profile";
+import { feedRoutes } from "./routes/feed";
+import { chatRoutes } from "./routes/chat";
+import { searchRoutes } from "./routes/search";
+import { matchingRoutes } from "./routes/matching";
+import { paymentRoutes } from "./routes/payments";
+import { expenseRoutes } from "./routes/expenses";
+
+export function createApp() {
+  const app = new Hono();
+  app.use(logger());
+
+  /**
+   * Browser clients need this: the Expo app running on web and, later, any
+   * browser-side call from the console. The server-rendered Next pages do not,
+   * which is why it was not needed until now.
+   *
+   * `CORS_ORIGINS` is a comma-separated allowlist. Development falls back to
+   * the local Expo and Next ports; production must set it explicitly rather
+   * than inherit a wildcard.
+   */
+  const allowed = (process.env.CORS_ORIGINS ?? "")
+    .split(",").map((o) => o.trim()).filter(Boolean);
+  const devOrigins = [
+    "http://localhost:3000", "http://localhost:8081", "http://localhost:19006",
+  ];
+  app.use("*", cors({
+    origin: (origin) => {
+      const list = allowed.length > 0 ? allowed : (isProduction() ? [] : devOrigins);
+      return list.includes(origin) ? origin : null;
+    },
+    allowHeaders: ["content-type", "authorization", "x-dev-user-id"],
+    allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    credentials: true,
+  }));
+
+  app.get("/health", (c) =>
+    c.json({ data: { status: "ok", timestamp: new Date().toISOString() } }));
+
+  app.route("/auth", authRoutes);
+  app.route("/groups", groupRoutes);
+  app.route("/invites", inviteRoutes);
+  app.route("/", requestRoutes);
+  app.route("/", safetyRoutes);
+  app.route("/", profileRoutes);
+  app.route("/", feedRoutes);
+  app.route("/", chatRoutes);
+  app.route("/", searchRoutes);
+  app.route("/", matchingRoutes);
+  app.route("/", paymentRoutes);
+  app.route("/", expenseRoutes);
+  app.route("/admin", adminRoutes);
+
+  /** Every thrown HttpError becomes `{ error: { code, message } }`. */
+  app.onError((err, c) => {
+    if (err instanceof HttpError) return fail(c, err);
+
+    /**
+     * A malformed id in a path reaches Postgres as `not-a-uuid::uuid` and comes
+     * back as 22P02. That is the caller's mistake, not ours, so it must not
+     * read as a server error — and it must not put a driver message in the
+     * response either.
+     */
+    const code = (err as { code?: string })?.code;
+    if (code === "22P02") {
+      return fail(c, new HttpError(400, "invalid_id", "That is not a valid id"));
+    }
+
+    console.error(err);
+    return fail(c, new HttpError(500, "internal_error", "Something went wrong"));
+  });
+
+  app.notFound((c) => fail(c, new HttpError(404, "not_found", "No such route")));
+
+  return app;
+}

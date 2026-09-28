@@ -1,0 +1,27 @@
+-- 0011_drizzle_baseline.sql
+--
+-- A deliberate no-op that repairs `pnpm db:generate`.
+--
+-- Migrations 0001 through 0010 were written by hand, because most of what they
+-- do — plpgsql functions, constraint triggers, RLS policies, CHECK constraints —
+-- is not expressible in the Drizzle schema and cannot be generated. They were
+-- appended to `meta/_journal.json` without the matching snapshot files, so
+-- Drizzle's picture of the database stayed frozen at 0000.
+--
+-- The effect was that `db:generate` diffed the live schema against a
+-- ten-migrations-stale snapshot and emitted the entire schema again: 319 lines
+-- of CREATE TABLE for tables that already exist, which then failed to apply
+-- with `42710 duplicate_object`. Since CLAUDE.md tells you to run `db:generate`
+-- for a new migration, anyone following the documented workflow hit it.
+--
+-- This migration carries no statements. Its snapshot is the point: it records
+-- the true current schema, so the next `db:generate` diffs against reality and
+-- emits only what actually changed.
+--
+-- What Drizzle still cannot see, and what therefore stays hand-written:
+--   * transition_request() and the queue guard trigger      (0001)
+--   * the expense allocation and immutability triggers      (0009)
+--   * every CHECK constraint, and the partial unique indexes
+-- Generating a migration will never touch those. Changing them is still a
+-- hand-written file, and that is deliberate — CLAUDE.md rule 5.
+SELECT 1;

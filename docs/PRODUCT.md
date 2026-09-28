@@ -1,7 +1,8 @@
 # WIBEZ — Product Definition
 
-**Version 2.0 · 24 Aug 2026 · Owner: Shananth**
+**Version 2.1 · 25 Aug 2026 · Owner: Shananth**
 *v2 replaces the slot-marketplace model with the group + request-queue model.*
+*v2.1 changes no scope — only the schedule. Build moved to full-time; see the 5-sprint plan in `ROADMAP.md`.*
 
 ---
 
@@ -119,8 +120,12 @@ The invite-link path is much lower risk — those people already know each other
 ### ✅ v0.1 — the closed beta
 Groups + invite links · group chat · per-group AI host · structured requests · priority queue · admin console · quotes · AI-generated e-receipts · payments · Wibez meter · profiles and settings · feed (read + post) · report and block.
 
+Built in this order, which is also the dependency order: **groups + chat → queue + admin console → AI host → quotes/payments/receipts → feed + Wibez meter → safety + ship.** Sprint detail in `ROADMAP.md`, day detail in `DAILY_TASKS.md`.
+
 ### ⏸️ Deferred to v0.2+
-Matchmaking (weeks 13–16 — needs users and the safety layer first) · in-app games · stories · annual giveaway · board-game delivery · overseas trips · birthday planning · membership tiers · Singpass · gym and venue partnerships · agentic auto-booking · expansion beyond Singapore.
+**Matchmaking — now fully out of v0.1.** It needs a user base and the complete safety layer, and none of the §10 success metrics depend on it. The safety work it requires (report, block, 24h triage, mandatory phone verification, server-side 18+) still ships inside v0.1, in Sprint 6 — so v0.2 can open the matched path without a safety scramble.
+
+Also deferred: in-app games · stories · annual giveaway · board-game delivery · overseas trips · birthday planning · membership tiers · Singpass · gym and venue partnerships · agentic auto-booking · expansion beyond Singapore.
 
 ### ❌ Cut
 Nightlife as a launch vertical. The last line of the original concept doc.

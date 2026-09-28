@@ -1,0 +1,124 @@
+import { describe, it, expect, vi } from "vitest";
+import { ApiClientError, createClient } from "../client";
+
+/**
+ * The client's identity handling.
+ *
+ * A session lasts a month and can be revoked at any time, so an identity going
+ * stale mid-use is ordinary rather than exceptional. Before `onUnauthorized`
+ * existed the app had no idea it had happened: every screen kept its dead token,
+ * showed the same failure, and offered a Retry button that could never work
+ * because retrying an expired token fails identically forever.
+ */
+
+/** A fetch that answers with one canned response. */
+function stubFetch(status: number, body: unknown) {
+  return vi.fn(async () => ({
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  })) as unknown as typeof globalThis.fetch;
+}
+
+const unauthenticated = { error: { code: "unauthenticated", message: "Your session has expired." } };
+
+describe("onUnauthorized", () => {
+  it("fires when the API says the identity is gone", async () => {
+    const onUnauthorized = vi.fn();
+    const api = createClient({
+      baseUrl: "http://test", fetch: stubFetch(401, unauthenticated),
+      getSessionToken: () => "stale", onUnauthorized,
+    });
+
+    await expect(api.me()).rejects.toBeInstanceOf(ApiClientError);
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays quiet for a wrong sign-in code", async () => {
+    // Also a 401, and emphatically not a lapsed session — signing the caller
+    // out here would wipe the session of somebody who simply mistyped.
+    const onUnauthorized = vi.fn();
+    const api = createClient({
+      baseUrl: "http://test",
+      fetch: stubFetch(401, { error: { code: "unauthenticated", message: "That code is wrong" } }),
+      onUnauthorized,
+    });
+
+    await expect(api.verifyCode("ray@example.com", "000000")).rejects.toThrow();
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it("stays quiet for a 403", async () => {
+    // Being forbidden is not being unknown: a member hitting an admin route
+    // should stay signed in.
+    const onUnauthorized = vi.fn();
+    const api = createClient({
+      baseUrl: "http://test",
+      fetch: stubFetch(403, { error: { code: "admin_required", message: "Admin access required" } }),
+      getSessionToken: () => "live", onUnauthorized,
+    });
+
+    await expect(api.me()).rejects.toThrow();
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it("stays quiet when the server simply breaks", async () => {
+    const onUnauthorized = vi.fn();
+    const api = createClient({
+      baseUrl: "http://test",
+      fetch: stubFetch(500, { error: { code: "internal_error", message: "Something went wrong" } }),
+      getSessionToken: () => "live", onUnauthorized,
+    });
+
+    await expect(api.me()).rejects.toThrow();
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+});
+
+describe("which credential goes on the wire", () => {
+  const captured = () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const fetch = vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return { ok: true, status: 200, json: async () => ({ data: {} }) };
+    }) as unknown as typeof globalThis.fetch;
+    return { fetch, calls };
+  };
+
+  const authHeader = (init: RequestInit) =>
+    (init.headers as Record<string, string>).authorization;
+
+  it("sends a session token under its own scheme, not Bearer", async () => {
+    // Firebase tokens and session tokens are verified in completely different
+    // ways; sending one under the other's scheme is how an auth bug hides.
+    const { fetch, calls } = captured();
+    await createClient({ baseUrl: "http://test", fetch, getSessionToken: () => "sess" }).me();
+    expect(authHeader(calls[0]!.init)).toBe("Session sess");
+  });
+
+  it("prefers a session over a Firebase token", async () => {
+    const { fetch, calls } = captured();
+    await createClient({
+      baseUrl: "http://test", fetch,
+      getSessionToken: () => "sess", getToken: () => "firebase",
+    }).me();
+    expect(authHeader(calls[0]!.init)).toBe("Session sess");
+  });
+
+  it("falls back to the dev header only when there is no real identity", async () => {
+    const { fetch, calls } = captured();
+    await createClient({ baseUrl: "http://test", fetch, devUserId: "dev-id" }).me();
+    const headers = calls[0]!.init.headers as Record<string, string>;
+    expect(headers["x-dev-user-id"]).toBe("dev-id");
+    expect(headers.authorization).toBeUndefined();
+  });
+
+  it("never sends the dev header once somebody is really signed in", async () => {
+    const { fetch, calls } = captured();
+    await createClient({
+      baseUrl: "http://test", fetch, getSessionToken: () => "sess", devUserId: "dev-id",
+    }).me();
+    const headers = calls[0]!.init.headers as Record<string, string>;
+    expect(headers["x-dev-user-id"]).toBeUndefined();
+  });
+});

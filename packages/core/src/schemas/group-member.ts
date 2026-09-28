@@ -6,7 +6,7 @@ export const GroupMemberSchema = z.object({
   group_id:    z.string().uuid(),
   user_id:     z.string().uuid(),
   role:        MemberRoleSchema,
-  verified_18: z.boolean(),
+  notifications_muted: z.boolean(),
   joined_at:   z.string().datetime({ offset: true }),
   left_at:     z.string().datetime({ offset: true }).nullable(),
 });

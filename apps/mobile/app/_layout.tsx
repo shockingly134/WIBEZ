@@ -1,57 +1,102 @@
-import { Tabs } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { Stack, router, useRootNavigationState, useSegments } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { isSignedIn, loadSession, onSessionChange } from "@/lib/session";
+import { ThemeProvider, useTheme } from "@/components/theme";
 
-export default function TabLayout() {
+/**
+ * Root stack. The tab bar lives in `app/(tabs)/_layout.tsx` — keeping Tabs at
+ * the root would turn every detail screen into a tab.
+ */
+export default function RootLayout() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => { void loadSession().finally(() => setReady(true)); }, []);
+  if (!ready) return null;
+
+  // The provider has to sit above anything that reads a colour, which is every
+  // screen — so it wraps the navigator rather than living inside it.
   return (
-    <Tabs
-      initialRouteName="(tabs)/groups"
-      screenOptions={{
-        tabBarActiveTintColor:   "#FF4D6D",
-        tabBarInactiveTintColor: "#6C757D",
-        tabBarStyle:   { backgroundColor: "#000000", borderTopColor: "#1a1a1a" },
-        headerStyle:   { backgroundColor: "#000000" },
-        headerTintColor: "#FFFFFF",
-      }}
-    >
-      <Tabs.Screen
-        name="(tabs)/groups"
-        options={{
-          title: "Groups",
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="people-outline" size={size} color={color} />
-          ),
+    <ThemeProvider>
+      <Navigation />
+    </ThemeProvider>
+  );
+}
+
+/**
+ * Sends a signed-out visitor to the sign-in screen, from wherever they are.
+ *
+ * `app/index.tsx` only guards the very first route. Everything else — a deep
+ * link, a notification tap, a back gesture, or a session expiring while the app
+ * is open — lands on a screen that renders fine and then fails every request it
+ * makes. This watches the identity itself rather than any one entry point.
+ */
+function useAuthGate() {
+  const segments = useSegments();
+  // Navigating before the navigator has mounted is silently dropped, which
+  // leaves a signed-out visitor on a blank screen instead of at sign-in.
+  const navReady = useRootNavigationState()?.key;
+  // The session lives outside React because the API client reads it on every
+  // request; this subscribes so a sign-out or an expiry re-runs the check.
+  const signedIn = useSyncExternalStore(onSessionChange, isSignedIn, isSignedIn);
+
+  useEffect(() => {
+    if (!navReady) return;
+    const onSignIn = segments[0] === "sign-in";
+    if (!signedIn && !onSignIn) {
+      // replace, not push: there is nothing behind a screen you were bounced
+      // off, and a back gesture should not return to it.
+      router.replace("/sign-in");
+    } else if (signedIn && onSignIn) {
+      router.replace("/(tabs)/groups");
+    }
+  }, [signedIn, segments, navReady]);
+}
+
+function Navigation() {
+  const { t, scheme } = useTheme();
+  useAuthGate();
+
+  return (
+    <>
+      {/* Follows the palette: dark icons on a light bar, and the reverse. */}
+      <StatusBar style={scheme === "dark" ? "light" : "dark"} />
+      <Stack
+        screenOptions={{
+          headerStyle: { backgroundColor: t.bg },
+          headerTitleStyle: { fontWeight: "700" },
+          headerTintColor: t.text,
+          contentStyle: { backgroundColor: t.bg },
+          headerShadowVisible: false,
         }}
-      />
-      <Tabs.Screen
-        name="(tabs)/feed"
-        options={{
-          title: "Feed",
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="newspaper-outline" size={size} color={color} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="(tabs)/discover"
-        options={{
-          title: "Discover",
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="compass-outline" size={size} color={color} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="(tabs)/profile"
-        options={{
-          title: "Profile",
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="person-outline" size={size} color={color} />
-          ),
-        }}
-      />
-      {/* Hide legacy redirects from the tab bar */}
-      <Tabs.Screen name="(tabs)/chats"  options={{ href: null }} />
-      <Tabs.Screen name="(tabs)/slots"  options={{ href: null }} />
-    </Tabs>
+      >
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        {/* No header and no back: there is nowhere to go until you are in. */}
+        <Stack.Screen name="sign-in" options={{ headerShown: false, gestureEnabled: false }} />
+        <Stack.Screen name="groups/new" options={{ title: "New group", presentation: "modal" }} />
+        <Stack.Screen name="groups/[id]/index" options={{ title: "" }} />
+        <Stack.Screen
+          name="groups/[id]/chat"
+          options={{ title: "", headerBackTitle: "Back" }}
+        />
+        <Stack.Screen name="groups/[id]/members" options={{ title: "Members" }} />
+        <Stack.Screen name="groups/[id]/plan" options={{ title: "Plan something" }} />
+        <Stack.Screen name="groups/[id]/settings" options={{ title: "Group settings" }} />
+        <Stack.Screen name="groups/[id]/money" options={{ title: "Money" }} />
+        <Stack.Screen
+          name="groups/[id]/expenses/new"
+          options={{ title: "Add an expense", presentation: "modal" }}
+        />
+        <Stack.Screen name="expenses/[id]" options={{ title: "" }} />
+        <Stack.Screen name="settle/[groupId]/[userId]" options={{ title: "Settle up" }} />
+        <Stack.Screen name="requests/[id]" options={{ title: "" }} />
+        <Stack.Screen name="requests/pay" options={{ title: "Pay" }} />
+        <Stack.Screen name="feed/[postId]" options={{ title: "" }} />
+        <Stack.Screen name="feed/new" options={{ title: "New post", presentation: "modal" }} />
+        <Stack.Screen name="matching/quiz" options={{ title: "Quiz" }} />
+        <Stack.Screen name="matching/pool" options={{ title: "Meet new people" }} />
+        <Stack.Screen name="profile/edit" options={{ title: "Edit profile" }} />
+        <Stack.Screen name="profile/settings" options={{ title: "Settings" }} />
+      </Stack>
+    </>
   );
 }
