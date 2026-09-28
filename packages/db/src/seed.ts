@@ -12,11 +12,11 @@
  */
 
 import postgres from "postgres";
-import { loadRootEnv } from "@wibez/core/node";
+import { requireRootEnv } from "@wibez/core/node";
 import { recomputeAllRequests } from "./priority-store";
 import { recomputeAllWibez } from "./wibez-store";
 
-loadRootEnv();
+requireRootEnv("DATABASE_URL");
 
 const DATABASE_URL = process.env.DATABASE_URL;
 if (!DATABASE_URL) {

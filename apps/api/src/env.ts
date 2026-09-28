@@ -1,12 +1,14 @@
 import { devAuthAllowed as allowed } from "@wibez/core";
-import { loadRootEnv } from "@wibez/core/node";
+import { loadRootEnv, requireRootEnv } from "@wibez/core/node";
 
 loadRootEnv();
 
 function required(name: string): string {
   const v = process.env[name];
-  if (!v) throw new Error(`${name} is required`);
-  return v;
+  // Says which file is missing and how to make one, rather than naming a
+  // variable and leaving you to work out where it was supposed to come from.
+  if (!v) requireRootEnv(name);
+  return process.env[name]!;
 }
 
 export const env = {

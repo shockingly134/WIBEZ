@@ -60,16 +60,33 @@ packages/ai   The per-group AI host: prompts, tools, agent loop, evals
 
 ```bash
 pnpm install
-pnpm dev                     # all apps
-pnpm dev --filter=api
-pnpm db:generate             # new Drizzle migration
+cp .env.example .env         # REQUIRED — .env is gitignored, a clone has none
 pnpm db:migrate
 pnpm db:seed --users=50      # many users for multi-user testing
-pnpm db:reset
+pnpm dev                     # all apps: api 3001, web 3000, mobile 8081
+```
+
+Day to day:
+
+```bash
+pnpm dev --filter=api
+pnpm db:generate             # new Drizzle migration
+pnpm db:reset                # drop, migrate, seed — refuses a non-local database
 pnpm test                    # vitest, includes packages/ai evals
 pnpm typecheck
 pnpm lint
 ```
+
+`.env` needs a real `DATABASE_URL` before anything touches the database. Every
+tool that needs one now says so by name and points at `.env.example`; they used
+to fail in their own vocabulary — drizzle-kit said `url: undefined`, which names
+neither the variable nor the file.
+
+**Migrations 0001 onward are hand-written.** Triggers, plpgsql functions, RLS
+policies and CHECK constraints are not expressible in the Drizzle schema, so
+`db:generate` cannot produce them and never will. It is still the right command
+for an ordinary column or table — `0011_drizzle_baseline` exists so that it
+diffs against reality rather than re-emitting the whole schema.
 
 ## Conventions
 

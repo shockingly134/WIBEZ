@@ -1,10 +1,11 @@
 import { defineConfig } from "drizzle-kit";
-import { loadRootEnv } from "@wibez/core/node";
+import { requireRootEnv } from "@wibez/core/node";
 
-// `pnpm db:seed` reads the repo-root .env; `pnpm db:migrate` used to not, so it
-// failed with "Please provide required params for Postgres driver" on a machine
-// where everything else worked.
-loadRootEnv();
+// Without this, a checkout with no .env fails as
+// "Please provide required params for Postgres driver: [x] url: undefined",
+// which names neither the variable nor the file and sends you reading the
+// database config instead of creating the file that is missing.
+requireRootEnv("DATABASE_URL");
 
 export default defineConfig({
   schema: "./src/schema.ts",
