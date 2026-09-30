@@ -16,6 +16,7 @@ Updated by the daily 8pm task. One line per day: what got done, what's blocked.
 | 9 | 2026-08-27 | Lottie | Three hand-authored scenes with structural tests, behind a platform-split wrapper. 424 tests |  Firestore, FCM, payments and the AI host still need external accounts |
 | 10 | 2026-08-27 | Matchmaking | Quiz, pool, batched runs, group formation, and every PRODUCT §8 gate enforced in code behind a flag that is off by default. 482 tests | Firestore, FCM, payments and the AI host still need external accounts |
 | 11 | 2026-09-14 | PayNow, chat parity, deeper matching | Real PayNow QR generated locally, replies/edit/delete/pin/mentions/typing in chat, a ten-question quiz and match explanations. 557 tests | Bank reconciliation, Firestore, FCM and the AI host still need external accounts |
+| 12 | 2026-09-29 | Gate check before the beta | Audited Sprint 3 against source rather than this log: the AI host is still a three-line stub, so every Sprint 3 deliverable is NOT STARTED and the §5 host invariant is unenforceable. Six invariants audited — four pass, two are vacuous because the code they govern does not exist. Fixed the one real failure: the PayNow screen told the group "the booking is going ahead" on a captured payment, which is a promise before there is a booking. 765 tests | The AI host needs `ANTHROPIC_API_KEY`; receipts cannot be issued until it exists |
 
 ---
 
@@ -30,8 +31,16 @@ Updated by the daily 8pm task. One line per day: what got done, what's blocked.
 | `apps/mobile` | Light palette · home as a chat list · **full-featured chat** · feed · search · edit profile · streaks · Lottie · quiz and pool · **PayNow QR screen** |
 | `packages/ai` | Still a version const — needs `ANTHROPIC_API_KEY` |
 
-**Test counts:** core 150 · db 32 · api 348 · mobile 27 = **557**. `pnpm typecheck`
-7/7, `pnpm build` clean.
+**Test counts:** core 208 · db 54 · api 463 · mobile 43 = **768**. `pnpm typecheck`
+7/7, `pnpm lint` and `pnpm build` clean.
+
+**Sprint 3 has not been started.** `packages/ai` is a version constant and an
+`export *`. No agent loop, no tool set, no prompt, no evals. Two consequences
+worth stating plainly, because this log previously implied otherwise: the host
+invariant in ARCHITECTURE §5 governs code that does not exist, and receipts
+cannot be issued at all — `packages/core/src/receipt.ts` holds a tested
+verbatim-match gate that nothing calls, and there is no `INSERT INTO receipts`
+anywhere outside the seed.
 
 **Payments are real but not automatic.** The QR is a complete EMVCo payload that
 any bank app will pay. Confirmation is a person matching the reference against a

@@ -24,6 +24,9 @@ export default function PayScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const paynow = useApi(() => api.paynow(id!), [id]);
   const payments = useApi(() => api.paymentsFor(id!), [id]);
+  // Money arriving is not a booking. The request is the only thing that knows
+  // whether one exists, so the screen asks it rather than inferring.
+  const plan = useApi(() => api.getRequest(id!), [id]);
   const [busy, setBusy] = useState(false);
 
   if (paynow.loading && !paynow.data) return <Screen><Loading /></Screen>;
@@ -33,6 +36,7 @@ export default function PayScreen() {
 
   const d = paynow.data!;
   const confirmed = (payments.data ?? []).some((p) => p.status === "captured");
+  const booked = plan.data?.status === "booked";
   const claimed = (payments.data ?? []).some((p) => p.status === "authorized");
 
   async function markPaid() {
@@ -55,8 +59,15 @@ export default function PayScreen() {
             <Ionicons name="checkmark" size={34} color={t.onBrand} />
           </View>
           <Text style={styles.heading}>Paid</Text>
+          {/* Only the booking itself can say the booking is happening.
+              A captured payment means the money arrived and nothing more —
+              the request can still be declined after this — so until the
+              status is actually `booked`, the screen says what it knows.
+              CLAUDE.md rule 7: never promise a booking before there is one. */}
           <Text style={styles.sub}>
-            We&apos;ve matched it against the account. The booking is going ahead.
+            {booked
+              ? "We’ve matched it against the account, and the booking is confirmed."
+              : "We’ve matched it against the account. We’ll confirm the booking here as soon as the venue does."}
           </Text>
           <Button label="Back to the plan" variant="secondary"
                   onPress={() => router.replace(`/requests/${id}`)} />
