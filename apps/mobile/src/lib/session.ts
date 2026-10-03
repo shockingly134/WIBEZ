@@ -103,10 +103,17 @@ export const api: WibezClient = createClient({
    * every screen showing the same unfixable error.
    */
   onUnauthorized: () => {
-    if (!sessionTokenValue && !currentDevUser()) return;
+    if (!sessionTokenValue && !firebaseToken && !currentDevUser()) return;
     sessionTokenValue = null;
     firebaseToken = null;
+    // The saved dev user too. It is an identity like any other, and it goes
+    // stale the same way — a reseed or `db:reset` deletes the account it names.
+    // Leaving it meant the gate still counted you as signed in, so a dead id
+    // produced "No account for this identity" on every screen with a Try again
+    // button that could never work, and no road back to sign-in.
+    devUserId = null;
     void AsyncStorage.removeItem(SESSION_KEY).catch(() => {});
+    void AsyncStorage.removeItem(DEV_USER_KEY).catch(() => {});
     announce();
   },
 } as Parameters<typeof createClient>[0]);

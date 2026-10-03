@@ -34,6 +34,23 @@ describe("onUnauthorized", () => {
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
 
+  it("fires for an identity whose account no longer exists", async () => {
+    // What a saved dev user produces after a reseed or `db:reset`: the id is
+    // well-formed and the API simply has no such account. Same code as an
+    // expired session, so the same handler has to clear it — and it has to clear
+    // the dev user as well as the session, or the app keeps counting you as
+    // signed in and strands you on a Try again button.
+    const onUnauthorized = vi.fn();
+    const api = createClient({
+      baseUrl: "http://test",
+      fetch: stubFetch(401, { error: { code: "unauthenticated", message: "No account for this identity" } }),
+      devUserId: "gone", onUnauthorized,
+    });
+
+    await expect(api.listGroups()).rejects.toThrow("No account for this identity");
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
   it("stays quiet for a wrong sign-in code", async () => {
     // Also a 401, and emphatically not a lapsed session — signing the caller
     // out here would wipe the session of somebody who simply mistyped.
