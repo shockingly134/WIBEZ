@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, Text, TextInput } from "react-native";
 import { router } from "expo-router";
 import { looksLikeCode, looksLikeEmail } from "@wibez/core";
-import { api, setSessionToken } from "@/lib/session";
+import { DEV_AUTH_ENABLED, api, setDevUser, setSessionToken } from "@/lib/session";
 import { Button, Card, Screen } from "@/components/ui";
 import { LogoAnimation } from "@/components/logo";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
@@ -26,7 +26,18 @@ export default function SignInScreen() {
   const [name, setName] = useState("");
   const [dob, setDob] = useState("");
   const [ticket, setTicket] = useState("");
-  const [note, setNote] = useState<string | null>(null);
+  const [devUsers, setDevUsers] = useState<
+    { id: string; display_name: string; email: string | null; role: string }[]
+  >([]);
+
+  // Development only — needs both __DEV__ and the env flag, and the API answers
+  // 404 for the listing otherwise. The one-time code is printed to the API's own
+  // log, which is not somewhere everybody running this is looking: signing in
+  // for the first time was impossible without already knowing that.
+  useEffect(() => {
+    if (!DEV_AUTH_ENABLED) return;
+    void api.devUsers().then(setDevUsers).catch(() => undefined);
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -38,7 +49,6 @@ export default function SignInScreen() {
     setStep("email");
     setCode("");
     setTicket("");
-    setNote(null);
     setError(null);
   }
 
@@ -46,8 +56,7 @@ export default function SignInScreen() {
     if (!looksLikeEmail(email)) return setError("That does not look like an email address.");
     setBusy(true); setError(null);
     try {
-      const r = await api.requestCode(email.trim());
-      setNote(r.message);
+      await api.requestCode(email.trim());
       setStep("code");
     } catch (e) {
       fail(e, "Could not send that code.");
@@ -63,7 +72,6 @@ export default function SignInScreen() {
       const r = await api.verifyCode(email.trim(), code.trim());
       if (r.registration_required) {
         setTicket(r.signup_ticket);
-        setNote(r.message);
         setStep("register");
         return;
       }
@@ -171,6 +179,24 @@ export default function SignInScreen() {
           {/* Both steps past the first need a way out. Without it a typo in the
               address was a dead end: the only button resent the code to the
               same wrong place. */}
+          {/* Skips the code entirely. Absent in a release build, which has
+              neither __DEV__ nor a dev API to ask. */}
+          {step === "email" && devUsers.length > 0 && (
+            <>
+              <Text style={styles.devTitle}>Development: sign in as</Text>
+              {devUsers.slice(0, 8).map((u) => (
+                <Button
+                  key={u.id}
+                  label={`${u.display_name}${u.role === "admin" ? " · admin" : ""}`}
+                  variant="secondary"
+                  onPress={async () => {
+                    await setDevUser(u.id);
+                    router.replace("/(tabs)/groups");
+                  }}
+                />
+              ))}
+            </>
+          )}
           {step === "code" && (
             <Button label="Send another code" variant="secondary" onPress={sendCode}
                     disabled={busy} />
@@ -196,4 +222,5 @@ const useStylesSheet = makeStyles((t) => ({
   codeInput: { ...type.heading, textAlign: "center", letterSpacing: 8 },
   fine:      { ...type.micro, color: t.muted, paddingHorizontal: space.xs },
   error:     { ...type.small, color: t.text },
+  devTitle:  { ...type.label, color: t.amber, marginTop: space.lg },
 }));
