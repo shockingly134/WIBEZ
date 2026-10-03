@@ -15,6 +15,15 @@ export const env = {
   get NODE_ENV() {
     return process.env.NODE_ENV ?? "development";
   },
+  /**
+   * 3001, unless something deliberately says otherwise.
+   *
+   * `PORT` is deliberately NOT in turbo's `globalEnv`: tools that launch a dev
+   * server set it for their own server, and when it reached this task the API
+   * bound to 3000 and took the port Next needed, which then failed to start
+   * with EADDRINUSE. A deployment sets it on the process directly, where turbo
+   * is not involved.
+   */
   PORT: Number(process.env.PORT ?? 3001),
   get DATABASE_URL() {
     return required("DATABASE_URL");
