@@ -142,6 +142,9 @@ importers:
       '@types/react':
         specifier: ~18.3.12
         version: 18.3.31
+      babel-preset-expo:
+        specifier: 13.2.5
+        version: 13.2.5(@babel/core@7.29.7)
       eslint:
         specifier: ^9
         version: 9.39.5(jiti@1.21.7)
