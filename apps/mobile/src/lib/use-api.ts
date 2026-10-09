@@ -1,29 +1,23 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useFocusEffect } from "expo-router";
+import { onSessionChange } from "./session";
 
-/**
- * Minimal data-fetching hook. Deliberately not a cache library — the app has
- * few screens and adding one before there is a reason to is how a codebase
- * grows a dependency nobody can remove later.
- */
+/** Refetch on navigation focus and identity changes. Ignore responses from an old
+ * route/account, and clear previous account data before displaying new results. */
 export function useApi<T>(fetcher: () => Promise<T>, deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-
+  const [identity, setIdentity] = useState(0);
+  const generation = useRef(0);
+  useEffect(() => onSessionChange(() => { generation.current++; setData(null); setIdentity(v => v + 1); }), []);
   const run = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      setData(await fetcher());
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong");
-    } finally {
-      setLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-
-  useEffect(() => { void run(); }, [run]);
-
+    const current = ++generation.current;
+    setLoading(true); setError(null);
+    try { const value = await fetcher(); if (current === generation.current) setData(value); }
+    catch (e) { if (current === generation.current) setError(e instanceof Error ? e.message : "Something went wrong"); }
+    finally { if (current === generation.current) setLoading(false); }
+  }, [...deps, identity]);
+  useFocusEffect(useCallback(() => { void run(); return () => { generation.current++; }; }, [run]));
   return { data, error, loading, reload: run };
 }

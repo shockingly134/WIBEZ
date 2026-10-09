@@ -56,7 +56,7 @@ function PostCard({ post, onLike, index }: {
     }, 310);
   }
   const spotsLeft = isEvent && post.capacity !== null
-    ? Math.max(0, post.capacity - post.interest_count)
+    ? Math.max(0, post.capacity - post.interest_count - 1)
     : null;
 
   return (

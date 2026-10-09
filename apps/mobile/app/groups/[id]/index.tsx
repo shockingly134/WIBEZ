@@ -2,6 +2,8 @@ import { Alert, RefreshControl, ScrollView, Share, Text, View } from "react-nati
 import { router, useLocalSearchParams } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
+import { notify } from "@/lib/dialog";
+import { inviteLink } from "@/lib/invite-link";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { REQUEST_STATUS_COPY, money, sgDate } from "@/lib/format";
@@ -80,10 +82,10 @@ export default function GroupDetailScreen() {
     try {
       const invite = await api.createInvite(id!, {});
       await Share.share({
-        message: `Join ${g.name} on WIBEZ: https://wibez.app/join/${invite.token}`,
+        message: `Join ${g.name} on WIBEZ: ${inviteLink(invite.token)}`,
       });
     } catch (e) {
-      Alert.alert("Couldn't make a link", e instanceof Error ? e.message : "Try again");
+      notify("Couldn't make a link", e instanceof Error ? e.message : "Try again");
     }
   }
 
@@ -120,11 +122,11 @@ export default function GroupDetailScreen() {
           <View style={styles.actions}>
             <Action icon="chatbubble-ellipses" label="Chat"
                     onPress={() => router.push(`/groups/${id}/chat`)} />
-            <Action icon="sparkles" label="Plan"
-                    onPress={() => router.push(`/groups/${id}/plan`)} />
+            {!g.archived_at && <Action icon="sparkles" label="Plan"
+                    onPress={() => router.push(`/groups/${id}/plan`)} />}
             <Action icon="wallet" label="Money"
                     onPress={() => router.push(`/groups/${id}/money`)} />
-            <Action icon="person-add" label="Invite" onPress={shareInvite} />
+            {!g.archived_at && (g.my_role === "owner" || g.my_role === "admin") && <Action icon="person-add" label="Invite" onPress={shareInvite} />}
             <Action icon="options" label="Settings"
                     onPress={() => router.push(`/groups/${id}/settings`)} />
           </View>
@@ -178,7 +180,7 @@ export default function GroupDetailScreen() {
                 Start something. If it needs booking we&apos;ll handle it; if it doesn&apos;t,
                 we&apos;ll help you settle a time and get out of the way.
               </Text>
-              <Button label="Plan something" onPress={() => router.push(`/groups/${id}/plan`)} />
+              {!g.archived_at && <Button label="Plan something" onPress={() => router.push(`/groups/${id}/plan`)} />}
             </Card>
           )}
 
@@ -214,7 +216,7 @@ const useStylesSheet = makeStyles((t) => ({
   title: { ...type.display, color: t.text, marginTop: space.md },
   sub: { ...type.small, color: t.dim, marginTop: 4 },
 
-  actions: { flexDirection: "row", gap: space.xl, marginTop: space.xl },
+  actions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: space.lg, marginTop: space.xl },
   action: { alignItems: "center", gap: 6 },
   actionIcon: {
     width: 46, height: 46, borderRadius: 23, backgroundColor: t.surface,

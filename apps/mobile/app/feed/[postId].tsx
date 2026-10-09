@@ -1,11 +1,12 @@
 import { useState } from "react";
 import {
-  Alert, Image, KeyboardAvoidingView, Platform, Pressable, RefreshControl,
+  Image, KeyboardAvoidingView, Platform, Pressable, RefreshControl,
   ScrollView, StyleSheet, Text, TextInput, View,
 } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import { notify } from "@/lib/dialog";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { relative, sgDate } from "@/lib/format";
@@ -28,7 +29,7 @@ export default function PostScreen() {
   const p = data!;
   const isEvent = p.kind === "open_event";
   const joined = p.interests.filter((i) => i.status === "joined").length;
-  const spotsLeft = p.capacity !== null ? Math.max(0, p.capacity - joined) : null;
+  const spotsLeft = p.capacity !== null ? Math.max(0, p.capacity - joined - 1) : null;
 
   async function send() {
     if (comment.trim().length === 0) return;
@@ -38,7 +39,7 @@ export default function PostScreen() {
       setComment("");
       await reload();
     } catch (e) {
-      Alert.alert("Couldn't post that", e instanceof Error ? e.message : "Try again");
+      notify("Couldn't post that", e instanceof Error ? e.message : "Try again");
     } finally {
       setBusy(false);
     }
@@ -50,7 +51,7 @@ export default function PostScreen() {
       await api.setInterest(postId!, "joined");
       await reload();
     } catch (e) {
-      Alert.alert("Couldn't join", e instanceof Error ? e.message : "Try again");
+      notify("Couldn't join", e instanceof Error ? e.message : "Try again");
     }
   }
 
@@ -122,8 +123,7 @@ export default function PostScreen() {
                 )}
               </View>
               <Text style={styles.blurb}>
-                {joined} {joined === 1 ? "person has" : "people have"} joined. When it fills
-                it becomes a group with its own chat.
+                {joined} {joined === 1 ? "person has" : "people have"} joined. The host decides when to create a group with its own chat.
               </Text>
               {spotsLeft !== 0 && <Button label="I'm in" onPress={join} />}
             </Card>

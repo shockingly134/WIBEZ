@@ -23,13 +23,14 @@ function statusTone(status: string): "brand" | "good" | "warn" | "neutral" {
   return "neutral";
 }
 
-type Filter = "all" | "unread" | "plans" | "matched";
+type Filter = "all" | "unread" | "plans" | "matched" | "archived";
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: "all",     label: "All" },
   { id: "unread",  label: "Unread" },
   { id: "plans",   label: "Plans" },
   { id: "matched", label: "Matched" },
+  { id: "archived", label: "Archived" },
 ];
 
 /**
@@ -160,23 +161,25 @@ function GroupRow({ group, index }: { group: GroupSummary; index: number }) {
 export default function GroupsScreen() {
   const { t } = useTheme();
   const styles = useStylesSheet();
-  const { data, error, loading, reload } = useApi(() => api.listGroups());
+  const { data, error, loading, reload } = useApi(() => api.listGroups(true));
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
 
   const all = useMemo(() => data ?? [], [data]);
 
   const counts = useMemo(() => ({
-    all: all.length,
-    unread: all.filter((g) => g.unread_count > 0).length,
-    plans: all.filter((g) => g.live_request !== null).length,
-    matched: all.filter((g) => g.kind === "matched").length,
+    all: all.filter(g => !g.archived_at).length,
+    archived: all.filter(g => !!g.archived_at).length,
+    unread: all.filter((g) => !g.archived_at && g.unread_count > 0).length,
+    plans: all.filter((g) => !g.archived_at && g.live_request !== null).length,
+    matched: all.filter((g) => !g.archived_at && g.kind === "matched").length,
   }), [all]);
 
   /** Filtering what is already loaded is instant; the search tab covers the rest. */
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
     return all.filter((g) => {
+      if (filter === "archived" ? !g.archived_at : Boolean(g.archived_at)) return false;
       if (filter === "unread" && g.unread_count === 0) return false;
       if (filter === "plans" && !g.live_request) return false;
       if (filter === "matched" && g.kind !== "matched") return false;
@@ -212,10 +215,10 @@ export default function GroupsScreen() {
                 </View>
 
                 <View style={styles.actions}>
-                  <Touchable onPress={() => router.push("/discover")} style={styles.action}>
+                  <Touchable accessibilityLabel="Discover groups and activities" onPress={() => router.push("/discover")} style={styles.action}>
                     <Ionicons name="compass-outline" size={19} color={t.text} />
                   </Touchable>
-                  <Touchable onPress={() => router.push("/groups/new")} style={styles.action}>
+                  <Touchable accessibilityLabel="Create a group" onPress={() => router.push("/groups/new")} style={styles.action}>
                     <Ionicons name="create-outline" size={19} color={t.text} />
                     {totalUnread > 0 && <View style={styles.actionDot} />}
                   </Touchable>
@@ -296,7 +299,7 @@ export default function GroupsScreen() {
       />
 
       {all.length > 0 && (
-        <Touchable onPress={() => router.push("/groups/new")} style={styles.fab} haptic="medium">
+        <Touchable accessibilityLabel="Create a group" onPress={() => router.push("/groups/new")} style={styles.fab} haptic="medium">
           <LinearGradient
             colors={[t.brand, t.brandDeep]}
             start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}

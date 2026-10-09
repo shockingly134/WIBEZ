@@ -86,11 +86,11 @@ export function mailer(): Mailer {
 }
 
 /** The sign-in email. Plain text on purpose: it is six digits. */
-export const signInMail = (to: string, code: string, minutes: number): Mail => ({
+export const signInMail = (to: string, code: string, minutes: number, purpose: "registration" | "recovery" = "registration"): Mail => ({
   to,
   subject: `${code} is your WIBEZ code`,
   text:
-    `Your WIBEZ sign-in code is ${code}.\n\n` +
+    `Your WIBEZ ${purpose === "recovery" ? "password recovery" : "email verification"} code is ${code}.\n\n` +
     `It expires in ${minutes} minutes and can be used once.\n\n` +
     `If you didn't ask for this, you can ignore it — nobody can get in without the code.\n`,
 });

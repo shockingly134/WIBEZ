@@ -73,6 +73,7 @@ export function createApp() {
      * response either.
      */
     const code = (err as { code?: string })?.code;
+    if (code === "P0014") return fail(c, new HttpError(403, "group_archived", "This group is archived and read-only"));
     if (code === "22P02") {
       return fail(c, new HttpError(400, "invalid_id", "That is not a valid id"));
     }

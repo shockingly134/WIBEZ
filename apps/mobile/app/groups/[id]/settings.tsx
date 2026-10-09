@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Alert, ScrollView, Switch, Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
+import { confirmAction, notify } from "@/lib/dialog";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { Button, Card, ErrorNotice, Loading, Screen } from "@/components/ui";
@@ -25,44 +26,23 @@ export default function GroupSettingsScreen() {
       await api.updateGroup(id!, { host_enabled: on });
       await reload();
     } catch (e) {
-      Alert.alert("Could not change that", e instanceof Error ? e.message : "Try again");
+      notify("Could not change that", e instanceof Error ? e.message : "Try again");
     } finally {
       setBusy(false);
     }
   }
 
   function confirmLeave() {
-    Alert.alert("Leave this group?", "You will stop getting anything from it.", [
-      { text: "Stay", style: "cancel" },
-      {
-        text: "Leave", style: "destructive",
-        onPress: async () => {
-          try {
-            await api.leaveGroup(id!);
-            router.replace("/(tabs)/groups");
-          } catch (e) {
-            Alert.alert("Could not leave", e instanceof Error ? e.message : "Try again");
-          }
-        },
-      },
-    ]);
+    confirmAction("Leave this group?", "You will stop receiving group updates. Owners must transfer ownership first when other members remain.", async () => {
+      try { await api.leaveGroup(id!); router.replace("/(tabs)/groups"); }
+      catch (e) { notify("Could not leave", e instanceof Error ? e.message : "Try again"); }
+    }, "Leave");
   }
-
   function confirmArchive() {
-    Alert.alert("Archive this group?", "It disappears for everyone. This cannot be undone.", [
-      { text: "Keep it", style: "cancel" },
-      {
-        text: "Archive", style: "destructive",
-        onPress: async () => {
-          try {
-            await api.archiveGroup(id!);
-            router.replace("/(tabs)/groups");
-          } catch (e) {
-            Alert.alert("Could not archive", e instanceof Error ? e.message : "Try again");
-          }
-        },
-      },
-    ]);
+    confirmAction("Archive this group?", "Chat and plans become read-only. History and existing debts remain available under Archived groups.", async () => {
+      try { await api.archiveGroup(id!); await reload(); }
+      catch (e) { notify("Could not archive", e instanceof Error ? e.message : "Try again"); }
+    }, "Archive");
   }
 
   return (
@@ -75,13 +55,12 @@ export default function GroupSettingsScreen() {
             <View style={{ flex: 1 }}>
               <Text style={styles.label}>The group host</Text>
               <Text style={styles.hint}>
-                Reads the chat, turns a plan into a request, and tells you where it stands.
-                It never books anything on its own.
+                AI planning is not available in this build. When enabled in a future release, it will read recent relevant chat only when requested.
               </Text>
             </View>
             <Switch
               value={g.host_enabled} onValueChange={toggleHost}
-              disabled={!canAdmin || busy}
+              disabled={true}
               trackColor={{ true: t.brand, false: t.surfaceAlt }} thumbColor={t.surface}
             />
           </View>
@@ -91,7 +70,7 @@ export default function GroupSettingsScreen() {
           <Button label="Members" variant="secondary"
                   onPress={() => router.push(`/groups/${id}/members`)} />
           <Button label="Leave group" variant="danger" onPress={confirmLeave} />
-          {g.my_role === "owner" && (
+          {g.my_role === "owner" && !g.archived_at && (
             <Button label="Archive group" variant="danger" onPress={confirmArchive} />
           )}
         </View>

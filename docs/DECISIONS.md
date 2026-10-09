@@ -119,3 +119,7 @@ One line per decision. Date, what you decided, and *why*. Future-you will not re
 | 2026-09-27 | The session cookie is set by Next on its own origin, not by the API | A cookie set by the API on port 3001 is never sent cross-origin from port 3000 under `SameSite=Lax`, and relaxing it to `None` to make that work hands the cookie to every site on the internet. Next forwards the token server-side instead |
 | 2026-09-27 | Dev mail transport refuses to run in production | A sign-in code written to a log instead of delivered is not a degraded experience, it is anybody with log access being able to sign in as anybody |
 
+
+## Authentication update — 2026-10-09
+
+The user's approved audit decisions supersede the older OTP sign-in and mandatory DOB decisions above. Existing users sign in with email and password; registration verifies email by OTP before collecting name and password. Recovery uses a distinct OTP purpose and revokes existing sessions. The beta does not collect or enforce date of birth. Historical dates remain private and nullable. Implementation and migration details are in `AUTHENTICATION.md`.

@@ -1,224 +1,161 @@
 import { useEffect, useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, Text, TextInput } from "react-native";
-import { router } from "expo-router";
-import { looksLikeCode, looksLikeEmail } from "@wibez/core";
+import { router, useLocalSearchParams, type Href } from "expo-router";
+import { looksLikeCode, looksLikeEmail, PasswordSchema } from "@wibez/core";
 import { DEV_AUTH_ENABLED, api, setDevUser, setSessionToken } from "@/lib/session";
 import { Button, Card, Screen } from "@/components/ui";
 import { LogoAnimation } from "@/components/logo";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
-type Step = "email" | "code" | "register";
-
-/**
- * Signing in.
- *
- * Email, then a six-digit code, and for an address nobody has used yet, a name
- * and a date of birth. That third step is not optional friction: verifying a
- * code cannot create the account, because an account with no date of birth
- * would walk straight past the 18+ check.
- */
+type Step = "login" | "email" | "code" | "register" | "reset";
 export default function SignInScreen() {
   const { t } = useTheme();
   const styles = useStylesSheet();
-  const [step, setStep] = useState<Step>("email");
+  const { returnTo } = useLocalSearchParams<{ returnTo?: string }>();
+  const destination = typeof returnTo === "string" && /^\/join\/[A-Za-z0-9_-]+$/.test(returnTo)
+    ? returnTo : "/(tabs)/groups";
+  const [step, setStep] = useState<Step>("login");
+  const [purpose, setPurpose] = useState<"registration" | "recovery">("registration");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
-  const [dob, setDob] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [ticket, setTicket] = useState("");
-  const [devUsers, setDevUsers] = useState<
-    { id: string; display_name: string; email: string | null; role: string }[]
-  >([]);
-
-  // Development only — needs both __DEV__ and the env flag, and the API answers
-  // 404 for the listing otherwise. The one-time code is printed to the API's own
-  // log, which is not somewhere everybody running this is looking: signing in
-  // for the first time was impossible without already knowing that.
-  useEffect(() => {
-    if (!DEV_AUTH_ENABLED) return;
-    void api.devUsers().then(setDevUsers).catch(() => undefined);
-  }, []);
   const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  const fail = (e: unknown, fallback: string) =>
-    setError(e instanceof Error ? e.message : fallback);
-
-  /** Back to the address, clearing what the last one produced. */
-  function changeEmail() {
-    setStep("email");
-    setCode("");
-    setTicket("");
-    setError(null);
+  const [devUsers, setDevUsers] = useState<{ id: string; display_name: string; role: string }[]>([]);
+  useEffect(() => {
+    if (DEV_AUTH_ENABLED) void api.devUsers().then(setDevUsers).catch(() => undefined);
+  }, []);
+  function restart(next: Step = "login", mode: "registration" | "recovery" = purpose) {
+    setStep(next); setPurpose(mode); setCode(""); setTicket(""); setPassword("");
+    setConfirmation(""); setError(null); setMessage(null); setShowPassword(false);
   }
-
-  async function sendCode() {
-    if (!looksLikeEmail(email)) return setError("That does not look like an email address.");
-    setBusy(true); setError(null);
-    try {
-      await api.requestCode(email.trim());
-      setStep("code");
-    } catch (e) {
-      fail(e, "Could not send that code.");
-    } finally {
-      setBusy(false);
-    }
+  async function run(action: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true); setError(null); setMessage(null);
+    try { await action(); }
+    catch (e) { setError(e instanceof Error ? e.message : "Could not complete this step. Try again."); }
+    finally { setBusy(false); }
   }
-
-  async function verify() {
-    if (!looksLikeCode(code)) return setError("Codes are six digits.");
-    setBusy(true); setError(null);
-    try {
-      const r = await api.verifyCode(email.trim(), code.trim());
-      if (r.registration_required) {
-        setTicket(r.signup_ticket);
-        setStep("register");
-        return;
-      }
-      await setSessionToken(r.token);
-      router.replace("/(tabs)/groups");
-    } catch (e) {
-      fail(e, "That code did not work.");
-    } finally {
-      setBusy(false);
-    }
+  async function finish(token: string) {
+    await setSessionToken(token); router.replace(destination as Href);
   }
-
-  async function register() {
-    if (name.trim().length < 2) return setError("What should we call you?");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dob.trim())) {
-      return setError("Date of birth as YYYY-MM-DD, please.");
+  function sendCode() {
+    if (!looksLikeEmail(email)) return setError("Enter a valid email address.");
+    void run(async () => { await api.requestCode(email.trim(), purpose); setCode(""); setStep("code"); });
+  }
+  function submit() {
+    if (step === "email") return sendCode();
+    if (step === "login") {
+      if (!looksLikeEmail(email)) return setError("Enter a valid email address.");
+      if (!password) return setError("Enter your password.");
+      return void run(async () => { await finish((await api.login(email.trim(), password)).token); });
     }
-    setBusy(true); setError(null);
-    try {
-      const r = await api.register({
-        signup_ticket: ticket, display_name: name.trim(), dob: dob.trim(),
+    if (step === "code") {
+      if (!looksLikeCode(code)) return setError("Enter the six-digit email code.");
+      return void run(async () => {
+        if (purpose === "registration") {
+          setTicket((await api.verifyCode(email.trim(), code.trim())).signup_ticket); setStep("register");
+        } else {
+          setTicket((await api.verifyRecoveryCode(email.trim(), code.trim())).recovery_ticket); setStep("reset");
+        }
       });
-      // The 18+ refusal arrives as an error and is shown as written, not
-      // flattened into "something went wrong".
-      if (r.token) await setSessionToken(r.token);
-      router.replace("/(tabs)/groups");
-    } catch (e) {
-      fail(e, "Could not finish signing up.");
-    } finally {
-      setBusy(false);
     }
+    if (step === "register" && name.trim().length < 2) return setError("Enter a name with at least two characters.");
+    const validated = PasswordSchema.safeParse(password);
+    if (!validated.success) return setError(validated.error.issues[0]!.message);
+    if (password !== confirmation) return setError("Passwords do not match.");
+    void run(async () => {
+      if (step === "register") {
+        await finish((await api.register({ signup_ticket: ticket, display_name: name.trim(), password })).token);
+      } else {
+        const response = await api.resetPassword(ticket, password);
+        restart(); setMessage(response.message);
+      }
+    });
   }
-
+  const newPassword = step === "register" || step === "reset";
+  const label = step === "login" ? "Sign in" : step === "email" ? "Email me a code"
+    : step === "code" ? "Verify email" : step === "register" ? "Create account" : "Reset password";
   return (
-    <Screen>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        style={styles.fill}
-      >
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <LogoAnimation size={84} style={styles.brand} />
-
-          <Text style={styles.heading}>
-            {step === "email" ? "Sign in"
-              : step === "code" ? "Check your email"
-              : "One more thing"}
-          </Text>
-          <Text style={styles.sub}>
-            {step === "email" ? "We'll email you a six-digit code. No password to forget."
-              // The address is shown, not just the generic confirmation: it is
-              // the only way to notice you mistyped it.
-              : step === "code" ? `Sent to ${email.trim()}. It expires in 10 minutes.`
-              : "We haven't seen that address before."}
-          </Text>
-
-          {step === "email" && (
-            <TextInput
-              style={styles.input} value={email} onChangeText={setEmail}
-              placeholder="you@gmail.com" placeholderTextColor={t.dim}
-              keyboardType="email-address" autoCapitalize="none" autoCorrect={false}
-              autoComplete="email" autoFocus
-              onSubmitEditing={sendCode}
-            />
-          )}
-
-          {step === "code" && (
-            <TextInput
-              style={[styles.input, styles.codeInput]} value={code} onChangeText={setCode}
-              placeholder="000000" placeholderTextColor={t.dim}
-              keyboardType="number-pad" maxLength={6}
-              // Lets iOS offer the code straight from the notification.
-              textContentType="oneTimeCode" autoComplete="one-time-code" autoFocus
-              onSubmitEditing={verify}
-            />
-          )}
-
-          {step === "register" && (
-            <>
-              <TextInput
-                style={styles.input} value={name} onChangeText={setName}
-                placeholder="Your name" placeholderTextColor={t.dim} autoFocus
-              />
-              <TextInput
-                style={styles.input} value={dob} onChangeText={setDob}
-                placeholder="Date of birth — YYYY-MM-DD" placeholderTextColor={t.dim}
-                keyboardType="numbers-and-punctuation" maxLength={10}
-              />
-              <Text style={styles.fine}>
-                WIBEZ is 18+. We check this and never show it to anybody else.
-              </Text>
-            </>
-          )}
-
-          {error && <Card tone="red"><Text style={styles.error}>{error}</Text></Card>}
-
-          <Button
-            label={busy ? "…"
-              : step === "email" ? "Email me a code"
-              : step === "code" ? "Sign in"
-              : "Create my account"}
-            onPress={step === "email" ? sendCode : step === "code" ? verify : register}
-            disabled={busy}
-          />
-
-          {/* Both steps past the first need a way out. Without it a typo in the
-              address was a dead end: the only button resent the code to the
-              same wrong place. */}
-          {/* Skips the code entirely. Absent in a release build, which has
-              neither __DEV__ nor a dev API to ask. */}
-          {step === "email" && devUsers.length > 0 && (
-            <>
-              <Text style={styles.devTitle}>Development: sign in as</Text>
-              {devUsers.slice(0, 8).map((u) => (
-                <Button
-                  key={u.id}
-                  label={`${u.display_name}${u.role === "admin" ? " · admin" : ""}`}
-                  variant="secondary"
-                  onPress={async () => {
-                    await setDevUser(u.id);
-                    router.replace("/(tabs)/groups");
-                  }}
-                />
-              ))}
-            </>
-          )}
-          {step === "code" && (
-            <Button label="Send another code" variant="secondary" onPress={sendCode}
-                    disabled={busy} />
-          )}
-          {step !== "email" && (
-            <Button label="Use a different email" variant="ghost" onPress={changeEmail}
-                    disabled={busy} />
-          )}
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </Screen>
+    <Screen><KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.fill}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <LogoAnimation size={84} style={styles.brand} />
+        <Text accessibilityRole="header" style={styles.heading}>{step === "code" ? "Check your email"
+          : step === "email" ? purpose === "registration" ? "Create account" : "Recover password" : label}</Text>
+        <Text style={styles.sub}>{step === "login" ? "Welcome back. Sign in with your email and password."
+          : step === "code" ? `Sent to ${email.trim()}. Expires in 10 minutes. Paste or autofill your code.`
+          : newPassword ? "Use 12–128 characters. Password managers and paste are supported."
+          : purpose === "recovery" ? "Verify your email to reset your password. Existing code-only accounts can set their first password here."
+          : "Verify your email first, then choose your name and password."}</Text>
+        {(step === "login" || step === "email") && <>
+          <Text style={styles.label}>Email</Text>
+          <TextInput accessibilityLabel="Email" style={styles.input} value={email} onChangeText={setEmail}
+            keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email"
+            textContentType="username" editable={!busy} placeholder="you@example.com" placeholderTextColor={t.dim} />
+        </>}
+        {step === "code" && <>
+          <Text style={styles.label}>Six-digit code</Text>
+          <TextInput accessibilityLabel="Six-digit code" style={[styles.input, styles.codeInput]} value={code}
+            onChangeText={setCode} keyboardType="number-pad" maxLength={6} textContentType="oneTimeCode"
+            autoComplete="one-time-code" editable={!busy} onSubmitEditing={submit} />
+        </>}
+        {step === "register" && <>
+          <Text style={styles.label}>Your name</Text>
+          <TextInput accessibilityLabel="Your name" style={styles.input} value={name} onChangeText={setName}
+            autoComplete="name" textContentType="name" maxLength={60} editable={!busy} />
+        </>}
+        {(step === "login" || newPassword) && <>
+          <Text style={styles.label}>{newPassword ? "New password" : "Password"}</Text>
+          <TextInput accessibilityLabel={newPassword ? "New password" : "Password"} style={styles.input}
+            value={password} onChangeText={setPassword} secureTextEntry={!showPassword} autoCapitalize="none"
+            autoCorrect={false} autoComplete={newPassword ? "new-password" : "current-password"}
+            textContentType={newPassword ? "newPassword" : "password"} maxLength={128} editable={!busy} />
+          {newPassword && <>
+            <Text style={styles.label}>Confirm password</Text>
+            <TextInput accessibilityLabel="Confirm password" style={styles.input} value={confirmation}
+              onChangeText={setConfirmation} secureTextEntry={!showPassword} autoCapitalize="none"
+              autoCorrect={false} autoComplete="new-password" textContentType="newPassword" maxLength={128}
+              editable={!busy} onSubmitEditing={submit} />
+          </>}
+          <Button variant="ghost" label={showPassword ? "Hide password" : "Show password"}
+            onPress={() => setShowPassword(!showPassword)} disabled={busy} />
+        </>}
+        {error && <Card tone="red"><Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.error}>{error}</Text></Card>}
+        {message && <Text accessibilityLiveRegion="polite" style={styles.sub}>{message}</Text>}
+        <Button label={busy ? "Please wait…" : label} onPress={submit} disabled={busy} />
+        {step === "login" ? <>
+          <Button label="Create account" variant="secondary" onPress={() => restart("email", "registration")} disabled={busy} />
+          <Button label="Forgot password?" variant="ghost" onPress={() => restart("email", "recovery")} disabled={busy} />
+        </> : <>
+          {step === "code" && <Button label="Send another code" variant="secondary" onPress={sendCode} disabled={busy} />}
+          {step !== "email" && <Button label="Use a different email" variant="ghost" onPress={() => restart("email")} disabled={busy} />}
+          <Button label="Back to sign in" variant="ghost" onPress={() => restart()} disabled={busy} />
+        </>}
+        {step === "login" && devUsers.length > 0 && <>
+          <Text style={styles.devTitle}>Development: sign in as</Text>
+          {devUsers.slice(0, 8).map(u => <Button key={u.id} variant="secondary" disabled={busy}
+            label={`${u.display_name}${u.role === "admin" ? " · admin" : ""}`}
+            onPress={() => void run(async () => { await setDevUser(u.id); router.replace(destination as Href); })} />)}
+        </>}
+      </ScrollView>
+    </KeyboardAvoidingView></Screen>
   );
 }
 
 const useStylesSheet = makeStyles((t) => ({
   fill:      { flex: 1 },
-  content:   { padding: space.xl, gap: space.sm, flexGrow: 1, justifyContent: "center" },
+  content:   { width: "100%", maxWidth: 520, alignSelf: "center", padding: space.xl, gap: space.sm, flexGrow: 1, justifyContent: "center" },
   brand:     { marginBottom: space.xl },
   heading:   { ...type.title, color: t.text },
   sub:       { ...type.body, color: t.muted, marginBottom: space.lg, lineHeight: 22 },
   input:     { backgroundColor: t.surface, borderRadius: radius.md, padding: space.md,
                color: t.text, ...type.body },
+  label: { ...type.label, color: t.text, marginTop: space.sm },
   codeInput: { ...type.heading, textAlign: "center", letterSpacing: 8 },
   fine:      { ...type.micro, color: t.muted, paddingHorizontal: space.xs },
   error:     { ...type.small, color: t.text },

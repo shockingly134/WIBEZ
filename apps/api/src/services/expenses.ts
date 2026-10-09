@@ -20,6 +20,7 @@ const CODES = {
 } as const;
 
 export function toExpenseError(err: unknown): HttpError {
+  if (err instanceof HttpError) return err;
   const code = (err as { code?: string })?.code;
   const message = (err as { message?: string })?.message ?? "Expense write failed";
   switch (code) {
@@ -29,8 +30,10 @@ export function toExpenseError(err: unknown): HttpError {
       return conflict("shares_do_not_sum", message);
     case CODES.IMMUTABLE:
       return conflict("expense_is_immutable", message);
+    case "23505": return conflict("expense_superseded", "That expense has already been corrected");
     default:
-      return new HttpError(500, "expense_error", message);
+      console.error("Expense write failed", err);
+      return new HttpError(500, "expense_error", "Could not save the expense. Please try again.");
   }
 }
 
@@ -91,9 +94,8 @@ export async function requireSplitParticipant(
  *     member creates no debt between them
  *   - it excludes voided expenses and cancelled or disputed settlements
  *
- * A `claimed` settlement counts. Somebody who has paid should not read as a
- * debtor while they wait for their friend to open the app; the claim is
- * rendered as a claim, and the payee can dispute it.
+ * Only confirmed settlements affect balances. Claims remain visible as pending
+ * in the settlement history until the recipient confirms receipt.
  */
 export async function ledgerFor(groupId: string): Promise<LedgerEntry[]> {
   const expenses = await sql`
@@ -111,7 +113,7 @@ export async function ledgerFor(groupId: string): Promise<LedgerEntry[]> {
   const settlements = await sql`
     SELECT id, from_user_id, to_user_id, amount_cents
     FROM settlements
-    WHERE group_id = ${groupId}::uuid AND status IN ('claimed', 'confirmed')`;
+    WHERE group_id = ${groupId}::uuid AND status = 'confirmed'`;
 
   return [
     ...expenses.map((e): LedgerEntry => ({

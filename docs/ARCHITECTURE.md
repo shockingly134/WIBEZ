@@ -1,35 +1,35 @@
 # WIBEZ — Architecture
 
-**v2.0 — group-first, request-queue model. Expo + Next.js + Firebase Auth + Postgres.**
+**Current beta — groups first. Expo 53 + Next.js + Hono + PostgreSQL; email/password with OTP registration/recovery and database sessions.**
+
+Runtime corrections below reflect the 9 October 2026 implementation. Sections explicitly marked proposed describe future work. See [IMPLEMENTATION-UPDATE.md](audit-main-app/IMPLEMENTATION-UPDATE.md) for verified behavior and remaining bugs; [DESIGN-DECISIONS.md](audit-main-app/DESIGN-DECISIONS.md) takes precedence over historical proposals.
 
 ---
 
 ## 1. The system in one picture
 
-```
-┌─ MOBILE (Expo) ────────────┐     ┌─ WEB (Next.js) ──────────────┐
-│  Groups   Feed   Discover  │     │  Landing  /join/:token       │
-│  Profile                   │     │  Feed share pages            │
-│                            │     │  /admin ← THE QUEUE CONSOLE  │
-└──────────┬─────────────────┘     └───────────┬──────────────────┘
-           │                                   │
-           └──────────────┬────────────────────┘
-                          ▼
-              ┌─ API (Hono) ────────────┐      ┌─ Firestore ─────┐
-              │  auth · groups · queue  │      │  chat messages  │
-              │  quotes · receipts      │◄────►│  host posts     │
-              │  feed · matching        │      └─────────────────┘
-              └───────────┬─────────────┘
-                          ▼
-              ┌─ Postgres ──────────────┐      ┌─ packages/ai ───┐
-              │  the source of truth    │◄────►│  per-group      │
-              │  for everything queried │      │  AI host agent  │
-              └─────────────────────────┘      └─────────────────┘
+```text
+Mobile (Expo)                         Web (Next.js)
+Groups · Feed · Discover · Profile     Join · Feed · Admin
+                \                    /
+                 Authenticated Hono API
+                 auth · groups · chat · queue
+                 quotes · payments · expenses · feed
+                              |
+                         PostgreSQL
+                 users · sessions · groups · messages
+                 requests · votes · financial records
 ```
 
-**The split rule is unchanged:** Firebase owns identity and messages. Postgres owns anything you'd query, join, rank or report on — and the queue is nothing *but* ranking, so it is emphatically Postgres.
+**Runtime ownership:** only `apps/api` accesses PostgreSQL. It owns password/OTP authentication, revocable sessions and chat authorization. Firebase identity compatibility may remain in legacy code, but normal sign-in and chat do not require Firebase/Firestore.
 
-## 2. Screens
+Chat uses the existing PostgreSQL `dev_messages`, `dev_message_reactions`, `dev_typing` and `thread_reads` tables behind authenticated API routes. Mobile polling runs three seconds after each completed request, revalidates loaded history and applies stable timestamp/ID pagination. Migration 0014 retains old table/column names for compatibility. `threads.firestore_path` is legacy metadata, not the live message transport. Push/background delivery and deployment-scale guarantees are not implemented by this polling contract.
+
+`packages/ai` is a stub; no model calls, AI action tools, evaluations or receipt generation run in the current app. The approved future model provider is Nebius with an NVIDIA open-source model.
+
+## 2. Screens and proposed surfaces
+
+The table combines implemented routes with historical proposed surfaces; it is not a completion inventory. Current gaps are listed in the implementation update. In particular AI cards, some settings routes, matchmaking and receipt generation are unfinished.
 
 ### Mobile (Expo, expo-router, 4 tabs)
 
@@ -59,12 +59,20 @@ Build the queue console as a **web app you can use on a laptop with a keyboard**
 
 ## 3. Data model
 
+Conceptual overview; `packages/db/src/schema.ts` and registered migrations define the actual schema. Proposed receipt/AI fields do not imply their generation workflows exist.
+
 ```sql
 -- ── IDENTITY ────────────────────────────────────────────────
 users            id, firebase_uid unique, phone, email, display_name,
-                 avatar_url, dob, role ('member'|'admin'),
+                 avatar_url, dob nullable, password_hash, password_changed_at, role ('member'|'admin'),
                  created_at, deleted_at
-                 -- dob gates 18+, enforced server-side. Never exposed to others.
+                 -- dob is historical, nullable private data; beta has no age gate.
+
+auth_codes       email, purpose ('registration'|'recovery'), code_hash,
+                 expires_at, consumed_at, attempts, request_ip
+sessions         user_id, token_hash, expires_at, revoked_at
+auth_ticket_uses  ticket_hash pk, consumed_at
+login_attempts   email, request_ip, created_at
 
 profiles         user_id pk, bio, neighbourhood, languages[],
                  interests[], availability jsonb
@@ -87,7 +95,12 @@ group_invites    id, group_id, token unique, created_by, expires_at,
                  -- the primary growth mechanic. Short tokens, real expiry.
 
 threads          id, group_id unique, firestore_path
-                 -- PG knows the thread exists; Firestore holds the messages
+                 -- firestore_path is legacy metadata; PostgreSQL holds live messages
+dev_messages     id, thread_id, author_id, body, kind, meta, client_nonce,
+                 created_at, edited_at, deleted_at, reply_to, mentions, pinned_at
+dev_message_reactions message_id, user_id, emoji
+dev_typing       thread_id, user_id, started_at
+thread_reads     thread_id, user_id, last_read_at
 
 -- ── THE QUEUE ───────────────────────────────────────────────
 activity_requests
@@ -138,7 +151,7 @@ post_media       post_id, url, width, height, ordinal
 post_likes       post_id, user_id, created_at
 post_comments    id, post_id, user_id, body, created_at, deleted_at
 event_interests  post_id, user_id, status ('interested'|'joined'), created_at
-                 -- an open_event post that fills becomes a group
+                 -- host explicitly converts an open event; capacity includes the host
 
 -- ── MATCHING (v0.2 — tables seeded in Sprint 0, unread until then) ──
 match_pool       user_id, activity_types[], neighbourhood, availability jsonb,
@@ -174,7 +187,7 @@ staleness   = clamp(hours_since_queued / 72)
 simplicity  = 1.0 if activity_type is on the bookable list, else 0.3
 ```
 
-**Hard rules that override the score entirely:**
+**Historical target policies around the score — verify individual enforcement before relying on them. AI follow-up described here is proposed:**
 
 | Condition | Behaviour |
 |---|---|
@@ -186,12 +199,14 @@ simplicity  = 1.0 if activity_type is on the bookable list, else 0.3
 
 Put this in **one pure function** — `packages/core/src/priority.ts` — with unit tests over fixture requests. It's the highest-leverage 40 lines in the codebase, and you'll tune the weights weekly once real requests arrive.
 
-## 5. The AI host — one agent instance per group
+## 5. Proposed AI host — not implemented
 
-The host now drives a real state machine instead of just chatting, which makes it far easier to build and to evaluate.
+The approved beta trigger is `/plan` or an explicit AI button. Disclose access to recent relevant chat, offer **Create new plan** or **Update existing plan** with a plan picker, then show an editable draft before publication. Multiple concurrent plans share a chat but keep independent votes, attendees and organisers. Only explicit yes votes count as attendance; the plan organiser finalises. These approved behaviors are still implementation work.
+
+Use an NVIDIA open-source model through Nebius for the hackathon. The following booking-orchestration state machine and tool list are historical extension proposals; they are not operating capabilities or approval to enable automatic triggers.
 
 ```
-   listening ──"should we do X?"──► gathering ──enough info──► voting
+   idle ──/plan or AI button──► gathering ──enough info──► voting
                                         ▲                        │
                                         └───needs more───────────┤
                                                                  ▼
@@ -218,9 +233,11 @@ The host now drives a real state machine instead of just chatting, which makes i
 5. **Knows when to disappear.** If the group doesn't need booking, it settles time and place and stops talking. An over-eager host in a friend group is worse than no host.
 6. **Feature-flagged**, per-group and globally, toggleable without a deploy.
 
-**Triggers:** booking-intent detected in chat · 24h silence with an open vote · a member changes their vote · request status changes in the admin console · 12h before the activity · 2h after it ends.
+**Current approved trigger:** explicit `/plan` or AI button only. Passive intent detection and automatic reminder/recap triggers from earlier proposals are not enabled or approved for this beta.
 
-## 6. E-receipt generation — the split that keeps it safe
+## 6. Proposed e-receipt generation — not implemented
+
+Receipt records/listing may exist; AI prose, rendering, issuing and delivery below are future workflow design.
 
 ```
 Admin enters line items  ──►  totals computed in SQL, never by the model
@@ -240,7 +257,7 @@ Admin enters line items  ──►  totals computed in SQL, never by the model
 
 ## 7. Payments
 
-The constraint still holds: **PayNow cannot do authorisation holds** — it's a push transfer at ~1.3%. So deposits are **card pre-auths with `capture_method: 'manual'`** (free unless captured), and the activity payment plus the S$2 fee goes over **PayNow**.
+The implemented beta records SGD/PayNow payment claims and manual confirmation. Stripe card pre-authorization for deposits is a historical proposal, not an integrated payment flow. Provider pricing and live reconciliation are outside the local verification evidence.
 
 One member paying per request remains the **default**, because one payment is one line to find on a bank statement. The deferral this section used to record — *"per-member splitting is deferred until you've seen whether one-payer is genuinely a problem"* — is answered as of 2026-09-25, in two distinct ways that must not be conflated:
 
@@ -259,7 +276,7 @@ Two invariants hold the whole thing up:
 1. **Allocation** — the shares of an expense sum to the expense total, exactly. Enforced by a deferred constraint trigger (migration 0009, error `P0010`) as well as by `packages/core/src/split.ts`.
 2. **Ledger zero-sum** — within a group, every balance sums to zero. Not a constraint — that would need a whole-group sum on every write — but a consequence of invariant 1, one payer per expense, and a settlement being a single two-party row. Proved as a property, and watched by a drift check on the 15-minute cron.
 
-Expenses are **immutable** once written; a correction supersedes (error `P0011`), the same rule receipts follow. Settlements deliberately carry **no `expense_id`** — they settle balances, so correcting an expense can never orphan a payment and nobody can over-settle one bill. A claimed settlement moves the balance before it is confirmed, rendered as a claim, because somebody who has paid should not read as a debtor while they wait for a friend to open the app.
+Expenses are **immutable** once written; a correction supersedes (error `P0011`), the same rule receipts follow. Settlements deliberately carry **no `expense_id`** — they settle balances, so correcting an expense can never orphan a payment and nobody can over-settle one bill. A claimed settlement remains pending and does not change balances until the recipient confirms receipt. Confirmed and cancelled states are terminal; conditional API writes and the database transition guard protect concurrent actions. This supersedes the earlier claim-immediately-changes-balance design.
 
 ## 8. Multi-user development
 
@@ -267,9 +284,9 @@ You asked to be able to spin up as many users as you like. Build it properly so 
 
 - `pnpm db:seed --users=50` creates realistic Singapore users, groups, requests at every queue status, and feed posts
 - A **dev-only account switcher** in the Expo dev build — tap to become any seeded user. Gated on `__DEV__` *and* an env flag
-- Email/password auth enabled alongside phone in the dev Firebase project only, so you're not burning SMS
+- Email/password sign-in and email OTP registration/recovery use the API and database sessions; see `AUTHENTICATION.md`.
 - `pnpm db:reset` for a clean slate
-- **The 18+ check stays on even in dev.** Seeded users get valid DOBs. Never disable a safety rule for convenience — that's how it ships disabled
+- The approved beta no longer collects date of birth or enforces an age gate. Historical values remain private and nullable.
 
 ## 9. Engineering rules
 

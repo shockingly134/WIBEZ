@@ -1,21 +1,21 @@
 # WIBEZ
 
-**A group chat that can actually book things.** Friend groups plan activities together; each group has its own AI host that turns the discussion into a structured booking request; requests land in a priority-ranked queue that a human admin reviews, quotes and books; the group gets an AI-generated e-receipt. Groups that need no booking just self-organise.
+**Group chat and activity planning for Singapore.** The beta includes groups/chat plus visible booking, payment and expense tools. AI planning, multiple-plan chat cards and generated receipts remain unfinished; preserve that distinction in UI copy and documentation.
 
-Read `docs/PRODUCT.md` for scope and `docs/ARCHITECTURE.md` for the data model, priority formula and host state machine before making design decisions.
+Before changing scope or architecture, read `docs/audit-main-app/DESIGN-DECISIONS.md` for approved user choices, `docs/audit-main-app/IMPLEMENTATION-UPDATE.md` for current verification/gaps, and `docs/ARCHITECTURE.md` for runtime boundaries. Older product/roadmap proposals are superseded where these approved choices differ.
 
 ## Stack
 
 - **Monorepo:** pnpm workspaces + Turborepo
-- **Mobile:** Expo SDK 57, expo-router, React Native, TypeScript
+- **Mobile:** Expo SDK 53, expo-router 5, React Native 0.79, React 19, TypeScript; package manifests/lockfile define exact versions
 - **Web:** Next.js 15 App Router, TypeScript, Tailwind — landing, `/join/[token]`, feed, and the `/admin` queue console
 - **API:** Hono on Node
-- **DB:** Postgres (Neon) via Drizzle ORM
-- **Auth:** email one-time codes (own implementation — Firebase has no email-OTP product), database-backed sessions; Firebase Auth for phone OTP when it lands
-- **Chat:** Firestore
-- **Push:** FCM via expo-notifications
-- **Payments:** Stripe — card pre-auth for deposits, PayNow for activity payments
-- **AI:** Anthropic API; per-group host agent in `packages/ai`
+- **DB:** PostgreSQL via Drizzle ORM; the configured DATABASE_URL selects the deployment
+- **Auth:** email/password sign-in, email OTP registration and recovery, database-backed sessions. Read `docs/AUTHENTICATION.md` when changing authentication or deploying its migration.
+- **Chat:** authenticated Hono API + PostgreSQL; mobile polling revalidates recent messages and loaded history. Historical `dev_*` table names remain in production transport; they do not imply development-only access.
+- **Push:** FCM/expo-notifications is a proposal; delivery integration is not verified.
+- **Payments:** SGD/PayNow recording and reconciliation plus member-to-member expense ledger. Stripe card pre-authorization is an unimplemented proposal.
+- **AI:** `packages/ai` is a stub. Approved hackathon implementation must use an NVIDIA open-source model through Nebius; earlier Anthropic host plans are superseded.
 
 ## Layout
 
@@ -26,12 +26,12 @@ apps/api      Hono — the ONLY thing that talks to Postgres
 packages/core Zod schemas, domain types, API client, priority.ts
 packages/db   Drizzle schema, migrations, seeds
 packages/ui   Design tokens and shared primitives
-packages/ai   The per-group AI host: prompts, tools, agent loop, evals
+packages/ai   AI host stub; prompts, tools, agent loop and evals remain to build
 ```
 
 ## The five surfaces
 
-1. **Groups** (home) — chat, the AI host, the live request card, members, invite link
+1. **Groups** (home) — chat, current request preview, members and invites; AI and multiple-plan cards remain planned
 2. **The request queue** — invisible to users; the admin console at `/admin` is where it's worked
 3. **Feed** — recap posts and joinable open events
 4. **Discover** — two doors: create a group and invite friends, or find new people (matchmaking, **v0.2** — do not build it)
@@ -45,16 +45,16 @@ packages/ai   The per-group AI host: prompts, tools, agent loop, evals
 4. **Only `apps/api` touches Postgres.**
 5. **Postgres owns the queue state machine.** Every `activity_requests` status change goes through the `transition_request()` plpgsql function; the `booking_request_status_guard` trigger rejects any other write. `apps/api/src/services/request-queue.ts` is a thin typed wrapper that calls it and maps `P0001`–`P0005` to API error codes — it holds no transition rules. Rule changes are migrations; transition tests need a live `DATABASE_URL`.
 6. **`packages/core/src/priority.ts` is pure and tested.** No DB access inside it.
-7. **The AI host never invents a fact**, never promises a booking before `bookings.status = 'confirmed'`, never pretends to be human, and writes every action to `host_actions` before dispatching it.
-8. **Receipts: the model writes prose, never numbers.** Every currency figure in generated copy must appear verbatim in the SQL-computed set or the receipt is rejected. Receipts are immutable once issued.
+7. **When implementing the planned AI host, use `/plan` or an explicit button.** Read disclosed recent relevant chat, let the requester choose create/update and an existing plan, and show an editable draft before publication. The host never invents a fact, never promises a booking before `bookings.status = 'confirmed'`, never pretends to be human, and writes every action to `host_actions` before dispatching it.
+8. **When implementing receipt generation: the model writes prose, never numbers.** Every currency figure in generated copy must appear verbatim in the SQL-computed set or the receipt is rejected. Receipts are immutable once issued.
 9. **Admin routes check `users.role = 'admin'` server-side** on every request and server action. Never rely on routing to hide the console.
-10. **18+ enforced server-side, always — including in dev.** Never disable a safety rule for convenience.
-11. **Dev-only tooling** (the account switcher, email auth) is gated on `__DEV__` **and** an env flag, with a test proving it cannot ship.
+10. **The beta does not collect date of birth or enforce an age gate.** Preserve historical DOB values as nullable private data. This explicitly approved product decision supersedes earlier 18+ rules.
+11. **Dev-only tooling** (the account switcher and console mailer) is forbidden in production. The switcher needs `__DEV__` **and** an env flag, with tests proving the gate. Email/password and OTP verification are normal production authentication.
 12. **Soft-delete users and posts.** Attendance rows survive deletion — they feed other people's Wibez meters. Ledger rows survive too, for the same reason: they feed other people's wallets. A user with money outstanding cannot delete their account.
 13. **An expense's shares sum to its total, exactly.** Enforced by a deferred constraint trigger (migration 0009, `P0010`) as well as by `packages/core/src/split.ts`; `apps/api/src/services/expenses.ts` only maps the codes. Expenses are immutable — a correction supersedes (`P0011`). Splitting a quote divides `total_cents`; never multiply `per_head_cents` back, it is rounded up.
-14. **Sign-in is an email one-time code.** Codes are HMAC-ed with `AUTH_SECRET`, expire in 10 minutes, die after 5 wrong guesses, and are rate-limited per address and per IP. Sessions live in Postgres so they can be revoked. The sign-in form answers identically whether or not an address has an account — that difference is account enumeration.
-15. **Verifying a code never creates an account.** An account with no date of birth would walk past the 18+ check, so a new address gets a signed signup ticket and comes back with a name and a birthday.
-16. **WIBEZ never holds member-to-member money.** The ledger records who owes whom; members settle each other directly. Per-member collection by WIBEZ is opt-in per request, because it costs one bank reconciliation per member.
+14. **Sign-in uses email and password.** Hash passwords with salted scrypt; verify email by purpose-scoped OTP for registration and password recovery. Codes expire after 10 minutes and 5 wrong guesses. Enforce request limits atomically per address and IP. Password resets revoke every session and older recovery proof. Public failures must not reveal account existence.
+15. **Verifying a code never creates an account or grants a session.** Registration requires a verified, expiring, single-use signup ticket plus name and password. Recovery tickets cannot register, and signup tickets cannot reset passwords. Consume tickets in the same transaction as the account change.
+16. **Only confirmed settlements reduce balances.** Claimed payments stay pending; confirmed and cancelled states are terminal. WIBEZ never holds member-to-member money. The ledger records who owes whom; members settle each other directly. Per-member collection by WIBEZ is opt-in per request, because it costs one bank reconciliation per member.
 
 ## Commands
 
@@ -72,7 +72,7 @@ Day to day:
 pnpm dev --filter=api
 pnpm db:generate             # new Drizzle migration
 pnpm db:reset                # drop, migrate, seed — refuses a non-local database
-pnpm test                    # vitest, includes packages/ai evals
+pnpm test                    # vitest; packages/ai currently has no evaluations
 pnpm typecheck
 pnpm lint
 ```
@@ -93,7 +93,7 @@ diffs against reality rather than re-emitting the whole schema.
 - Files `kebab-case.ts`, components `PascalCase.tsx`. Named exports except Next pages and Expo routes.
 - API responses are `{ data }` or `{ error: { code, message } }`. Never bare values.
 - Tests required for: anything moving money, any queue transition, any authorisation check, `priority.ts`.
-- Feature-flag anything risky — the AI host has both global and per-group flags.
+- Preserve development-auth gates. When implementing AI, honor global/per-group feature controls; existing flags are not evidence of an implemented host.
 
 ## What NOT to build
 

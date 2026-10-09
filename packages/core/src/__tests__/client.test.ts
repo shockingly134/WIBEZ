@@ -34,6 +34,45 @@ describe("onUnauthorized", () => {
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["session", "firebase", "dev"] as const)("ignores a delayed 401 after switching %s identity", async mode => {
+    let identity = "old-account";
+    let release!: (value: Response) => void;
+    let started!: () => void;
+    const didStart = new Promise<void>(resolve => { started = resolve; });
+    const response = new Promise<Response>(resolve => { release = resolve; });
+    const onUnauthorized = vi.fn();
+    const api = createClient({
+      baseUrl: "http://test",
+      getSessionToken: () => mode === "session" ? identity : null,
+      getToken: () => mode === "firebase" ? identity : null,
+      get devUserId() { return mode === "dev" ? identity : null; },
+      fetch: async () => { started(); return response; }, onUnauthorized,
+    });
+    const pending = api.me();
+    await didStart;
+    identity = "new-account";
+    release(new Response(JSON.stringify(unauthenticated), { status: 401 }));
+    await expect(pending).rejects.toBeInstanceOf(ApiClientError);
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it("does not let a delayed dev 401 clear a newly established session", async () => {
+    let session: string | null = null;
+    let release!: (value: Response) => void;
+    let started!: () => void;
+    const didStart = new Promise<void>(resolve => { started = resolve; });
+    const response = new Promise<Response>(resolve => { release = resolve; });
+    const onUnauthorized = vi.fn();
+    const api = createClient({ baseUrl: "http://test", devUserId: "dev-account",
+      getSessionToken: () => session, fetch: async () => { started(); return response; }, onUnauthorized });
+    const pending = api.me();
+    await didStart;
+    session = "new-session";
+    release(new Response(JSON.stringify(unauthenticated), { status: 401 }));
+    await expect(pending).rejects.toBeInstanceOf(ApiClientError);
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
   it("fires for an identity whose account no longer exists", async () => {
     // What a saved dev user produces after a reseed or `db:reset`: the id is
     // well-formed and the API simply has no such account. Same code as an

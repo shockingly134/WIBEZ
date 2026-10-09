@@ -101,12 +101,12 @@ describe("accepting an invite", () => {
       .toBe("group_archived");
   });
 
-  it("409s someone who is already in the group", async () => {
+  it("idempotently returns an existing membership", async () => {
     const { token } = await groupWithInvite();
     await post(joiner, `/invites/${token}/accept`);
     const again = await post(joiner, `/invites/${token}/accept`);
-    expect(again.status).toBe(409);
-    expect(again.body.error.code).toBe("already_a_member");
+    expect(again.status).toBe(201);
+    expect(again.body.data.my_role).toBe("member");
   });
 
   it("does not burn a use on a rejected join", async () => {

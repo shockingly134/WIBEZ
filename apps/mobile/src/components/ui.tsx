@@ -42,10 +42,10 @@ export function Card({
 
 /** A press that acknowledges itself. Scale plus a light tap, nothing more. */
 export function Touchable({
-  children, onPress, style, haptic = "light", disabled,
+  children, onPress, style, haptic = "light", disabled, accessibilityLabel,
 }: {
   children: ReactNode; onPress: () => void; style?: ViewStyle;
-  haptic?: "light" | "medium" | "none"; disabled?: boolean;
+  haptic?: "light" | "medium" | "none"; disabled?: boolean; accessibilityLabel?: string;
 }) {
   const scale = useRef(new Animated.Value(1)).current;
 
@@ -54,6 +54,7 @@ export function Touchable({
 
   return (
     <Pressable
+      accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
       onPressIn={() => spring(0.975)}
       onPressOut={() => spring(1)}
@@ -99,7 +100,7 @@ export function Button({
 
   if (variant === "primary") {
     return (
-      <Touchable onPress={onPress} disabled={disabled} haptic="medium">
+      <Touchable accessibilityLabel={label} onPress={onPress} disabled={disabled} haptic="medium">
         <LinearGradient
           colors={[t.brand, t.brandDeep]}
           start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
@@ -112,7 +113,7 @@ export function Button({
   }
 
   return (
-    <Touchable onPress={onPress} disabled={disabled}>
+    <Touchable accessibilityLabel={label} onPress={onPress} disabled={disabled}>
       <View style={[
         styles.button,
         variant === "secondary" && { backgroundColor: t.surfaceAlt },

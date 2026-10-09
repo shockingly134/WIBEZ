@@ -56,7 +56,7 @@ export const firebaseConfigured = () =>
  *
  * Unlike dev auth this is allowed in production — it is a launch switch, not a
  * development shortcut — but every request behind it is still gated on phone
- * verification, the 18+ check and the minimum group size, and those gates are
+ * verification and the minimum group size, and those gates are
  * enforced in code rather than trusted to whoever flips this.
  */
 export function matchmakingEnabled(): boolean {

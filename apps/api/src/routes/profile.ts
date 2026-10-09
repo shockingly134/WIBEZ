@@ -245,7 +245,7 @@ profileRoutes.delete("/me", async (c) => {
         SELECT SUM(CASE WHEN s.from_user_id = ${actor.id} THEN s.amount_cents
                         WHEN s.to_user_id   = ${actor.id} THEN -s.amount_cents ELSE 0 END)
         FROM settlements s
-        WHERE s.group_id = ${g.id} AND s.status IN ('claimed', 'confirmed')
+        WHERE s.group_id = ${g.id} AND s.status = 'confirmed'
       ), 0) AS net`;
     if (Number(row!.net) !== 0) unsettled.push(g.name as string);
   }

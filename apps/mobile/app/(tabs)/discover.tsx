@@ -201,7 +201,7 @@ export default function DiscoverScreen() {
             <Door
               icon="megaphone" tone={["#4CC2FF", "#1E6FB8"]}
               title="Join something open"
-              body="People post events anyone can come to. When one fills, it turns into a group with its own chat."
+              body="People post open events. The host decides when to create a group with its own chat."
               action="See open events"
               onPress={() => router.push("/(tabs)/feed")}
             />

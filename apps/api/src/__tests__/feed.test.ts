@@ -163,6 +163,28 @@ describe("likes and comments", () => {
 });
 
 describe("open events", () => {
+  it("feed and detail count joined guests only; interested people do not consume seats", async () => {
+    const event = await openEvent({ capacity: 3 });
+    const id = event.body.data.id;
+    expect((await put(joiner, `/posts/${id}/interest`, { status: "interested" })).status).toBe(200);
+    const feedBefore = (await get(host, "/feed?kind=open_event")).body.data.find((p: { id: string }) => p.id === id);
+    const detailBefore = (await get(host, `/posts/${id}`)).body.data;
+    expect(feedBefore.interest_count).toBe(0);
+    expect(detailBefore.interest_count).toBe(0);
+    expect(detailBefore.interests).toHaveLength(1);
+    expect(feedBefore.capacity - feedBefore.interest_count - 1).toBe(2);
+
+    expect((await put(other, `/posts/${id}/interest`, { status: "joined" })).status).toBe(200);
+    expect((await put(blocked, `/posts/${id}/interest`, { status: "joined" })).status).toBe(200);
+    const feedAfter = (await get(host, "/feed?kind=open_event")).body.data.find((p: { id: string }) => p.id === id);
+    const detailAfter = (await get(host, `/posts/${id}`)).body.data;
+    expect(feedAfter.interest_count).toBe(2);
+    expect(detailAfter.interest_count).toBe(feedAfter.interest_count);
+    expect(detailAfter.interests.filter((i: { status: string }) => i.status === "joined")).toHaveLength(2);
+    expect(feedAfter.capacity - feedAfter.interest_count - 1).toBe(0);
+    expect((await put(joiner, `/posts/${id}/interest`, { status: "joined" })).status).toBe(409);
+  });
+
   it("records interest and counts those who joined", async () => {
     const e = await openEvent();
     const r = await put(joiner, `/posts/${e.body.data.id}/interest`, { status: "joined" });

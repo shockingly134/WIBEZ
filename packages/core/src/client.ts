@@ -155,14 +155,21 @@ export function createClient(opts: ClientOptions) {
   const doFetch = opts.fetch ?? globalThis.fetch;
   const base = opts.baseUrl.replace(/\/$/, "");
 
+  type Credential = { scheme: "Session" | "Bearer" | "Dev"; value: string };
+  async function credential(): Promise<Credential | null> {
+    const [session, token] = await Promise.all([opts.getSessionToken?.(), opts.getToken?.()]);
+    if (session) return { scheme: "Session", value: session };
+    if (token) return { scheme: "Bearer", value: token };
+    const devUser = opts.devUserId;
+    return devUser ? { scheme: "Dev", value: devUser } : null;
+  }
+
   async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
     const headers: Record<string, string> = { "content-type": "application/json" };
 
-    const session = await opts.getSessionToken?.();
-    const token = await opts.getToken?.();
-    if (session) headers.authorization = `Session ${session}`;
-    else if (token) headers.authorization = `Bearer ${token}`;
-    else if (opts.devUserId) headers["x-dev-user-id"] = opts.devUserId;
+    const sentAs = await credential();
+    if (sentAs?.scheme === "Dev") headers["x-dev-user-id"] = sentAs.value;
+    else if (sentAs) headers.authorization = `${sentAs.scheme} ${sentAs.value}`;
 
     const res = await doFetch(`${base}${path}`, {
       method,
@@ -176,8 +183,13 @@ export function createClient(opts: ClientOptions) {
       // `unauthenticated` means the identity is gone. Every other 401 — a wrong
       // one-time code, most of all — is the caller's answer being wrong, not
       // their session being over.
-      if (res.status === 401 && code === "unauthenticated" && !path.startsWith("/auth/otp")) {
-        opts.onUnauthorized?.();
+      if (res.status === 401 && code === "unauthenticated" && !/^\/auth\/(otp|login|register|password)/.test(path)) {
+        // An old request can finish after logout/login or a development account
+        // switch. Only the credential actually rejected may expire local identity.
+        const current = await credential();
+        if (sentAs && current?.scheme === sentAs.scheme && current.value === sentAs.value) {
+          opts.onUnauthorized?.();
+        }
       }
       throw new ApiClientError(
         res.status,
@@ -194,18 +206,13 @@ export function createClient(opts: ClientOptions) {
     health: () => request<{ status: string; timestamp: string }>("GET", "/health"),
 
     // ── identity ──────────────────────────────────────────────────────────
-    /**
-     * Two ways in. With a Firebase token the response is the user; with a
-     * signup ticket from `verifyCode` it also carries a session, because
-     * proving the same address twice in a row is ceremony, not security.
-     */
-    register: (body: RegisterUser & { signup_ticket?: string }) => request<
-      PrivateUser & { user?: PrivateUser; token?: string; expires_at?: string }
-    >("POST", "/auth/register", body),
+    register: (body: RegisterUser & { signup_ticket: string }) => request<{
+      user: PrivateUser; token: string; expires_at: string;
+    }>("POST", "/auth/register", body),
     me: () => request<PrivateUser & { wibez_score: number | null }>("GET", "/auth/me"),
 
     // ── groups ────────────────────────────────────────────────────────────
-    listGroups: () => request<GroupSummary[]>("GET", "/groups"),
+    listGroups: (includeArchived = false) => request<GroupSummary[]>("GET", `/groups${includeArchived ? "?archived=true" : ""}`),
     createGroup: (body: { name: string; neighbourhood?: string; avatar_url?: string }) =>
       request<GroupSummary & { invite: { token: string; expires_at: string } }>(
         "POST", "/groups", body),
@@ -215,6 +222,9 @@ export function createClient(opts: ClientOptions) {
       request<Group>("PATCH", `/groups/${id}`, body),
     archiveGroup: (id: string) => request<Group>("POST", `/groups/${id}/archive`),
     listMembers: (id: string) => request<MemberWithScore[]>("GET", `/groups/${id}/members`),
+    transferGroup: (id: string, user_id: string) => request<{ owner_id: string }>("POST", `/groups/${id}/transfer`, { user_id }),
+    setMemberRole: (id: string, userId: string, role: "admin" | "member") => request<{ user_id: string; role: string }>("PATCH", `/groups/${id}/members/${userId}`, { role }),
+    removeMember: (id: string, userId: string) => request<{ removed: string }>("DELETE", `/groups/${id}/members/${userId}`),
     leaveGroup: (id: string) => request<{ left: true }>("DELETE", `/groups/${id}/members/me`),
     muteGroup: (id: string, muted: boolean) =>
       request<GroupMember>("PATCH", `/groups/${id}/members/me`, { notifications_muted: muted }),
@@ -332,7 +342,7 @@ export function createClient(opts: ClientOptions) {
     // ── chat ──────────────────────────────────────────────────────────────
     // Firestore owns messages in production; these hit the development
     // transport and are only reachable while dev auth is on.
-    messages: (groupId: string, opts: { before?: string; limit?: number } = {}) => {
+    messages: (groupId: string, opts: { before?: string; limit?: number; ids?: string } = {}) => {
       const q = new URLSearchParams();
       for (const [k, v] of Object.entries(opts)) if (v !== undefined) q.set(k, String(v));
       const query = q.toString();
@@ -342,7 +352,7 @@ export function createClient(opts: ClientOptions) {
     markRead: (groupId: string) =>
       request<{ last_read_at: string }>("PUT", `/groups/${groupId}/read`),
     sendMessage: (groupId: string, body: string, opts: {
-      reply_to?: string | null; attachment_url?: string | null;
+      reply_to?: string | null; attachment_url?: string | null; client_nonce?: string;
     } = {}) => request<ChatMessage>("POST", `/groups/${groupId}/messages`, {
       body, ...opts,
     }),
@@ -390,7 +400,7 @@ export function createClient(opts: ClientOptions) {
         entry: { activity_types: string[]; neighbourhood: string | null;
                  availability: string[]; status: string; joined_at: string } | null;
         eligibility: {
-          over_18: boolean; phone_verified: boolean;
+          phone_verified: boolean;
           quiz_done: boolean; no_open_report: boolean;
         };
         blocked_by: string | null;
@@ -421,15 +431,20 @@ export function createClient(opts: ClientOptions) {
 
     // ── signing in ────────────────────────────────────────────────────────
     // Public: no identity is attached to either of these.
-    requestCode: (email: string) =>
-      request<{ sent: true; message: string }>("POST", "/auth/otp/request", { email }),
-    verifyCode: (email: string, code: string) => request<
-      | { registration_required: true; email: string; signup_ticket: string; message: string }
-      | {
-          registration_required: false; token: string; expires_at: string;
-          user: { id: string; display_name: string; avatar_url: string | null; role: string };
-        }
-    >("POST", "/auth/otp/verify", { email, code }),
+    login: (email: string, password: string) => request<{
+      token: string; expires_at: string; user: PrivateUser;
+    }>("POST", "/auth/login", { email, password }),
+    requestCode: (email: string, purpose: "registration" | "recovery" = "registration") =>
+      request<{ sent: true; message: string }>("POST", "/auth/otp/request", { email, purpose }),
+    verifyCode: (email: string, code: string) => request<{
+      registration_required: true; email: string; signup_ticket: string; message: string;
+    }>("POST", "/auth/otp/verify", { email, code, purpose: "registration" }),
+    verifyRecoveryCode: (email: string, code: string) => request<{
+      recovery_required: true; email: string; recovery_ticket: string; message: string;
+    }>("POST", "/auth/otp/verify", { email, code, purpose: "recovery" }),
+    resetPassword: (recovery_ticket: string, password: string) => request<{
+      reset: true; message: string;
+    }>("POST", "/auth/password/reset", { recovery_ticket, password }),
     /** Development only — 404s unless the API has ALLOW_DEV_AUTH set. */
     devUsers: () => request<{
       id: string; display_name: string; email: string | null; role: string;

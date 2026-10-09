@@ -3,6 +3,8 @@ import {
   Alert, ScrollView, Share, Text, TextInput, View,
 } from "react-native";
 import { router } from "expo-router";
+import { notify } from "@/lib/dialog";
+import { inviteLink } from "@/lib/invite-link";
 import { api } from "@/lib/session";
 import { Avatar, Button, Card, Screen } from "@/components/ui";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
@@ -19,19 +21,19 @@ export default function NewGroupScreen() {
   const [busy, setBusy] = useState(false);
 
   async function create() {
-    if (name.trim().length === 0) return;
+    if (busy || name.trim().length === 0) return;
     setBusy(true);
     try {
       const group = await api.createGroup({
         name: name.trim(),
         neighbourhood: neighbourhood.trim() || undefined,
       });
-      const url = `https://wibez.app/join/${group.invite.token}`;
+      const url = inviteLink(group.invite.token);
       router.replace(`/groups/${group.id}`);
       await Share.share({ message: `Join ${group.name} on WIBEZ: ${url}` })
         .catch(() => undefined);
     } catch (e) {
-      Alert.alert("Couldn't create the group", e instanceof Error ? e.message : "Try again");
+      notify("Couldn't create the group", e instanceof Error ? e.message : "Try again");
     } finally {
       setBusy(false);
     }

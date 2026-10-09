@@ -1,7 +1,7 @@
 import {
   pgTable, pgEnum, uuid, varchar, text, boolean, integer, smallint,
   numeric, jsonb, timestamp, date, doublePrecision,
-  primaryKey, uniqueIndex, index,
+  primaryKey, uniqueIndex, index, unique, foreignKey,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -95,7 +95,7 @@ export const reportStatusEnum = pgEnum("report_status", [
 // IDENTITY
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** `dob` gates 18+, enforced server-side. Never exposed to other users. */
+/** Historical date of birth is nullable and is not collected in the beta. */
 export const users = pgTable("users", {
   id:           uuid("id").primaryKey().defaultRandom(),
   /** Null for accounts created by email OTP — Firebase owns phone auth only. */
@@ -104,7 +104,9 @@ export const users = pgTable("users", {
   email:        varchar("email", { length: 320 }),
   display_name: varchar("display_name", { length: 60 }).notNull(),
   avatar_url:   text("avatar_url"),
-  dob:          date("dob").notNull(),
+  dob:          date("dob"),
+  password_hash: text("password_hash"),
+  password_changed_at: timestamp("password_changed_at", { withTimezone: true }),
   role:         userRoleEnum("role").notNull().default("member"),
   created_at:   timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   deleted_at:   timestamp("deleted_at", { withTimezone: true }),
@@ -123,6 +125,7 @@ export const users = pgTable("users", {
  * limits in `packages/core/src/auth-otp.ts`.
  */
 export const authCodes = pgTable("auth_codes", {
+  purpose: varchar("purpose", { length: 16 }).notNull().default("registration"),
   id:         uuid("id").primaryKey().defaultRandom(),
   email:      varchar("email", { length: 320 }).notNull(),
   code_hash:  varchar("code_hash", { length: 64 }).notNull(),
@@ -251,6 +254,7 @@ export const groupMembers = pgTable("group_members", {
 }, (t) => ({
   pk:           primaryKey({ columns: [t.group_id, t.user_id] }),
   user_idx:     index("group_members_user_idx").on(t.user_id),
+  one_owner: uniqueIndex("group_members_one_owner").on(t.group_id).where(sql`${t.role} = 'owner' AND ${t.left_at} IS NULL`),
 }));
 
 /** The primary growth mechanic. Short tokens, real expiry. */
@@ -315,6 +319,7 @@ export const activityRequests = pgTable("activity_requests", {
   resolved_at:           timestamp("resolved_at", { withTimezone: true }),
   updated_at:            timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
+  id_group_unique: unique("activity_requests_id_group_unique").on(t.id, t.group_id),
   group_idx:    index("activity_requests_group_idx").on(t.group_id),
   /** the console's main read: open requests, highest score first */
   queue_idx:    index("activity_requests_queue_idx").on(t.status, t.priority_score),
@@ -454,6 +459,8 @@ export const expenses = pgTable("expenses", {
   voided_by:    uuid("voided_by").references(() => users.id),
   created_at:   timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
+  one_revision: uniqueIndex("expenses_one_revision").on(t.supersedes).where(sql`${t.supersedes} is not null`),
+  request_group_fk: foreignKey({ name: "expenses_request_group_fk", columns: [t.request_id, t.group_id], foreignColumns: [activityRequests.id, activityRequests.group_id] }),
   group_idx:   index("expenses_group_idx").on(t.group_id, t.spent_at),
   request_idx: index("expenses_request_idx").on(t.request_id),
   paid_by_idx: index("expenses_paid_by_idx").on(t.paid_by),
@@ -705,13 +712,12 @@ export const hostActions = pgTable("host_actions", {
 }));
 
 // ─────────────────────────────────────────────────────────────────────────────
-// DEVELOPMENT SCAFFOLDING — Firestore owns chat messages (ARCHITECTURE §1).
-// This table exists only so the chat UI can be built before a Firebase project
-// is available, and the routes that read it are gated on the dev-auth flag.
-// Removed in Sprint 1 once Firestore is wired.
+// Authenticated PostgreSQL chat. Legacy dev_* names are retained to preserve data.
+// Every API route checks active membership; migration0014 adds retry deduplication.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const devMessages = pgTable("dev_messages", {
+  client_nonce: uuid("client_nonce"),
   id:         uuid("id").primaryKey().defaultRandom(),
   thread_id:  uuid("thread_id").notNull().references(() => threads.id, { onDelete: "cascade" }),
   author_id:  uuid("author_id").notNull().references(() => users.id, { onDelete: "cascade" }),
@@ -728,6 +734,8 @@ export const devMessages = pgTable("dev_messages", {
   created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   thread_idx: index("dev_messages_thread_idx").on(t.thread_id, t.created_at),
+  nonce_key: uniqueIndex("dev_messages_client_nonce_key").on(t.thread_id, t.author_id, t.client_nonce).where(sql`${t.client_nonce} IS NOT NULL`),
+  cursor_idx: index("dev_messages_cursor_idx").on(t.thread_id, t.created_at.desc(), t.id.desc()),
 }));
 
 /** Ephemeral by nature: a stale row is simply old, and read with a short window. */
@@ -766,4 +774,18 @@ export const threadReads = pgTable("thread_reads", {
   last_read_at: timestamp("last_read_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   pk: primaryKey({ columns: [t.thread_id, t.user_id] }),
+}));
+
+export const authTicketUses = pgTable("auth_ticket_uses", {
+  ticket_hash: varchar("ticket_hash", { length: 64 }).primaryKey(),
+  consumed_at: timestamp("consumed_at", { withTimezone: true }).notNull().defaultNow(),
+});
+export const loginAttempts = pgTable("login_attempts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  email: varchar("email", { length: 320 }).notNull(),
+  request_ip: varchar("request_ip", { length: 64 }),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  email_idx: index("login_attempts_email_idx").on(t.email, t.created_at),
+  ip_idx: index("login_attempts_ip_idx").on(t.request_ip, t.created_at),
 }));

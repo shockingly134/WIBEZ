@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { Alert, ScrollView, Text, View } from "react-native";
+import { RefreshControl, ScrollView, Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import QRCode from "react-native-qrcode-svg";
+import { notify } from "@/lib/dialog";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { money, sgDate } from "@/lib/format";
@@ -28,6 +29,12 @@ export default function PayScreen() {
   // whether one exists, so the screen asks it rather than inferring.
   const plan = useApi(() => api.getRequest(id!), [id]);
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  async function refresh() {
+    setRefreshing(true);
+    try { await Promise.all([paynow.reload(), payments.reload(), plan.reload()]); }
+    finally { setRefreshing(false); }
+  }
 
   if (paynow.loading && !paynow.data) return <Screen><Loading /></Screen>;
   if (paynow.error) {
@@ -45,7 +52,7 @@ export default function PayScreen() {
       await api.markPaid(id!);
       await payments.reload();
     } catch (e) {
-      Alert.alert("Couldn't record that", e instanceof Error ? e.message : "Try again");
+      notify("Couldn't record that", e instanceof Error ? e.message : "Try again");
     } finally {
       setBusy(false);
     }
@@ -78,7 +85,10 @@ export default function PayScreen() {
 
   return (
     <Screen>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
+        <Button label={refreshing ? "Refreshing…" : "Refresh payment status"} variant="secondary" disabled={refreshing} onPress={() => void refresh()} />
+        {(payments.error || plan.error) && <ErrorNotice message={payments.error ?? plan.error!} onRetry={() => void refresh()} />}
         <View style={styles.amountBlock}>
           <Text style={styles.amount}>{money(d.amount_cents)}</Text>
           <Text style={styles.sub}>{money(d.per_head_cents)} each · one person pays</Text>

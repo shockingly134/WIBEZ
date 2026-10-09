@@ -28,6 +28,7 @@ const CODES = {
  * need the same mapping.
  */
 export function toQueueError(err: unknown): HttpError {
+  if (err instanceof HttpError) return err;
   const code = (err as { code?: string })?.code;
   const message = (err as { message?: string })?.message ?? "Queue transition failed";
   switch (code) {

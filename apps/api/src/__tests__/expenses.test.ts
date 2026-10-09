@@ -385,7 +385,7 @@ describe("settling up", () => {
     return gid as string;
   }
 
-  it("moves the balance on the claim, before it is confirmed", async () => {
+  it("keeps claimed money pending until recipient confirmation", async () => {
     const gid = await owing();
     const r = await post(a, `/groups/${gid}/settlements`, { to_user_id: owner, amount_cents: 3_000 });
     expect(r.status).toBe(201);
@@ -393,7 +393,9 @@ describe("settling up", () => {
     expect(r.body.data.reference).toMatch(/^SPLIT-/);
 
     const sheet = (await get(a, `/groups/${gid}/balances`)).body.data;
-    expect(sheet.you).toBe(0);
+    expect(sheet.you).toBe(-3_000);
+    await post(owner, `/settlements/${r.body.data.id}/confirm`);
+    expect((await get(a, `/groups/${gid}/balances`)).body.data.you).toBe(0);
   });
 
   it("puts the debt back when the payee disputes it", async () => {

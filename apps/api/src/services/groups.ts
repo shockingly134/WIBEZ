@@ -14,22 +14,21 @@ export async function membershipOf(groupId: string, userId: string) {
 }
 
 /**
- * Authorisation for every group route. A platform admin may read any group —
- * they work the queue — but membership is still what grants write access.
+ * Authorisation for member routes. Platform roles never impersonate group members.
  */
-export async function requireMember(groupId: string, actor: Actor): Promise<GroupRole | "platform_admin"> {
+export async function requireMember(groupId: string, actor: Actor): Promise<GroupRole> {
   const [group] = await sql`SELECT id FROM groups WHERE id = ${groupId}::uuid`;
   if (!group) throw notFound("group_not_found", "No such group");
 
   const role = await membershipOf(groupId, actor.id);
   if (role) return role;
-  if (actor.role === "admin") return "platform_admin";
+
   throw forbidden("not_a_member", "You are not a member of this group");
 }
 
 export async function requireGroupAdmin(groupId: string, actor: Actor) {
   const role = await requireMember(groupId, actor);
-  if (role === "member") {
+  if (role !== "owner" && role !== "admin") {
     throw forbidden("group_admin_required", "Only the group owner or an admin can do that");
   }
   return role;
@@ -42,3 +41,11 @@ export function inviteToken(): string {
 
 export const DEFAULT_INVITE_TTL_DAYS = 14;
 export const DEFAULT_INVITE_MAX_USES = 20;
+
+/** Archived groups preserve history and debt records, but accept no new content. */
+export async function requireGroupWritable(groupId: string, actor: Actor) {
+  const role = await requireMember(groupId, actor);
+  const [group] = await sql`SELECT archived_at FROM groups WHERE id = ${groupId}::uuid`;
+  if (group?.archived_at) throw forbidden("group_archived", "This group is archived and read-only");
+  return role;
+}

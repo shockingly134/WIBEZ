@@ -207,7 +207,7 @@ export default function SettingsScreen() {
         </Card>
 
         <Text style={styles.legal}>
-          WIBEZ · 18+ · Singapore. Everything here is on Singapore time.
+          WIBEZ · Singapore. Everything here is on Singapore time.
         </Text>
       </ScrollView>
     </Screen>

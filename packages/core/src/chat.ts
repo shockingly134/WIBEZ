@@ -38,6 +38,7 @@ export const ReplyPreviewSchema = z.object({
 
 export const ChatMessageSchema = z.object({
   id:         z.string(),
+  client_nonce: z.string().nullable().optional(),
   thread_id:  z.string(),
   author_id:  z.string(),
   author_name: z.string(),
@@ -73,14 +74,14 @@ export type ChatTransport = {
   send(
     threadId: string,
     body: string,
-    opts?: { reply_to?: string | null; attachment_url?: string | null },
+    opts?: { reply_to?: string | null; attachment_url?: string | null; client_nonce?: string },
   ): Promise<ChatMessage>;
   /**
    * Calls back whenever the thread changes. Returns an unsubscribe function.
    * The Firestore implementation is a snapshot listener; the development one
    * polls. The screen cannot tell the difference and should not try.
    */
-  subscribe(threadId: string, onChange: (messages: ChatMessage[]) => void): () => void;
+  subscribe(threadId: string, onChange: (messages: ChatMessage[]) => void, onError?: (error: Error) => void): () => void;
   /** Passing the emoji already on the message clears it — a tap is a toggle. */
   react(messageId: string, emoji: string | null): Promise<ChatMessage>;
   edit(messageId: string, body: string): Promise<ChatMessage>;
@@ -108,8 +109,17 @@ export function findMentions(
   );
   const hit = new Set<string>();
   const lower = body.toLowerCase();
-  for (const m of byLength) {
-    if (lower.includes(`@${m.display_name.toLowerCase()}`)) hit.add(m.id);
+  for (let index = 0; index < lower.length; index++) {
+    if (lower[index] !== "@" || (index > 0 && /[\p{L}\p{N}_]/u.test(lower[index - 1]!))) continue;
+    const member = byLength.find(m => {
+      const name = m.display_name.toLowerCase();
+      const tail = lower[index + name.length + 1];
+      return lower.startsWith(name, index + 1) && (!tail || !/[\p{L}\p{N}_]/u.test(tail));
+    });
+    if (member) {
+      for (const sameName of byLength.filter(m => m.display_name.toLowerCase() === member.display_name.toLowerCase())) hit.add(sameName.id);
+      index += member.display_name.length;
+    }
   }
   return [...hit];
 }
@@ -172,4 +182,11 @@ export function dayLabel(iso: string, now = new Date()): string {
     year: d.getFullYear() === now.getFullYear() ? undefined : "numeric",
     timeZone: "Asia/Singapore",
   });
+}
+
+/** Reconcile server acknowledgements by id/nonce, never by identical message text. */
+export function mergeMessages(...pages: readonly ChatMessage[][]): ChatMessage[] {
+  const byId = new Map<string, ChatMessage>();
+  for (const page of pages) for (const message of page) byId.set(message.id, message);
+  return [...byId.values()].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
 }
