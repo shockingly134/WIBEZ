@@ -288,5 +288,5 @@ export function readSignupTicket(ticket: string, now = new Date()): string | nul
 export async function consumeTicket(tx: TransactionSql, ticket: string): Promise<void> {
   const rows = await tx`INSERT INTO auth_ticket_uses(ticket_hash) VALUES (${sha256(ticket)})
     ON CONFLICT DO NOTHING RETURNING ticket_hash`;
-  if (!rows.length) throw new HttpError(401, "invalid_ticket", "Verification expired or already used. Request a new code.");
+  if (!rows.length) throw new HttpError(401, "invalid_ticket", "Verification expired or already used. Request a new email link.");
 }

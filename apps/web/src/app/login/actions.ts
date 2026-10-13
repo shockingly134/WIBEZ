@@ -6,7 +6,7 @@ import { SESSION_COOKIE } from "@/lib/session";
 const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
 const api = () => createClient({ baseUrl, fetch });
 export type LoginState = {
-  step: "login" | "email" | "code" | "register" | "reset";
+  step: "login" | "email" | "sent" | "register" | "reset";
   purpose?: "registration" | "recovery";
   email?: string; ticket?: string; message?: string; error?: string; redirectTo?: string;
 };
@@ -26,19 +26,6 @@ export async function authenticate(previous: LoginState, form: FormData): Promis
     if (action === "recover") return { step: "email", purpose: "recovery", email };
     if (action === "restart") return { step: "login", email };
     if (action === "change-email") return { step: "email", purpose, email };
-    if (action === "email" || action === "resend") {
-      const result = await api().requestCode(email, purpose);
-      return { step: "code", purpose, email, message: result.message };
-    }
-    if (action === "code") {
-      const code = String(form.get("code") ?? "").trim();
-      if (purpose === "registration") {
-        const result = await api().verifyCode(email, code);
-        return { step: "register", purpose, email, ticket: result.signup_ticket };
-      }
-      const result = await api().verifyRecoveryCode(email, code);
-      return { step: "reset", purpose, email, ticket: result.recovery_ticket };
-    }
     if (action === "login") session = await api().login(email, password);
     else if (action === "register" || action === "reset") {
       if (password !== String(form.get("confirmation") ?? "")) return { ...state, error: "Passwords do not match." };

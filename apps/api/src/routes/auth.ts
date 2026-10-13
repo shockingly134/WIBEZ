@@ -9,6 +9,7 @@ import { HttpError, badRequest, conflict, notFound, ok, unauthorized } from "../
 import { requireAuth } from "../middleware/auth";
 import { devAuthAllowed, isProduction } from "../env";
 import { mailer, signInMail } from "../services/mailer";
+import { verifiedFirebaseEmail } from "../services/firebase-email";
 import { hashPassword, verifyPassword } from "../services/password";
 import { WRONG_CODE_MESSAGE, admitLogin, checkCode, consumeTicket, createSession,
   issueCode, issueSignupTicket, readTicket, revokeAllSessions, revokeSession } from "../services/auth-session";
@@ -29,7 +30,7 @@ function callerIp(c: Parameters<typeof getConnInfo>[0]): string | null {
 }
 const CodeRequest = z.object({ email: z.string().min(3).max(320),
   purpose: z.enum(["registration", "recovery"]).default("registration") });
-const invalidTicket = () => unauthorized("Verification expired or already used. Request a new code.");
+const invalidTicket = () => unauthorized("Verification expired or already used. Request a new email link.");
 const invalidLogin = () => new HttpError(401, "invalid_credentials", "Email or password is incorrect. You can reset your password by email.");
 
 authRoutes.post("/otp/request", async c => {
@@ -60,6 +61,21 @@ authRoutes.post("/otp/verify", async c => {
   return purpose === "registration"
     ? ok(c, { registration_required: true, email, signup_ticket: ticket, message: "Email verified. Choose your name and password." })
     : ok(c, { recovery_required: true, email, recovery_ticket: ticket, message: "Email verified. Choose a new password." });
+});
+
+/** Firebase email-link sign-in proves mailbox access before WIBEZ issues a one-use ticket. */
+authRoutes.post("/firebase/verify", async c => {
+  const parsed = z.object({ id_token: z.string().min(20).max(8192),
+    purpose: z.enum(["registration", "recovery"]) })
+    .safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) throw badRequest("invalid_body", "Invalid verification request");
+  const proof = await verifiedFirebaseEmail(parsed.data.id_token);
+  const ticket = issueSignupTicket(proof.email, new Date(), parsed.data.purpose, proof.issued);
+  return parsed.data.purpose === "registration"
+    ? ok(c, { registration_required: true, email: proof.email, signup_ticket: ticket,
+      message: "Email verified. Choose your name and password." })
+    : ok(c, { recovery_required: true, email: proof.email, recovery_ticket: ticket,
+      message: "Email verified. Choose a new password." });
 });
 
 authRoutes.post("/login", async c => {

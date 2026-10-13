@@ -442,6 +442,9 @@ export function createClient(opts: ClientOptions) {
     verifyRecoveryCode: (email: string, code: string) => request<{
       recovery_required: true; email: string; recovery_ticket: string; message: string;
     }>("POST", "/auth/otp/verify", { email, code, purpose: "recovery" }),
+    verifyFirebaseLink: (id_token: string, purpose: "registration" | "recovery") => request<{
+      email: string; message: string; signup_ticket?: string; recovery_ticket?: string;
+    }>("POST", "/auth/firebase/verify", { id_token, purpose }),
     resetPassword: (recovery_ticket: string, password: string) => request<{
       reset: true; message: string;
     }>("POST", "/auth/password/reset", { recovery_ticket, password }),

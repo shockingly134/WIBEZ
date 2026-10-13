@@ -5,7 +5,7 @@ These scripts create synthetic users and records, deliberately exercise broken b
 ## Isolation
 
 1. Create a fresh temporary PostgreSQL cluster with initdb (UTF8), listen only on 127.0.0.1 port 55432, and create database wibez_audit.
-2. In every test process explicitly set DATABASE_URL=postgresql://127.0.0.1:55432/wibez_audit and NODE_ENV=development. Set ALLOW_DEV_AUTH=true and AUTH_SECRET to an audit-only value. Set RESEND_API_KEY, MAIL_FROM, FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY, ANTHROPIC_API_KEY and STRIPE_SECRET_KEY to empty strings. Explicit empty values prevent repo .env fallback.
+2. In every test process explicitly set DATABASE_URL=postgresql://127.0.0.1:55432/wibez_audit and NODE_ENV=development. Set ALLOW_DEV_AUTH=true and AUTH_SECRET to an audit-only value. Set MAIL_PROVIDER, SMTP_USER, SMTP_PASS, RESEND_API_KEY, MAIL_FROM, FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY, ANTHROPIC_API_KEY and STRIPE_SECRET_KEY to empty strings. Explicit empty values prevent repo .env fallback.
 3. In packages/db run `node node_modules/drizzle-kit/bin.cjs migrate`.
 4. Run each existing workspace test suite with `node node_modules/vitest/vitest.mjs run`. AI currently has no tests; its package command allows that. Keep Vitest file isolation enabled because several files close their SQL pool.
 5. From apps/api run `node --import tsx ../../docs/audit-main-app/stress-probes.ts`, then extra-probes.ts, fault-probes.ts and contract-probes.ts with the same prefix. Main probes save synthetic fixtures under /private/tmp; the others consume those fixtures.

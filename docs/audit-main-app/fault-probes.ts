@@ -1,7 +1,7 @@
 // Audit-only probes. These intentionally expose existing failures. Never use app data.
 function assertAuditDatabase() {
  if (!/^postgresql:\/\/(?:127\.0\.0\.1|localhost):55432\/wibez_audit$/.test(process.env.DATABASE_URL ?? '')) throw new Error('Disposable audit DATABASE_URL required; refusing configured app database');
- if (process.env.RESEND_API_KEY || process.env.MAIL_FROM) throw new Error('Disable outbound mail for audit');
+ if (process.env.RESEND_API_KEY || process.env.MAIL_FROM || process.env.SMTP_USER || process.env.SMTP_PASS || process.env.MAIL_PROVIDER) throw new Error('Disable outbound mail for audit');
 }
 import {readFileSync,writeFileSync} from 'node:fs';
 import {makeUser,get,post,put,daysFromNow} from '../../apps/api/src/__tests__/helpers.ts';
