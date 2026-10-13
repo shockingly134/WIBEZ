@@ -1,6 +1,9 @@
 # WIBEZ — 5-Week Sprint to Closed Beta
 
+> Historical schedule; use [the current team plan](TEAM-HACKATHON-PLAN-CURRENT.md) for active work and decisions.
+
 **Start: Tue 25 Aug 2026 · Closed beta: Sun 27 Sep 2026 · Budget: full-time, 8+ hrs/day**
+
 
 *Supersedes the 16-week 1–2 hr/day plan. Same scope, same exit criteria — compressed because the hours went up 5×, not because anything was cut.*
 
