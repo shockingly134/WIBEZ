@@ -1,6 +1,6 @@
 # WIBEZ — Architecture
 
-**v2.0 — group-first, request-queue model. Expo + Next.js + Firebase Auth + Postgres.**
+**v2.1 — group-first, request-queue model. Expo + Next.js + WIBEZ auth + Firebase email links + Postgres.** The current four-person execution plan is [TEAM-HACKATHON-PLAN-CURRENT.md](TEAM-HACKATHON-PLAN-CURRENT.md), using Nemotron on Nebius Token Factory, sourced planning, and shared votes. [PLAN-HACKATHON-NEBIUS.md](PLAN-HACKATHON-NEBIUS.md) supplies provider/credit research; [PLAN-GROUPS-INVITES-CHAT.md](PLAN-GROUPS-INVITES-CHAT.md) supplies detailed group/auth/chat patterns. The broader booking architecture below is historical and a later target; its Firestore and 18+ references do not describe the current beta.
 
 ---
 
@@ -27,7 +27,7 @@
               └─────────────────────────┘      └─────────────────┘
 ```
 
-**The split rule is unchanged:** Firebase owns identity and messages. Postgres owns anything you'd query, join, rank or report on — and the queue is nothing *but* ranking, so it is emphatically Postgres.
+**Current implementation:** WIBEZ owns email/password sessions in Postgres, Firebase email links verify new registration and recovery, and authenticated chat messages are served from Postgres. The diagram below shows an older proposed Firestore architecture.
 
 ## 2. Screens
 
@@ -267,7 +267,7 @@ You asked to be able to spin up as many users as you like. Build it properly so 
 
 - `pnpm db:seed --users=50` creates realistic Singapore users, groups, requests at every queue status, and feed posts
 - A **dev-only account switcher** in the Expo dev build — tap to become any seeded user. Gated on `__DEV__` *and* an env flag
-- Email/password auth enabled alongside phone in the dev Firebase project only, so you're not burning SMS
+- Email/password auth is the first invite-based beta method; phone verification is required before matchmaking opens
 - `pnpm db:reset` for a clean slate
 - **The 18+ check stays on even in dev.** Seeded users get valid DOBs. Never disable a safety rule for convenience — that's how it ships disabled
 

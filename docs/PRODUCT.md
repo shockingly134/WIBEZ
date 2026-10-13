@@ -2,7 +2,7 @@
 
 **Version 2.1 · 25 Aug 2026 · Owner: Shananth**
 *v2 replaces the slot-marketplace model with the group + request-queue model.*
-*v2.1 changes no scope — only the schedule. Build moved to full-time; see the 5-sprint plan in `ROADMAP.md`.*
+*Historical product definition. Current beta decisions are in [the team plan](TEAM-HACKATHON-PLAN-CURRENT.md); the dated schedule and several auth/age assumptions below have been superseded.*
 
 ---
 
@@ -103,12 +103,12 @@ Publish it in the app. Requests outside it still get reviewed, they just get a s
 
 ## 8. Accounts, verification, and being honest about the tradeoff
 
-For now, **signup is open and you can create as many users as you like.** That's the right call while you're building — verification gates make development miserable and there's nobody to protect yet.
+For the invite-based iOS/Android beta, existing users sign in with WIBEZ email/password; new registration and password recovery use Firebase email verification links. There is no DOB collection or age gate in this beta. Revisit age and phone verification before stranger matchmaking. The first milestone includes a host that responds only when asked and helps draft an activity plan; booking requests and binding quotes follow after real group use is observed. The [hackathon plan](PLAN-HACKATHON-NEBIUS.md) uses NVIDIA Nemotron on Nebius Token Factory with Tavily venue evidence and group votes. Any listed price is sourced and distinguished from unknown availability or a confirmed booking.
 
 But write it down as a *temporary* state, because the moment strangers meet strangers through matchmaking, it isn't. Before the matchmaking path opens to real users:
 
 - Phone verification becomes mandatory
-- 18+ is enforced server-side, never trusted from the client
+- No DOB or age gate in the current invite-based beta; revisit before stranger matchmaking
 - First meets between matched strangers are group-only, minimum 4, public venues
 - Report and block ship *before* matchmaking, not after
 - You personally review every report within 24 hours
@@ -123,7 +123,7 @@ Groups + invite links · group chat · per-group AI host · structured requests 
 Built in this order, which is also the dependency order: **groups + chat → queue + admin console → AI host → quotes/payments/receipts → feed + Wibez meter → safety + ship.** Sprint detail in `ROADMAP.md`, day detail in `DAILY_TASKS.md`.
 
 ### ⏸️ Deferred to v0.2+
-**Matchmaking — now fully out of v0.1.** It needs a user base and the complete safety layer, and none of the §10 success metrics depend on it. The safety work it requires (report, block, 24h triage, mandatory phone verification, server-side 18+) still ships inside v0.1, in Sprint 6 — so v0.2 can open the matched path without a safety scramble.
+**Matchmaking — now fully out of v0.1.** It needs a user base and the complete safety layer, and none of the §10 success metrics depend on it. The safety work it requires (report, block, 24h triage, appropriate identity and age policy) still ships inside v0.1, in Sprint 6 — so v0.2 can open the matched path without a safety scramble.
 
 Also deferred: in-app games · stories · annual giveaway · board-game delivery · overseas trips · birthday planning · membership tiers · Singpass · gym and venue partnerships · agentic auto-booking · expansion beyond Singapore.
 

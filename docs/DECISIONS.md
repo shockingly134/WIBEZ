@@ -119,3 +119,11 @@ One line per decision. Date, what you decided, and *why*. Future-you will not re
 | 2026-09-27 | The session cookie is set by Next on its own origin, not by the API | A cookie set by the API on port 3001 is never sent cross-origin from port 3000 under `SameSite=Lax`, and relaxing it to `None` to make that work hands the cookie to every site on the internet. Next forwards the token server-side instead |
 | 2026-09-27 | Dev mail transport refuses to run in production | A sign-in code written to a log instead of delivered is not a degraded experience, it is anybody with log access being able to sign in as anybody |
 
+| 2026-10-04 | First milestone is iOS/Android groups, invites, chat, and an opt-in AI planning host | Validate the group habit before building the human booking queue; no concierge trials have happened yet |
+| 2026-10-14 | Existing users sign in with WIBEZ email/password; new registration and recovery use Firebase email links; no DOB/age gate in beta | Current product decision and implementation; older auth and age decisions above are historical |
+| 2026-10-14 | Host runs from /plan or a button, offers create/update with a plan picker, and drafts editable plans | Members request help explicitly; one group can have multiple independent plans |
+| 2026-10-05 | Hackathon host uses NVIDIA Nemotron on Nebius Token Factory; validate inference before full mobile feature work | Meet the Nebius/NVIDIA challenge and expose integration risk early |
+| 2026-10-05 | Hackathon slice adds Tavily venue evidence and shared plan votes; booking and payments remain later work | Demonstrate useful group decisions grounded in sources within the October deadline |
+| 2026-10-05 | Partner credits fund measured prototype improvement, with inference/search reserve through judging | Credits are separate balances with expiry and prototype-use restrictions; paid production needs its own budget |
+| 2026-10-14 | Explicit yes votes define attendees; each plan creator organises and can transfer; group owner and admins manage the group | Prevent silent attendance and allow multiple concurrent plans with separate organisers |
+| 2026-10-14 | Pending settlements do not reduce confirmed balances; cancelled settlements are terminal | Money state must match recipient confirmation and remain auditable |

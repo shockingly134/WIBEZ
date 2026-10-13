@@ -2,20 +2,21 @@
 
 **A group chat that can actually book things.** Friend groups plan activities together; each group has its own AI host that turns the discussion into a structured booking request; requests land in a priority-ranked queue that a human admin reviews, quotes and books; the group gets an AI-generated e-receipt. Groups that need no booking just self-organise.
 
-Read `docs/PRODUCT.md` for scope and `docs/ARCHITECTURE.md` for the data model, priority formula and host state machine before making design decisions.
+Read `docs/TEAM-HACKATHON-PLAN-CURRENT.md` for the current four-person execution plan, `docs/TEAM-DECISION-TREES.md` for proposed policies, `docs/PRODUCT.md` for product scope, and `docs/ARCHITECTURE.md` for the broader data model. `docs/PLAN-HACKATHON-NEBIUS.md` supplies provider/credit discovery; its dated build schedule is superseded. `docs/PLAN-GROUPS-INVITES-CHAT.md` supplies detailed group/auth/chat patterns.
 
 ## Stack
 
 - **Monorepo:** pnpm workspaces + Turborepo
-- **Mobile:** Expo SDK 57, expo-router, React Native, TypeScript
+- **Mobile:** Expo + expo-router, React Native, TypeScript. Current app uses Expo SDK 53 and React 19; keep native versions aligned through Expo upgrades.
 - **Web:** Next.js 15 App Router, TypeScript, Tailwind — landing, `/join/[token]`, feed, and the `/admin` queue console
 - **API:** Hono on Node
 - **DB:** Postgres (Neon) via Drizzle ORM
-- **Auth:** email one-time codes (own implementation — Firebase has no email-OTP product), database-backed sessions; Firebase Auth for phone OTP when it lands
-- **Chat:** Firestore
+- **Auth:** WIBEZ email/password and revocable Postgres sessions; Firebase email links verify registration and password recovery.
+
+- **Chat:** authenticated Postgres API with polling (current implementation)
 - **Push:** FCM via expo-notifications
 - **Payments:** Stripe — card pre-auth for deposits, PayNow for activity payments
-- **AI:** Anthropic API; per-group host agent in `packages/ai`
+- **AI target:** NVIDIA Nemotron through Nebius Token Factory for requested plan drafts. Tavily and LangSmith are planned integrations; verify live calls before demo claims.
 
 ## Layout
 
@@ -48,13 +49,14 @@ packages/ai   The per-group AI host: prompts, tools, agent loop, evals
 7. **The AI host never invents a fact**, never promises a booking before `bookings.status = 'confirmed'`, never pretends to be human, and writes every action to `host_actions` before dispatching it.
 8. **Receipts: the model writes prose, never numbers.** Every currency figure in generated copy must appear verbatim in the SQL-computed set or the receipt is rejected. Receipts are immutable once issued.
 9. **Admin routes check `users.role = 'admin'` server-side** on every request and server action. Never rely on routing to hide the console.
-10. **18+ enforced server-side, always — including in dev.** Never disable a safety rule for convenience.
-11. **Dev-only tooling** (the account switcher, email auth) is gated on `__DEV__` **and** an env flag, with a test proving it cannot ship.
-12. **Soft-delete users and posts.** Attendance rows survive deletion — they feed other people's Wibez meters. Ledger rows survive too, for the same reason: they feed other people's wallets. A user with money outstanding cannot delete their account.
-13. **An expense's shares sum to its total, exactly.** Enforced by a deferred constraint trigger (migration 0009, `P0010`) as well as by `packages/core/src/split.ts`; `apps/api/src/services/expenses.ts` only maps the codes. Expenses are immutable — a correction supersedes (`P0011`). Splitting a quote divides `total_cents`; never multiply `per_head_cents` back, it is rounded up.
-14. **Sign-in is an email one-time code.** Codes are HMAC-ed with `AUTH_SECRET`, expire in 10 minutes, die after 5 wrong guesses, and are rate-limited per address and per IP. Sessions live in Postgres so they can be revoked. The sign-in form answers identically whether or not an address has an account — that difference is account enumeration.
-15. **Verifying a code never creates an account.** An account with no date of birth would walk past the 18+ check, so a new address gets a signed signup ticket and comes back with a name and a birthday.
-16. **WIBEZ never holds member-to-member money.** The ledger records who owes whom; members settle each other directly. Per-member collection by WIBEZ is opt-in per request, because it costs one bank reconciliation per member.
+10. **No DOB or age gate in the invite-based beta.** Revisit age policy before enabling stranger matching.
+11. **Dev-only tooling** (the account switcher and emulator shortcuts) is gated on `__DEV__` **and** an env flag, with a test proving it cannot ship.
+12. **Soft-delete users and posts.** Keep attendance and ledger records needed for other members' history and balances; enforce outstanding-debt policy server-side.
+13. **Expense shares sum to the total exactly.** Use the deferred constraint trigger and pure split calculations; correct expenses by superseding them.
+14. **Existing users sign in with email/password.** Firebase email links verify new registration and password recovery. Sessions live in Postgres so they can be revoked; avoid account enumeration.
+15. **New users register only after verified email.** Do not collect DOB for this beta. Confirm link handling on real devices.
+16. **WIBEZ does not hold member-to-member money.** Claims stay pending until the payee confirms; cancelled settlements remain terminal.
+
 
 ## Commands
 
