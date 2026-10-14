@@ -13,6 +13,8 @@ Copy-paste prompts in build order. Each is roughly one 1–2 hour session.
 
 ---
 
+> P0–P4 below are historical briefs. For active work, use [TEAM-HACKATHON-PLAN-CURRENT.md](TEAM-HACKATHON-PLAN-CURRENT.md). Auth, chat transport and age-gate instructions below are superseded.
+
 ## P0 · Scaffold the monorepo
 
 ```

@@ -1,8 +1,6 @@
 # WIBEZ — Architecture
 
-**Current beta — groups first. Expo 53 + Next.js + Hono + PostgreSQL; email/password with OTP registration/recovery and database sessions.**
-
-Runtime corrections below reflect the 9 October 2026 implementation. Sections explicitly marked proposed describe future work. See [IMPLEMENTATION-UPDATE.md](audit-main-app/IMPLEMENTATION-UPDATE.md) for verified behavior and remaining bugs; [DESIGN-DECISIONS.md](audit-main-app/DESIGN-DECISIONS.md) takes precedence over historical proposals.
+**v2.1 — group-first, request-queue model. Expo + Next.js + WIBEZ auth + Firebase email links + Postgres.** The current four-person execution plan is [TEAM-HACKATHON-PLAN-CURRENT.md](TEAM-HACKATHON-PLAN-CURRENT.md), using Nemotron on Nebius Token Factory, sourced planning, and shared votes. [PLAN-HACKATHON-NEBIUS.md](PLAN-HACKATHON-NEBIUS.md) supplies provider/credit research; [PLAN-GROUPS-INVITES-CHAT.md](PLAN-GROUPS-INVITES-CHAT.md) supplies detailed group/auth/chat patterns. The broader booking architecture below is historical and a later target; its Firestore and 18+ references do not describe the current beta.
 
 ---
 
@@ -21,13 +19,7 @@ Groups · Feed · Discover · Profile     Join · Feed · Admin
                  requests · votes · financial records
 ```
 
-**Runtime ownership:** only `apps/api` accesses PostgreSQL. It owns password/OTP authentication, revocable sessions and chat authorization. Firebase identity compatibility may remain in legacy code, but normal sign-in and chat do not require Firebase/Firestore.
-
-Chat uses the existing PostgreSQL `dev_messages`, `dev_message_reactions`, `dev_typing` and `thread_reads` tables behind authenticated API routes. Mobile polling runs three seconds after each completed request, revalidates loaded history and applies stable timestamp/ID pagination. Migration 0014 retains old table/column names for compatibility. `threads.firestore_path` is legacy metadata, not the live message transport. Push/background delivery and deployment-scale guarantees are not implemented by this polling contract.
-
-`packages/ai` is a stub; no model calls, AI action tools, evaluations or receipt generation run in the current app. The approved future model provider is Nebius with an NVIDIA open-source model.
-
-## 2. Screens and proposed surfaces
+**Current implementation:** WIBEZ owns email/password sessions in Postgres, Firebase email links verify new registration and recovery, and authenticated chat messages are served from Postgres. The diagram below shows an older proposed Firestore architecture.
 
 The table combines implemented routes with historical proposed surfaces; it is not a completion inventory. Current gaps are listed in the implementation update. In particular AI cards, some settings routes, matchmaking and receipt generation are unfinished.
 
@@ -284,7 +276,8 @@ You asked to be able to spin up as many users as you like. Build it properly so 
 
 - `pnpm db:seed --users=50` creates realistic Singapore users, groups, requests at every queue status, and feed posts
 - A **dev-only account switcher** in the Expo dev build — tap to become any seeded user. Gated on `__DEV__` *and* an env flag
-- Email/password sign-in and email OTP registration/recovery use the API and database sessions; see `AUTHENTICATION.md`.
+- Existing users sign in with email/password. New registration and password recovery verify email through Firebase links; WIBEZ sessions are stored in the database. See `AUTHENTICATION.md`.
+- Matchmaking stays unavailable until its safety and phone-verification requirements are met.
 - `pnpm db:reset` for a clean slate
 - The approved beta no longer collects date of birth or enforces an age gate. Historical values remain private and nullable.
 

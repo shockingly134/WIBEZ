@@ -2,20 +2,21 @@
 
 **Group chat and activity planning for Singapore.** The beta includes groups/chat plus visible booking, payment and expense tools. AI planning, multiple-plan chat cards and generated receipts remain unfinished; preserve that distinction in UI copy and documentation.
 
-Before changing scope or architecture, read `docs/audit-main-app/DESIGN-DECISIONS.md` for approved user choices, `docs/audit-main-app/IMPLEMENTATION-UPDATE.md` for current verification/gaps, and `docs/ARCHITECTURE.md` for runtime boundaries. Older product/roadmap proposals are superseded where these approved choices differ.
+Read `docs/TEAM-HACKATHON-PLAN-CURRENT.md` for the current four-person execution plan, `docs/TEAM-DECISION-TREES.md` for proposed policies, `docs/PRODUCT.md` for product scope, and `docs/ARCHITECTURE.md` for the broader data model. `docs/PLAN-HACKATHON-NEBIUS.md` supplies provider/credit discovery; its dated build schedule is superseded. `docs/PLAN-GROUPS-INVITES-CHAT.md` supplies detailed group/auth/chat patterns.
 
 ## Stack
 
 - **Monorepo:** pnpm workspaces + Turborepo
-- **Mobile:** Expo SDK 53, expo-router 5, React Native 0.79, React 19, TypeScript; package manifests/lockfile define exact versions
+- **Mobile:** Expo + expo-router, React Native, TypeScript. Current app uses Expo SDK 53 and React 19; keep native versions aligned through Expo upgrades.
 - **Web:** Next.js 15 App Router, TypeScript, Tailwind — landing, `/join/[token]`, feed, and the `/admin` queue console
 - **API:** Hono on Node
-- **DB:** PostgreSQL via Drizzle ORM; the configured DATABASE_URL selects the deployment
-- **Auth:** email/password sign-in, email OTP registration and recovery, database-backed sessions. Read `docs/AUTHENTICATION.md` when changing authentication or deploying its migration.
-- **Chat:** authenticated Hono API + PostgreSQL; mobile polling revalidates recent messages and loaded history. Historical `dev_*` table names remain in production transport; they do not imply development-only access.
-- **Push:** FCM/expo-notifications is a proposal; delivery integration is not verified.
-- **Payments:** SGD/PayNow recording and reconciliation plus member-to-member expense ledger. Stripe card pre-authorization is an unimplemented proposal.
-- **AI:** `packages/ai` is a stub. Approved hackathon implementation must use an NVIDIA open-source model through Nebius; earlier Anthropic host plans are superseded.
+- **DB:** Postgres (Neon) via Drizzle ORM
+- **Auth:** WIBEZ email/password and revocable Postgres sessions; Firebase email links verify registration and password recovery.
+
+- **Chat:** authenticated Postgres API with polling (current implementation)
+- **Push:** FCM via expo-notifications
+- **Payments:** Stripe — card pre-auth for deposits, PayNow for activity payments
+- **AI target:** NVIDIA Nemotron through Nebius Token Factory for requested plan drafts. Tavily and LangSmith are planned integrations; verify live calls before demo claims.
 
 ## Layout
 
@@ -48,13 +49,14 @@ packages/ai   AI host stub; prompts, tools, agent loop and evals remain to build
 7. **When implementing the planned AI host, use `/plan` or an explicit button.** Read disclosed recent relevant chat, let the requester choose create/update and an existing plan, and show an editable draft before publication. The host never invents a fact, never promises a booking before `bookings.status = 'confirmed'`, never pretends to be human, and writes every action to `host_actions` before dispatching it.
 8. **When implementing receipt generation: the model writes prose, never numbers.** Every currency figure in generated copy must appear verbatim in the SQL-computed set or the receipt is rejected. Receipts are immutable once issued.
 9. **Admin routes check `users.role = 'admin'` server-side** on every request and server action. Never rely on routing to hide the console.
-10. **The beta does not collect date of birth or enforce an age gate.** Preserve historical DOB values as nullable private data. This explicitly approved product decision supersedes earlier 18+ rules.
-11. **Dev-only tooling** (the account switcher and console mailer) is forbidden in production. The switcher needs `__DEV__` **and** an env flag, with tests proving the gate. Email/password and OTP verification are normal production authentication.
-12. **Soft-delete users and posts.** Attendance rows survive deletion — they feed other people's Wibez meters. Ledger rows survive too, for the same reason: they feed other people's wallets. A user with money outstanding cannot delete their account.
-13. **An expense's shares sum to its total, exactly.** Enforced by a deferred constraint trigger (migration 0009, `P0010`) as well as by `packages/core/src/split.ts`; `apps/api/src/services/expenses.ts` only maps the codes. Expenses are immutable — a correction supersedes (`P0011`). Splitting a quote divides `total_cents`; never multiply `per_head_cents` back, it is rounded up.
-14. **Sign-in uses email and password.** Hash passwords with salted scrypt; verify email by purpose-scoped OTP for registration and password recovery. Codes expire after 10 minutes and 5 wrong guesses. Enforce request limits atomically per address and IP. Password resets revoke every session and older recovery proof. Public failures must not reveal account existence.
-15. **Verifying a code never creates an account or grants a session.** Registration requires a verified, expiring, single-use signup ticket plus name and password. Recovery tickets cannot register, and signup tickets cannot reset passwords. Consume tickets in the same transaction as the account change.
-16. **Only confirmed settlements reduce balances.** Claimed payments stay pending; confirmed and cancelled states are terminal. WIBEZ never holds member-to-member money. The ledger records who owes whom; members settle each other directly. Per-member collection by WIBEZ is opt-in per request, because it costs one bank reconciliation per member.
+10. **No DOB or age gate in the invite-based beta.** Revisit age policy before enabling stranger matching.
+11. **Dev-only tooling** (the account switcher and emulator shortcuts) is gated on `__DEV__` **and** an env flag, with a test proving it cannot ship.
+12. **Soft-delete users and posts.** Keep attendance and ledger records needed for other members' history and balances; enforce outstanding-debt policy server-side.
+13. **Expense shares sum to the total exactly.** Use the deferred constraint trigger and pure split calculations; correct expenses by superseding them.
+14. **Existing users sign in with email/password.** Firebase email links verify new registration and password recovery. Sessions live in Postgres so they can be revoked; avoid account enumeration.
+15. **New users register only after verified email.** Do not collect DOB for this beta. Confirm link handling on real devices.
+16. **WIBEZ does not hold member-to-member money.** Claims stay pending until the payee confirms; cancelled settlements remain terminal.
+
 
 ## Commands
 
