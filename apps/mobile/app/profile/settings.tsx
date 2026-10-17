@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Alert, Pressable, ScrollView, Switch, Text, TextInput, View } from "react-native";
+import { Alert, Platform, Pressable, ScrollView, Share, Switch, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { api , signOut } from "@/lib/session";
@@ -7,6 +7,7 @@ import { useApi } from "@/lib/use-api";
 import { Button, Card, Loading, Screen } from "@/components/ui";
 import { makeStyles, radius, space, type, useTheme, type ThemeMode } from "@/components/theme";
 import { DevAccountSwitcher } from "@/components/dev-switcher";
+import { notify } from "@/lib/dialog";
 
 export default function SettingsScreen() {
   const { t, mode, scheme, setMode } = useTheme();
@@ -44,16 +45,29 @@ export default function SettingsScreen() {
     }
   }
 
+  /**
+   * Hands over the whole export as a file (B21). On web that is a download; on
+   * a phone it is the share sheet, where "Save to Files" or mail keeps it. The
+   * share sheet carries the JSON as text: a real file attachment needs
+   * expo-file-system and expo-sharing, which means a native rebuild.
+   */
   async function exportData() {
     try {
       const data = await api.exportMyData();
-      Alert.alert(
-        "Your data",
-        `${Object.keys(data).length} sections ready. Emailing the file lands with the mail ` +
-          `provider in Sprint 6; for now it is fetched and ready to hand over.`,
-      );
+      const json = JSON.stringify(data, null, 2);
+      const name = `wibez-export-${new Date().toISOString().slice(0, 10)}.json`;
+      if (Platform.OS === "web") {
+        const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = name;
+        link.click();
+        URL.revokeObjectURL(url);
+        return;
+      }
+      await Share.share({ title: name, message: json });
     } catch (e) {
-      Alert.alert("Could not export", e instanceof Error ? e.message : "Try again");
+      notify("Could not export", e instanceof Error ? e.message : "Try again");
     }
   }
 
