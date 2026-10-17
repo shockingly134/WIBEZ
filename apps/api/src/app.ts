@@ -74,6 +74,11 @@ export function createApp() {
      */
     const code = (err as { code?: string })?.code;
     if (code === "P0014") return fail(c, new HttpError(403, "group_archived", "This group is archived and read-only"));
+    // Plan identity and money association — migration 0015.
+    if (code === "P0015") return fail(c, new HttpError(409, "stale_plan_version", "This plan has changed since you loaded it. Reload it and try again."));
+    if (code === "P0016") return fail(c, new HttpError(403, "not_a_member", "Only members of the group can vote on its plans"));
+    if (code === "P0017") return fail(c, new HttpError(400, "organiser_not_member", "A plan's organiser has to be a current member of the group"));
+    if (code === "P0019") return fail(c, new HttpError(409, "payment_plan_mismatch", "That payment belongs to another member or plan"));
     if (code === "22P02") {
       return fail(c, new HttpError(400, "invalid_id", "That is not a valid id"));
     }

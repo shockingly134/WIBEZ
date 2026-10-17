@@ -72,17 +72,27 @@ inviteRoutes.post("/:token/accept", requireAuth, async (c) => {
   const role = await sql.begin(async (tx) => {
     const [group] = await tx`SELECT archived_at FROM groups WHERE id = ${invite.group_id} FOR UPDATE`;
     const [locked] = await tx`SELECT * FROM group_invites WHERE id = ${invite.id} FOR UPDATE`;
-    const [existing] = await tx`SELECT role, left_at FROM group_members WHERE group_id = ${invite.group_id} AND user_id = ${actor.id}`;
+    // A removed member needs to be asked back: only an invite made after the
+    // removal admits them. Someone who left on their own can use any link (ADR06).
+    // Compared in SQL, where the timestamps keep their microseconds.
+    const [existing] = await tx`
+      SELECT gm.role, gm.left_at, gm.removed_at IS NOT NULL AND gm.removed_at >= i.created_at AS removed_since_invite
+      FROM group_members gm JOIN group_invites i ON i.id = ${invite.id}
+      WHERE gm.group_id = ${invite.group_id} AND gm.user_id = ${actor.id}`;
     if (existing && !existing.left_at) return existing.role as string;
     const problem = inviteProblem({ ...invite, ...locked, archived_at: group!.archived_at } as InviteRow);
     if (problem) throw forbidden(problem.code, problem.message);
+    if (existing?.removed_since_invite) {
+      throw forbidden("removed_member_needs_new_invite", "You were removed from this group. Ask a member for a new invite link.");
+    }
     const [blocked] = await tx`
       SELECT 1 FROM blocks b JOIN group_members gm ON gm.group_id = ${invite.group_id} AND gm.left_at IS NULL
       WHERE (b.blocker_id = ${actor.id} AND b.blocked_id = gm.user_id)
          OR (b.blocked_id = ${actor.id} AND b.blocker_id = gm.user_id) LIMIT 1`;
     if (blocked) throw forbidden("blocked_member", "This group contains someone you have a block with");
     await tx`INSERT INTO group_members (group_id, user_id, role) VALUES (${invite.group_id}, ${actor.id}, 'member')
-      ON CONFLICT (group_id, user_id) DO UPDATE SET left_at = NULL, joined_at = NOW(), role = 'member'`;
+      ON CONFLICT (group_id, user_id) DO UPDATE SET left_at = NULL, joined_at = NOW(), role = 'member',
+        removed_at = NULL, removed_by = NULL`;
     await tx`UPDATE group_invites SET use_count = use_count + 1 WHERE id = ${invite.id}`;
     return "member";
   });
