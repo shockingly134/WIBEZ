@@ -16,6 +16,7 @@ import { searchRoutes } from "./routes/search";
 import { matchingRoutes } from "./routes/matching";
 import { paymentRoutes } from "./routes/payments";
 import { expenseRoutes } from "./routes/expenses";
+import { aiProviderReadiness } from "./services/ai-provider";
 
 export function createApp() {
   const app = new Hono();
@@ -47,6 +48,9 @@ export function createApp() {
 
   app.get("/health", (c) =>
     c.json({ data: { status: "ok", timestamp: new Date().toISOString() } }));
+
+  app.get("/readiness", (c) =>
+    c.json({ data: { status: "ok", ai: aiProviderReadiness(), timestamp: new Date().toISOString() } }));
 
   app.route("/auth", authRoutes);
   app.route("/groups", groupRoutes);

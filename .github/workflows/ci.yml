@@ -45,6 +45,9 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: Check tracked files for secrets
+        run: pnpm security:secrets
+
       - name: Apply migrations
         run: pnpm db:migrate
 

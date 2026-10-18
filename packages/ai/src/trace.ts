@@ -5,7 +5,7 @@
  * dependency of the provider client or of the mobile bundle.
  */
 export interface RedactedTraceEvent {
-  provider: "nebius";
+  provider: "nebius" | "tavily";
   stage: "request" | "response" | "error";
   model?: string;
   durationMs?: number;
@@ -18,6 +18,8 @@ export interface RedactedTraceEvent {
     promptTokens?: number;
     completionTokens?: number;
     totalTokens?: number;
+    searchCredits?: number;
+    spendCents?: number;
   };
   errorCode?: string;
 }

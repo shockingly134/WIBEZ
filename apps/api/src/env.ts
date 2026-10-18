@@ -24,6 +24,14 @@ export const env = {
   FIREBASE_CLIENT_EMAIL: process.env.FIREBASE_CLIENT_EMAIL ?? "",
   FIREBASE_PRIVATE_KEY: (process.env.FIREBASE_PRIVATE_KEY ?? "").replace(/\\n/g, "\n"),
 
+  // Provider credentials are server-only. Do not mirror these into any
+  // NEXT_PUBLIC_/EXPO_PUBLIC_ variable or client configuration.
+  NEBIUS_API_KEY: process.env.NEBIUS_API_KEY ?? "",
+  NEBIUS_MODEL: process.env.NEBIUS_MODEL ?? "nvidia/nemotron-3-super-120b-a12b",
+  TAVILY_API_KEY: process.env.TAVILY_API_KEY ?? "",
+  LANGCHAIN_API_KEY: process.env.LANGCHAIN_API_KEY ?? "",
+  LANGCHAIN_TRACING_V2: process.env.LANGCHAIN_TRACING_V2 === "true",
+
 } as const;
 
 export const isProduction = () => process.env.NODE_ENV === "production";

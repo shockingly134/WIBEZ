@@ -108,14 +108,51 @@ Updated 18 October 2026.
 
 | Task | Status | Evidence |
 |---|---|---|
-| A09 — retrieval claims, freshness, and tool limits | Ready to implement | Provider patterns and privacy limits are recorded above; domain retrieval contracts remain pending |
-| A10 — compatible native runtime/build policy | In progress | Expo/RN versions and native blockers are recorded in Part 1 |
+| A09 — retrieval claims, freshness, and tool limits | In progress | Added bounded public-query policy, Tavily adapter, evidence mapping, source/checked-time rules, and injection boundary; API/domain integration remains |
+| A10 — compatible native runtime/build policy | Review | Added `docs/architecture/NATIVE-RUNTIME-POLICY.md`; Expo/RN versions and native blockers are recorded in Part 1 |
 | F01 — align Expo/RN/Router versions | Not started | Requires package-manager bootstrap and dependency installation |
-| F02 — native assets/configuration/builds | Not started | Assets are present; full native toolchain/account proof is still unavailable |
-| F11 — CI typecheck/lint/test/secret checks | Not started | CI configuration and installed workspace tooling are not yet available |
+| F02 — native assets/configuration/builds | Blocked | Assets/configuration are present; full native toolchain/account proof is still unavailable |
+| F11 — CI typecheck/lint/test/secret checks | In progress | Existing Postgres CI now includes the tracked-file secret scanner; full hosted CI remains to be observed |
 | F12 — server-only Nebius adapter and capability tests | In progress | Added `packages/ai/src/nebius.ts` with model listing, completions, JSON mode, timeout, safe errors, and injected tests |
-| F13 — redacted tracing foundation | In progress | Added metadata-only `packages/ai/src/trace.ts`; LangSmith transport wiring remains pending account/dependency setup |
+| F13 — redacted tracing foundation | In progress | Added metadata-only tracing for Nebius/Tavily; LangSmith transport wiring remains pending account/dependency setup |
 | I13 — domain HTTPS and platform association | Blocked | Requires domain/DNS and native account access |
+
+## Part 2 — implementation batch completed on the Satwik branch
+
+The branch is `codex/satwik/F12-F13-nebius-provider-foundation`, tracking the
+same remote branch. The current implementation adds:
+
+- `packages/ai/src/retrieval.ts`: server-only Tavily client with bounded public
+  queries, privacy rejection, no raw page content, usage capture, safe errors,
+  and evidence conversion.
+- `packages/ai/src/constraints.ts` and `host-output.ts`: explicit hard/soft/
+  unknown constraint vocabulary and validation requiring two or three sourced
+  candidates or a clarification response.
+- `packages/ai/src/tool-policy.ts`: one allowlisted public-search tool and
+  retrieved-instruction stripping.
+- `packages/ai/src/budget.ts` and `host.ts`: per-run/global budget stop controls,
+  idempotency-key deduplication, bounded retry lifecycle, and safe state
+  transitions for the API/DB integration to persist.
+- `packages/ai/evals/`: synthetic cases and a small reporting harness for
+  ambiguity, conflicts, evidence, injection, duplicate triggers, and provider
+  failure. It reports declared sample size and results without inventing live
+  quality or latency numbers.
+- `.github/workflows/ci.yml`, `tools/check-secrets.mjs`, and
+  `docs/runbooks/CI-AND-SECRETS.md`: CI secret guard before migrations and
+  tests.
+- `apps/api/src/services/ai-provider.ts`, `apps/api/src/env.ts`, and
+  `/readiness`: server-only provider construction and redacted readiness
+  metadata. Missing credentials produce an unavailable provider rather than a
+  fake fallback; keys are not returned by the endpoint.
+- `docs/architecture/AI-RETRIEVAL-AND-HOST-POLICY.md` and
+  `docs/architecture/NATIVE-RUNTIME-POLICY.md`: reviewable policy decisions and
+  remaining integration gates.
+
+Verification on 18 October 2026: production AI sources typecheck with the
+temporary TypeScript 5.6.3 toolchain; 12 AI/evaluation tests pass with
+temporary Vitest 2.1.9; `tools/check-secrets.mjs` passes against 241 tracked
+text files; `git diff --check` passes. The full workspace CI still requires the
+team's pnpm/bootstrap, database, and native/runtime environments.
 
 ### F12/F13 implementation notes
 
