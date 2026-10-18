@@ -1,2 +1,3 @@
-// Per-group AI host agent — stub, implementation in Phase 2
-export const HOST_VERSION = "0.1.0";
+// Per-group AI host agent. Provider orchestration follows after the API-owned
+// trigger, context, lease, and publication boundaries are integrated.
+export const HOST_VERSION = "0.2.0";
