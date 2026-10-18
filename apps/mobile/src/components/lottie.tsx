@@ -1,3 +1,4 @@
+import { useReducedMotion } from "@/lib/motion";
 import { useEffect, useRef } from "react";
 import { View, type ViewStyle } from "react-native";
 import LottieView from "lottie-react-native";
@@ -18,20 +19,22 @@ export type LottieProps = {
  */
 export function Lottie({ source, size = 120, loop = false, playKey, style }: LottieProps) {
   const ref = useRef<LottieView>(null);
+  const reduced = useReducedMotion();
 
   useEffect(() => {
-    if (playKey === undefined) return;
+    if (reduced) { ref.current?.pause(); return; }
     ref.current?.reset();
     ref.current?.play();
-  }, [playKey]);
+  }, [playKey, reduced]);
 
   return (
     <View style={[{ width: size, height: size }, style]}>
       <LottieView
         ref={ref}
         source={source as never}
-        autoPlay
-        loop={loop}
+        autoPlay={!reduced}
+        progress={reduced ? 0.99 : undefined}
+        loop={!reduced && loop}
         style={{ width: size, height: size }}
       />
     </View>

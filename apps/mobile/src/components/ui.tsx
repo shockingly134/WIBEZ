@@ -2,8 +2,9 @@ import type { ReactNode } from "react";
 import { useEffect, useRef } from "react";
 import {
   ActivityIndicator, Animated, Easing, Image, Pressable, StyleSheet,
-  Text, View, type ViewStyle,
+  Text, View, type AccessibilityRole, type StyleProp, type ViewStyle,
 } from "react-native";
+import { useReducedMotion } from "@/lib/motion";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
 import { avatarGradient, elevationFor, initials, makeStyles, radius, space, type, useTheme } from "./theme";
@@ -21,7 +22,7 @@ export function Screen({ children }: { children: ReactNode }) {
 export function Card({
   children, style, outlined, tone,
 }: {
-  children: ReactNode; style?: ViewStyle; outlined?: boolean;
+  children: ReactNode; style?: StyleProp<ViewStyle>; outlined?: boolean;
   tone?: "brand" | "amber" | "green" | "red";
 }) {
   const { t } = useTheme();
@@ -42,18 +43,22 @@ export function Card({
 
 /** A press that acknowledges itself. Scale plus a light tap, nothing more. */
 export function Touchable({
-  children, onPress, style, haptic = "light", disabled,
+  children, onPress, style, haptic = "light", disabled, accessibilityLabel, selected, accessibilityRole = "button",
 }: {
-  children: ReactNode; onPress: () => void; style?: ViewStyle;
-  haptic?: "light" | "medium" | "none"; disabled?: boolean;
+  children: ReactNode; onPress: () => void; style?: StyleProp<ViewStyle>;
+  haptic?: "light" | "medium" | "none"; disabled?: boolean; accessibilityLabel?: string; selected?: boolean; accessibilityRole?: AccessibilityRole;
 }) {
   const scale = useRef(new Animated.Value(1)).current;
+  const reduced = useReducedMotion();
 
-  const spring = (to: number) =>
+  const spring = (to: number) => {
+    if (reduced) { scale.setValue(1); return; }
     Animated.spring(scale, { toValue: to, useNativeDriver: true, speed: 40, bounciness: 4 }).start();
+  };
 
   return (
     <Pressable
+      accessibilityRole={accessibilityRole} accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled: !!disabled, selected }}
       disabled={disabled}
       onPressIn={() => spring(0.975)}
       onPressOut={() => spring(1)}
@@ -99,7 +104,7 @@ export function Button({
 
   if (variant === "primary") {
     return (
-      <Touchable onPress={onPress} disabled={disabled} haptic="medium">
+      <Touchable accessibilityLabel={label} onPress={onPress} disabled={disabled} haptic="medium">
         <LinearGradient
           colors={[t.brand, t.brandDeep]}
           start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
@@ -112,7 +117,7 @@ export function Button({
   }
 
   return (
-    <Touchable onPress={onPress} disabled={disabled}>
+    <Touchable accessibilityLabel={label} onPress={onPress} disabled={disabled}>
       <View style={[
         styles.button,
         variant === "secondary" && { backgroundColor: t.surfaceAlt },
@@ -218,11 +223,13 @@ export function AvatarStack({ people, max = 5, size = 32 }: {
 
 /** A skeleton beats a spinner: it says what is about to appear. */
 export function Skeleton({ height = 16, width = "100%", radius: r = radius.sm, style }: {
-  height?: number; width?: number | `${number}%`; radius?: number; style?: ViewStyle;
+  height?: number; width?: number | `${number}%`; radius?: number; style?: StyleProp<ViewStyle>;
 }) {
   const { t } = useTheme();
   const pulse = useRef(new Animated.Value(0.4)).current;
+  const reduced = useReducedMotion();
   useEffect(() => {
+    if (reduced) { pulse.setValue(0.7); return; }
     const loop = Animated.loop(Animated.sequence([
       Animated.timing(pulse, { toValue: 0.9, duration: 800, useNativeDriver: true,
                                easing: Easing.inOut(Easing.quad) }),
@@ -231,7 +238,7 @@ export function Skeleton({ height = 16, width = "100%", radius: r = radius.sm, s
     ]));
     loop.start();
     return () => loop.stop();
-  }, [pulse]);
+  }, [pulse, reduced]);
 
   return (
     <Animated.View style={[
@@ -311,15 +318,20 @@ export function ErrorNotice({ message, onRetry }: { message: string; onRetry?: (
 
 /** Fades and lifts children in on mount. Staggered by index in a list. */
 export function FadeIn({ children, delay = 0, style }: {
-  children: ReactNode; delay?: number; style?: ViewStyle;
+  children: ReactNode; delay?: number; style?: StyleProp<ViewStyle>;
 }) {
-  const v = useRef(new Animated.Value(0)).current;
+  const v = useRef(new Animated.Value(1)).current;
+  const reduced = useReducedMotion();
   useEffect(() => {
-    Animated.timing(v, {
-      toValue: 1, duration: 320, delay, useNativeDriver: true,
+    if (reduced) { v.stopAnimation(); v.setValue(1); return; }
+    v.setValue(0);
+    const animation = Animated.timing(v, {
+      toValue: 1, duration: 260, delay, useNativeDriver: true,
       easing: Easing.out(Easing.cubic),
-    }).start();
-  }, [v, delay]);
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [v, delay, reduced]);
 
   return (
     <Animated.View style={[
