@@ -23,7 +23,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const title = `Join ${preview.group.name} on WIBEZ`;
   const description =
     `${preview.group.member_count} ${preview.group.member_count === 1 ? "person is" : "people are"} ` +
-    `already in. WIBEZ turns your group chat into a booked activity.`;
+    `already in. Chat and plan activities together on WIBEZ.`;
   return { title, description, openGraph: { title, description, type: "website" } };
 }
 
@@ -108,16 +108,15 @@ export default async function JoinPage({ params }: Props) {
             </li>
             <li className="flex gap-3">
               <span className="text-brand-primary">2</span>
-              The group&apos;s AI host turns the chat into a booking request.
+              Chat with your group and discuss activity plans.
             </li>
             <li className="flex gap-3">
               <span className="text-brand-primary">3</span>
-              A real person books it and sends everyone a receipt.
+              Agree on details together before making commitments.
             </li>
           </ul>
           <p className="text-xs text-neutral-500 mt-4 pt-4 border-t border-neutral-800">
-            Planning something that needs no booking? The host helps you sort it and gets
-            out of the way. That stays free, always.
+            AI planning is not available in this build. Group members can chat and plan together.
           </p>
         </div>
 
@@ -138,7 +137,7 @@ export default async function JoinPage({ params }: Props) {
           </p>
         )}
         <p className="text-center text-xs text-neutral-600 mt-8">
-          You must be 18 or over to use WIBEZ.
+          Joining shares your profile with the group.
         </p>
       </div>
     </main>

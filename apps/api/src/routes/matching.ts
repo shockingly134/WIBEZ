@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import {
   MAX_GROUP_SIZE, MIN_GROUP_SIZE, QUIZ, QUIZ_VERSION,
-  formGroups, isAdult, quizComplete, scoreQuiz, suggestGroupName,
+  formGroups, quizComplete, scoreQuiz, suggestGroupName,
   type Candidate,
 } from "@wibez/core";
 import { sql } from "../db";
@@ -21,7 +21,6 @@ import {
  *
  *   - the whole router is behind a flag that is off by default
  *   - phone verification is mandatory on this path, unlike the invite path
- *   - 18+ is re-checked from `users.dob`, never trusted from a client
  *   - blocks are a hard constraint inside group formation
  *   - a group is never formed below four people
  *   - a matched group's first meet must be somewhere a stranger can leave
@@ -57,8 +56,6 @@ for (const path of MATCHING_PATHS) {
 
 /** Everything that must be true before someone can be matched with a stranger. */
 async function eligibility(userId: string) {
-  const [user] = await sql`
-    SELECT dob FROM users WHERE id = ${userId}::uuid AND deleted_at IS NULL`;
 
   const [phone] = await sql`
     SELECT 1 FROM verifications
@@ -72,8 +69,6 @@ async function eligibility(userId: string) {
     WHERE reported_user_id = ${userId}::uuid AND status IN ('open', 'investigating')`;
 
   return {
-    // Re-derived from the date of birth every time — CLAUDE.md rule 10.
-    over_18: Boolean(user) && isAdult(user!.dob as string),
     phone_verified: Boolean(phone),
     quiz_done: Boolean(quiz) && quizComplete((quiz!.answers ?? {}) as Record<string, number>),
     no_open_report: !openReport,
@@ -81,8 +76,7 @@ async function eligibility(userId: string) {
 }
 
 const blockingReason = (e: Awaited<ReturnType<typeof eligibility>>) =>
-  !e.over_18 ? ["under_age", "You must be 18 or over."]
-  : !e.phone_verified ? ["phone_not_verified",
+  !e.phone_verified ? ["phone_not_verified",
       "Verify your phone number first. Meeting strangers is the one place we insist on it."]
   : !e.quiz_done ? ["quiz_incomplete", "Finish the quiz so we know who to put you with."]
   : !e.no_open_report ? ["report_open",
@@ -217,7 +211,6 @@ matchingRoutes.post("/admin/matching/run", requireAdmin, async (c) => {
     JOIN verifications v ON v.user_id = mp.user_id
       AND v.kind = 'phone' AND v.status = 'verified'
     WHERE mp.status = 'waiting'
-      AND u.dob <= (CURRENT_DATE - INTERVAL '18 years')
       AND NOT EXISTS (
         SELECT 1 FROM reports r
         WHERE r.reported_user_id = mp.user_id AND r.status IN ('open', 'investigating')

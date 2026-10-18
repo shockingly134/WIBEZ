@@ -6,15 +6,11 @@ const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
 /** Unauthenticated — for the public invite preview. */
 export const publicApi = createClient({ baseUrl, fetch });
 
-/**
- * The feed's server-rendered pages exist for organic reach: a link shared
- * outside the app has to render for someone who has never signed in. They read
- * through a seeded viewer locally; a deployment reads them as a service account
- * scoped to public posts only.
- */
+/** Authenticated feed pages use the caller's session; local dev fallback is API-gated. */
 export function feedApi() {
   return createClient({
     baseUrl,
+    getSessionToken: sessionToken,
     devUserId: process.env.FEED_DEV_USER_ID ?? process.env.ADMIN_DEV_USER_ID ?? null,
     fetch,
   });

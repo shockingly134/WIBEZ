@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
-import { Alert, ScrollView, Text, TextInput, View } from "react-native";
+import { ScrollView, Text, TextInput, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { splitExpense, type SplitInput } from "@wibez/core";
+import { parseDecimalCents, splitExpense, type SplitInput } from "@wibez/core";
+import { notify } from "@/lib/dialog";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { money } from "@/lib/format";
@@ -49,13 +50,10 @@ export default function NewExpenseScreen() {
   const participants = people.filter((m) => on[m.user_id] !== false).map((m) => m.user_id);
 
   /** Integer cents, parsed from what they typed. Never a float in flight. */
-  const totalCents = useMemo(() => {
-    const cleaned = amount.replace(/[^0-9.]/g, "");
-    if (!cleaned) return 0;
-    const [whole, frac = ""] = cleaned.split(".");
-    return Number(whole || 0) * 100 + Number(frac.padEnd(2, "0").slice(0, 2));
-  }, [amount]);
-
+  const parsedTotal = parseDecimalCents(amount);
+  const totalCents = parsedTotal ?? 0;
+  const amountError = amount.trim() && parsedTotal === null
+    ? "Enter a positive amount with at most two decimal places, such as 10.50." : null;
   /**
    * The split depends on the *contents* of `participants` and `values`, not on
    * their identity — both are rebuilt on every keystroke. These two keys make
@@ -66,23 +64,28 @@ export default function NewExpenseScreen() {
   const valuesKey = JSON.stringify(values);
 
   const split: SplitInput = useMemo(() => {
-    const num = (userId: string) => Number(values[userId] ?? "") || 0;
+    const num = (userId: string) => {
+      const value = values[userId]?.trim() ?? "";
+      if (!value) return mode === "shares" ? 1 : 0;
+      if (mode === "shares") return /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : NaN;
+      return parseDecimalCents(value, mode === "adjustment") ?? NaN;
+    };
     const participants = participantKey ? participantKey.split(",") : [];
 
     switch (mode) {
       case "exact":
         return { mode, amounts: participants.map((u) => ({
-          user_id: u, amount_cents: Math.round(num(u) * 100) })) };
+          user_id: u, amount_cents: num(u) })) };
       case "percent":
         return { mode, parts: participants.map((u) => ({
-          user_id: u, basis_points: Math.round(num(u) * 100) })) };
+          user_id: u, basis_points: num(u) })) };
       case "shares":
         return { mode, weights: participants.map((u) => ({
-          user_id: u, weight: Math.max(0, Math.round(num(u) || 1)) })) };
+          user_id: u, weight: num(u) })) };
       case "adjustment":
         return { mode, participants, adjustments: participants
           .filter((u) => num(u) !== 0)
-          .map((u) => ({ user_id: u, delta_cents: Math.round(num(u) * 100) })) };
+          .map((u) => ({ user_id: u, delta_cents: num(u) })) };
       default:
         return { mode: "equal", participants };
     }
@@ -97,6 +100,7 @@ export default function NewExpenseScreen() {
     preview?.ok ? preview.shares.find((s) => s.user_id === userId)?.amount_cents ?? 0 : null;
 
   async function add() {
+    if (busy || !preview?.ok || !description.trim() || amountError) return;
     setBusy(true);
     try {
       await api.money.addExpense(id!, {
@@ -105,7 +109,7 @@ export default function NewExpenseScreen() {
       });
       router.replace(`/groups/${id}/money`);
     } catch (e) {
-      Alert.alert("Couldn't add that", e instanceof Error ? e.message : "Try again");
+      notify("Couldn't add that", e instanceof Error ? e.message : "Try again");
     } finally {
       setBusy(false);
     }
@@ -122,16 +126,21 @@ export default function NewExpenseScreen() {
   return (
     <Screen>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <SectionLabel>Amount in Singapore dollars</SectionLabel>
         <View style={styles.amountBlock}>
           <Text style={styles.currency}>S$</Text>
           <TextInput
             style={styles.amountInput} value={amount} onChangeText={setAmount}
             keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={t.dim}
+            accessibilityLabel="Amount in Singapore dollars"
             autoFocus
           />
         </View>
 
+        {amountError && <Text accessibilityRole="alert" style={styles.problem}>{amountError}</Text>}
+        <SectionLabel>Description</SectionLabel>
         <TextInput
+          accessibilityLabel="Expense description"
           style={styles.description} value={description} onChangeText={setDescription}
           placeholder="What was it?" placeholderTextColor={t.dim} maxLength={140}
         />
@@ -186,6 +195,7 @@ export default function NewExpenseScreen() {
 
               {included && mode !== "equal" && (
                 <TextInput
+                  accessibilityLabel={`${m.display_name} ${MODE_COPY[mode].label}`}
                   style={styles.valueInput}
                   value={values[m.user_id] ?? ""}
                   onChangeText={(v) => setValues((s) => ({ ...s, [m.user_id]: v }))}

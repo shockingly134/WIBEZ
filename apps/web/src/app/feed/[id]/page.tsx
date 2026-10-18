@@ -61,7 +61,7 @@ export default async function PostPage({ params }: Props) {
 
   const isEvent = post.kind === "open_event";
   const joined = post.interests.filter((i) => i.status === "joined").length;
-  const spotsLeft = post.capacity !== null ? Math.max(0, post.capacity - joined) : null;
+  const spotsLeft = post.capacity !== null ? Math.max(0, post.capacity - joined - 1) : null;
 
   return (
     <main className="min-h-screen bg-neutral-950 text-white">

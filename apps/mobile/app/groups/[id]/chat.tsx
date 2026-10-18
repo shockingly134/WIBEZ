@@ -1,19 +1,25 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import * as Crypto from "expo-crypto";
+import { useIsFocused } from "@react-navigation/native";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator, Alert, Animated, Easing, FlatList, KeyboardAvoidingView,
-  Modal, Platform, Pressable, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Animated, Easing, FlatList, KeyboardAvoidingView,
+  Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
+import { REQUEST_STATUS_COPY } from "@/lib/format";
+import { useReducedMotion } from "@/lib/motion";
+import { confirmAction } from "@/lib/dialog";
 import * as Haptics from "expo-haptics";
-import { REACTIONS, dayLabel, groupMessages, withinEditWindow,
+import { REACTIONS, dayLabel, groupMessages, withinEditWindow, mergeMessages,
   type ChatMessage,
 } from "@wibez/core";
-import { api } from "@/lib/session";
+import { api, onSessionChange } from "@/lib/session";
 import { chat } from "@/lib/chat";
 import { useApi } from "@/lib/use-api";
-import { Avatar, Empty, Loading, Screen } from "@/components/ui";
+import { Avatar, Empty, ErrorNotice, Loading, Screen } from "@/components/ui";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 type Row = ReturnType<typeof groupMessages>[number] & { pending?: boolean; failed?: boolean };
@@ -80,14 +86,16 @@ function MessageSheet({
   const styles = useStylesSheet();
   const pop = useRef(new Animated.Value(0)).current;
   const visible = message !== null;
+  const reduced = useReducedMotion();
 
   useEffect(() => {
+    if (reduced) { pop.setValue(visible ? 1 : 0); return; }
     Animated.timing(pop, {
       toValue: visible ? 1 : 0, duration: visible ? 200 : 120,
       easing: visible ? Easing.out(Easing.back(1.4)) : Easing.in(Easing.quad),
       useNativeDriver: true,
     }).start();
-  }, [visible, pop]);
+  }, [visible, pop, reduced]);
 
   const actions: { icon: keyof typeof Ionicons.glyphMap; label: string;
                    onPress: () => void; danger?: boolean }[] = [
@@ -101,7 +109,7 @@ function MessageSheet({
   ];
 
   return (
-    <Modal transparent visible={visible} animationType="fade" onRequestClose={onClose}>
+    <Modal transparent visible={visible} animationType={reduced ? "none" : "fade"} onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose}>
         <Animated.View style={[styles.sheet, {
           opacity: pop,
@@ -191,6 +199,8 @@ function Bubble({ row, mine, onLongPress, onToggleReaction }: {
         )}
 
         <Pressable
+          accessibilityRole="button" accessibilityLabel="Message actions"
+          onPress={onLongPress}
           onLongPress={() => {
             void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
             onLongPress();
@@ -253,11 +263,17 @@ function Bubble({ row, mine, onLongPress, onToggleReaction }: {
 }
 
 export default function ChatScreen() {
+  const reduced = useReducedMotion();
+  const insets = useSafeAreaInsets();
   const { t } = useTheme();
   const styles = useStylesSheet();
   const { id } = useLocalSearchParams<{ id: string }>();
+  const focused = useIsFocused();
+  const sendIntent = useRef<{ body: string; reply: string | null; nonce: string } | null>(null);
   const group = useApi(() => api.getGroup(id!), [id]);
   const me = useApi(() => api.me(), []);
+  const plans = useApi(() => api.listRequests(id!), [id]);
+  const activePlans = (plans.data ?? []).filter(p => !["cancelled", "expired", "declined", "self_serve"].includes(p.status) && (p.status !== "booked" || p.preferred_windows.some(window => new Date(window.end).getTime() > Date.now())));
 
   const [messages, setMessages] = useState<ChatMessage[] | null>(null);
   const [pending, setPending] = useState<ChatMessage[]>([]);
@@ -272,25 +288,46 @@ export default function ChatScreen() {
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [reachedStart, setReachedStart] = useState(false);
   const listRef = useRef<FlatList<Row>>(null);
+  const [identity, setIdentity] = useState(0);
+  const [reloadChat, setReloadChat] = useState(0);
+  const nearBottom = useRef(true);
+  const [pinPreview, setPinPreview] = useState(false);
+  const generation = useRef(0);
+  const resetIdentityState = useCallback(() => {
+    generation.current++;
+    setMessages(null); setPending([]); setDraft(""); setSending(false);
+    setPinned([]); setTyping([]); setActing(null); setReplyTo(null); setEditing(null);
+    setPinPreview(false); setLoadingOlder(false); setReachedStart(false); setError(null);
+    sendIntent.current = null; nearBottom.current = true;
+  }, []);
+  useEffect(() => onSessionChange(() => { resetIdentityState(); setIdentity(v => v + 1); }), [resetIdentityState]);
+  useLayoutEffect(() => {
+    resetIdentityState();
+    return () => { generation.current++; };
+  }, [id, focused, identity, reloadChat, resetIdentityState]);
 
   /** Pulls the previous page when the list reaches the top of what it has. */
   const loadOlder = useCallback(async () => {
+    const requestGeneration = generation.current;
     const oldest = messages?.[0];
     if (!id || !oldest || loadingOlder || reachedStart) return;
     setLoadingOlder(true);
     try {
       const older = await chat.history(id, { before: oldest.id, limit: 50 });
+      if (generation.current !== requestGeneration) return;
       if (older.length === 0) setReachedStart(true);
-      else setMessages((all) => [...older, ...(all ?? [])]);
-    } catch {
-      // Leave the thread as it is; scrolling up again retries.
+      else setMessages((all) => mergeMessages(older, all ?? []));
+    } catch (e) {
+      if (generation.current !== requestGeneration) return;
+      setError(e instanceof Error ? e.message : "Could not load older messages. Scroll up to retry.");
     } finally {
-      setLoadingOlder(false);
+      if (generation.current === requestGeneration) setLoadingOlder(false);
     }
   }, [id, messages, loadingOlder, reachedStart]);
 
   /** Applies a reaction locally first — a tap should never wait on a round trip. */
   const toggleReaction = useCallback(async (message: ChatMessage, emoji: string) => {
+    const requestGeneration = generation.current;
     const already = message.reactions.find((r) => r.emoji === emoji && r.mine);
     const next = already ? null : emoji;
     void Haptics.selectionAsync().catch(() => undefined);
@@ -312,24 +349,28 @@ export default function ChatScreen() {
 
     try {
       const saved = await chat.react(message.id, next);
+      if (generation.current !== requestGeneration) return;
       setMessages((all) => (all ?? []).map((m) => m.id === saved.id ? saved : m));
-    } catch {
-      // The next poll brings back the truth.
+    } catch (e) {
+      if (generation.current !== requestGeneration) return;
+      setError(e instanceof Error ? e.message : "Could not update reaction");
+      setMessages(all => (all ?? []).map(m => m.id === message.id ? message : m));
     }
   }, []);
 
   useEffect(() => {
-    if (!id) return;
-    void api.markRead(id).catch(() => undefined);
+    if (!id || !focused) return;
+    const requestGeneration = generation.current;
     return chat.subscribe(id, (next) => {
+      if (generation.current !== requestGeneration) return;
       setMessages(next);
+      setError(null);
       // Anything arriving while the thread is open has been seen.
       void api.markRead(id).catch(() => undefined);
       // Anything the server has confirmed is no longer pending.
-      setPending((p) => p.filter((m) => !next.some((n) => n.body === m.body
-        && n.author_id === m.author_id)));
-    });
-  }, [id]);
+      setPending((p) => p.filter((m) => !next.some((n) => n.client_nonce === m.client_nonce && n.author_id === m.author_id)));
+    }, e => { if (generation.current === requestGeneration) setError(e.message); });
+  }, [id, identity, reloadChat, focused]);
 
   /**
    * A heartbeat while the draft has content, rather than a start/stop pair: a
@@ -337,35 +378,42 @@ export default function ChatScreen() {
    * "typing", and the server expires the signal on its own.
    */
   useEffect(() => {
-    if (!id) return;
+    if (!id || !focused || group.data?.archived_at) return;
+    const requestGeneration = generation.current;
     const active = draft.trim().length > 0;
     void chat.setTyping(id, active).catch(() => undefined);
     if (!active) return;
-    const beat = setInterval(() => void chat.setTyping(id, true).catch(() => undefined), 4000);
-    return () => clearInterval(beat);
-  }, [id, draft]);
+    const beat = setInterval(() => { if (generation.current === requestGeneration) void chat.setTyping(id, true).catch(() => undefined); }, 4000);
+    return () => { clearInterval(beat); if (generation.current === requestGeneration) void chat.setTyping(id, false).catch(() => undefined); };
+  }, [id, draft, identity, focused, reloadChat, group.data?.archived_at]);
 
   useEffect(() => {
-    if (!id) return;
+    if (!id || !focused) return;
+    const requestGeneration = generation.current;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
-      const [who, pins] = await Promise.all([
-        chat.typing(id).catch(() => []),
-        api.pinned(id).catch(() => []),
-      ]);
-      setTyping(who);
-      setPinned(pins);
+      try {
+        const [who, pins] = await Promise.all([chat.typing(id), api.pinned(id)]);
+        if (!stopped && generation.current === requestGeneration) { setTyping(who); setPinned(pins); }
+      } catch { /* The message transport owns the visible connection error. */ }
+      finally { if (!stopped && generation.current === requestGeneration) timer = setTimeout(() => void poll(), 4000); }
     };
     void poll();
-    const timer = setInterval(() => void poll(), 4000);
-    return () => clearInterval(timer);
-  }, [id]);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [id, identity, focused, reloadChat]);
 
   const send = useCallback(async () => {
+    const requestGeneration = generation.current;
     const body = draft.trim();
-    if (body.length === 0 || !id || !me.data) return;
+    if (body.length === 0 || !id || !me.data || sending || group.data?.archived_at) return;
 
+    if (!sendIntent.current || sendIntent.current.body !== body || sendIntent.current.reply !== (replyTo?.id ?? null)) {
+      sendIntent.current = { body, reply: replyTo?.id ?? null, nonce: Crypto.randomUUID() };
+    }
     const optimistic: ChatMessage = {
-      id: `pending-${Date.now()}`,
+      id: `pending-${Crypto.randomUUID()}`,
+      client_nonce: sendIntent.current.nonce,
       thread_id: "",
       author_id: me.data.id,
       author_name: me.data.display_name,
@@ -393,8 +441,10 @@ export default function ChatScreen() {
       setEditing(null);
       try {
         const saved = await chat.edit(target.id, body);
+        if (generation.current !== requestGeneration) return;
         setMessages((all) => (all ?? []).map((m) => m.id === saved.id ? saved : m));
       } catch (e) {
+        if (generation.current !== requestGeneration) return;
         setDraft(body);
         setEditing(target);
         setError(e instanceof Error ? e.message : "Could not save that edit");
@@ -410,22 +460,28 @@ export default function ChatScreen() {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
 
     try {
-      const saved = await chat.send(id, body, { reply_to: answering?.id ?? null });
-      setMessages((m) => [...(m ?? []), saved]);
+      const saved = await chat.send(id, body, { reply_to: answering?.id ?? null, client_nonce: optimistic.client_nonce! });
+      if (generation.current !== requestGeneration) return;
+      setMessages((m) => mergeMessages(m ?? [], [saved]));
+      nearBottom.current = true;
+      sendIntent.current = null;
       setPending((p) => p.filter((x) => x.id !== optimistic.id));
       setError(null);
     } catch (e) {
+      if (generation.current !== requestGeneration) return;
       setPending((p) => p.filter((x) => x.id !== optimistic.id));
       setDraft(body);
-      setError(e instanceof Error ? e.message : "Could not send that");
+      setReplyTo(answering);
+      setError(e instanceof Error ? e.message : "Could not send that. Try again.");
     } finally {
-      setSending(false);
+      if (generation.current === requestGeneration) setSending(false);
     }
-  }, [draft, id, me.data, replyTo, editing]);
+  }, [draft, id, me.data, replyTo, editing, sending, group.data?.archived_at]);
 
+  if ((!messages && error) || me.error || group.error) return <Screen><ErrorNotice message={error ?? me.error ?? group.error ?? "Could not load chat"} onRetry={() => { setReloadChat(v => v + 1); void me.reload(); void group.reload(); }} /></Screen>;
   if (!messages || !me.data) return <Screen><Loading /></Screen>;
 
-  const all = [...messages, ...pending];
+  const all = mergeMessages(messages, pending.filter(p => !messages.some(m => m.client_nonce && m.client_nonce === p.client_nonce)));
   const rows: Row[] = groupMessages(all).map((r) => ({
     ...r,
     pending: pending.some((p) => p.id === r.message.id),
@@ -433,13 +489,13 @@ export default function ChatScreen() {
 
   return (
     <Screen>
-      {/* The group is the title, and tapping it goes back to the group — the
-          convention every chat app already taught people. */}
+      {/* The profile header is the single entrance to members and group controls. */}
       <Stack.Screen
         options={{
           headerTitle: () => (
             <Pressable
-              onPress={() => router.push(`/groups/${id}`)}
+              onPress={() => router.push(`/groups/${id}/details`)}
+              accessibilityRole="button" accessibilityLabel="Open group profile and settings"
               style={styles.headerTitle}
             >
               <Avatar name={group.data?.name ?? "Group"} url={group.data?.avatar_url} size={32} />
@@ -448,17 +504,36 @@ export default function ChatScreen() {
                   {group.data?.name ?? ""}
                 </Text>
                 <Text style={styles.headerMeta}>
-                  {group.data?.member_count ?? 0} members
+                  {group.data?.member_count ?? 0} {group.data?.member_count === 1 ? "member" : "members"}
                 </Text>
               </View>
             </Pressable>
           ),
         }}
       />
+      <View style={styles.planStrip}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.planStripContent}>
+          {activePlans.map(plan => <Pressable key={plan.id} accessibilityRole="button"
+            accessibilityLabel={`Open plan ${plan.title}`} style={styles.planChip}
+            onPress={() => router.push(`/requests/${plan.id}`)}>
+            <Ionicons name="calendar-outline" size={16} color={t.violet} />
+            <Text style={styles.planChipTitle} numberOfLines={1}>{plan.title}</Text>
+            <Text style={styles.planChipStatus}>{REQUEST_STATUS_COPY[plan.status] ?? plan.status}</Text>
+            <Ionicons name="chevron-forward" size={14} color={t.dim} />
+          </Pressable>)}
+          {plans.error && <Pressable accessibilityRole="button" style={styles.planChip} onPress={plans.reload}><Text style={styles.planChipTitle}>Plans unavailable · Retry</Text></Pressable>}
+          {!group.data?.archived_at && <Pressable accessibilityRole="button" accessibilityLabel="Create another plan"
+            style={styles.planChip} onPress={() => router.push(`/groups/${id}/plan`)}>
+            <Ionicons name="add-circle-outline" size={18} color={t.violet} />
+            <Text style={styles.planChipTitle}>{activePlans.length ? "New plan" : "Plan something"}</Text>
+          </Pressable>}
+        </ScrollView>
+      </View>
       {pinned.length > 0 && (
         <Pressable
           style={styles.pinnedBar}
-          onPress={() => listRef.current?.scrollToEnd({ animated: true })}
+          accessibilityRole="button" accessibilityLabel="View pinned messages"
+          onPress={() => setPinPreview(true)}
         >
           <Ionicons name="pin" size={14} color={t.amber} />
           <Text style={styles.pinnedBody} numberOfLines={1}>{pinned[0]!.body}</Text>
@@ -468,6 +543,13 @@ export default function ChatScreen() {
         </Pressable>
       )}
 
+      <Modal visible={pinPreview} transparent animationType={reduced ? "none" : "fade"} onRequestClose={() => setPinPreview(false)}>
+        <View style={styles.backdrop}><View style={[styles.actions, { width: "90%", maxHeight: "75%", padding: space.lg }]}>
+          <Text style={styles.headerName}>Pinned messages</Text>
+          <FlatList data={pinned} keyExtractor={m => m.id} renderItem={({ item }) => <View style={{ paddingVertical: space.md }}><Text style={styles.author}>{item.author_name}</Text><Text style={styles.body}>{item.body}</Text></View>} />
+          <Pressable accessibilityRole="button" onPress={() => setPinPreview(false)} style={styles.action}><Text style={styles.actionLabel}>Close</Text></Pressable>
+        </View></View>
+      </Modal>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -479,20 +561,19 @@ export default function ChatScreen() {
           keyExtractor={(r) => r.message.id}
           contentContainerStyle={styles.list}
           onContentSizeChange={() =>
-            !loadingOlder && listRef.current?.scrollToEnd({ animated: false })}
+            !loadingOlder && nearBottom.current && listRef.current?.scrollToEnd({ animated: false })}
           onScroll={(e) => {
-            if (e.nativeEvent.contentOffset.y < 60) void loadOlder();
+            const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+            nearBottom.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 100;
+            if (contentOffset.y < 60) void loadOlder();
           }}
           scrollEventThrottle={64}
           ListHeaderComponent={
-            <View style={styles.intro}>
+            <View style={[styles.intro, rows.length > 0 && { paddingBottom: 0, gap: 0 }]}>
               {loadingOlder && <ActivityIndicator color={t.dim} style={{ marginBottom: space.md }} />}
-              <Avatar name={group.data?.name ?? "Group"} size={56} />
-              <Text style={styles.introTitle}>{group.data?.name ?? ""}</Text>
-              <Text style={styles.introBody}>
-                This is the start of the group. Decide what you want to do — if it needs
-                booking, say so and it goes in the queue.
-              </Text>
+              {rows.length === 0 && <Avatar name={group.data?.name ?? "Group"} size={56} />}
+              {rows.length === 0 && <Text style={styles.introTitle}>{group.data?.name ?? ""}</Text>}
+
             </View>
           }
           ListEmptyComponent={
@@ -511,7 +592,7 @@ export default function ChatScreen() {
                   <Bubble
                     row={item}
                     mine={item.message.author_id === me.data!.id}
-                    onLongPress={() => setActing(item.message)}
+                    onLongPress={() => { if (!item.message.deleted && !group.data?.archived_at && !item.pending) setActing(item.message); }}
                     onToggleReaction={(emoji) => toggleReaction(item.message, emoji)}
                   />
                 )}
@@ -544,34 +625,32 @@ export default function ChatScreen() {
             setActing(null);
           }}
           onDelete={() => {
+            const requestGeneration = generation.current;
             const target = acting;
             setActing(null);
             if (!target) return;
-            Alert.alert("Delete this message?", "Everyone sees that it was deleted.", [
-              { text: "Keep", style: "cancel" },
-              {
-                text: "Delete", style: "destructive",
-                onPress: async () => {
-                  try {
-                    const saved = await chat.remove(target.id);
-                    setMessages((all) => (all ?? []).map((m) => m.id === saved.id ? saved : m));
-                  } catch (e) {
-                    setError(e instanceof Error ? e.message : "Could not delete that");
-                  }
-                },
-              },
-            ]);
+            confirmAction("Delete this message?", "Everyone sees that it was deleted.", async () => {
+              if (generation.current !== requestGeneration) return;
+              try {
+                const saved = await chat.remove(target.id);
+                if (generation.current !== requestGeneration) return;
+                setMessages(all => (all ?? []).map(m => m.id === saved.id ? saved : m));
+              } catch (e) { if (generation.current === requestGeneration) setError(e instanceof Error ? e.message : "Could not delete that"); }
+            }, "Delete");
           }}
           onPin={async () => {
+            const requestGeneration = generation.current;
             const target = acting;
             setActing(null);
             if (!target) return;
             try {
               const saved = await chat.pin(target.id, !target.pinned_at);
+              if (generation.current !== requestGeneration) return;
               setMessages((all) => (all ?? []).map((m) => m.id === saved.id ? saved : m));
-              setPinned(await api.pinned(id!).catch(() => []));
+              const pins = await api.pinned(id!);
+              if (generation.current === requestGeneration) setPinned(pins);
             } catch (e) {
-              setError(e instanceof Error ? e.message : "Could not pin that");
+              if (generation.current === requestGeneration) setError(e instanceof Error ? e.message : "Could not pin that");
             }
           }}
         />
@@ -606,8 +685,9 @@ export default function ChatScreen() {
           </View>
         )}
 
-        <View style={styles.composer}>
+        {group.data?.archived_at ? <View style={styles.banner}><Text style={styles.body}>Archived group · chat is read-only. Existing debts can still be settled.</Text></View> : <View style={[styles.composer, { paddingBottom: Math.max(insets.bottom, 12) }]}>
           <Pressable
+            accessibilityRole="button" accessibilityLabel="Plan an activity"
             style={styles.plan}
             onPress={() => router.push(`/groups/${id}/plan`)}
             hitSlop={6}
@@ -616,6 +696,7 @@ export default function ChatScreen() {
           </Pressable>
 
           <TextInput
+            accessibilityLabel="Message"
             value={draft}
             onChangeText={setDraft}
             placeholder="Message"
@@ -626,6 +707,7 @@ export default function ChatScreen() {
           />
 
           <Pressable
+            accessibilityRole="button" accessibilityLabel={editing ? "Save message edit" : "Send message"}
             onPress={send}
             disabled={draft.trim().length === 0 || sending}
             style={[styles.send, draft.trim().length === 0 && { opacity: 0.35 }]}
@@ -635,16 +717,21 @@ export default function ChatScreen() {
               ? <ActivityIndicator size="small" color={t.onBrand} />
               : <Ionicons name="arrow-up" size={20} color="#fff" />}
           </Pressable>
-        </View>
+        </View>}
       </KeyboardAvoidingView>
     </Screen>
   );
 }
 
 const useStylesSheet = makeStyles((t) => ({
+  planStrip: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border },
+  planStripContent: { paddingHorizontal: 16, paddingVertical: 8, gap: 8 },
+  planChip: { minHeight: 44, maxWidth: 300, paddingHorizontal: 12, borderRadius: 14, backgroundColor: t.violetSoft, flexDirection: "row", alignItems: "center", gap: 7 },
+  planChipTitle: { ...type.smallMed, color: t.text, flexShrink: 1 },
+  planChipStatus: { ...type.micro, color: t.muted },
   headerTitle: { flexDirection: "row", alignItems: "center", gap: space.sm },
   headerName: { ...type.bodyMed, color: t.text, maxWidth: 190 },
-  headerMeta: { fontSize: 11, color: t.dim, marginTop: 1 },
+  headerMeta: { fontSize: 12, color: t.dim, marginTop: 1 },
 
   list: { paddingHorizontal: space.md, paddingVertical: space.lg, flexGrow: 1 },
 
@@ -746,7 +833,7 @@ const useStylesSheet = makeStyles((t) => ({
     backgroundColor: t.bg,
   },
   plan: {
-    width: 38, height: 38, borderRadius: 19, backgroundColor: t.surfaceAlt,
+    width: 48, height: 48, borderRadius: 24, backgroundColor: t.surfaceAlt,
     alignItems: "center", justifyContent: "center",
   },
   input: {
@@ -756,7 +843,7 @@ const useStylesSheet = makeStyles((t) => ({
     ...type.body, color: t.text,
   },
   send: {
-    width: 38, height: 38, borderRadius: 19, backgroundColor: t.brand,
+    width: 48, height: 48, borderRadius: 24, backgroundColor: t.brand,
     alignItems: "center", justifyContent: "center",
   },
 }));

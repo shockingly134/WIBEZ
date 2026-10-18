@@ -4,6 +4,7 @@ import { text } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, conflict, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
+import { requireOwnedUploads } from "../services/social-media";
 import { blockedUserIds } from "../services/blocks";
 import { DEFAULT_INVITE_MAX_USES, DEFAULT_INVITE_TTL_DAYS, inviteToken } from "../services/groups";
 
@@ -32,7 +33,14 @@ const CreatePost = z.object({
 
 async function loadPost(id: string) {
   const [post] = await sql`
-    SELECT * FROM posts WHERE id = ${id}::uuid AND deleted_at IS NULL`;
+    SELECT p.*, u.display_name AS author_name, u.avatar_url AS author_avatar,
+           g.name AS group_name, v.name AS venue_name, v.neighbourhood,
+           (SELECT count(*)::int FROM post_likes WHERE post_id = p.id) AS like_count,
+           (SELECT count(*)::int FROM post_comments WHERE post_id = p.id AND deleted_at IS NULL) AS comment_count,
+           (SELECT count(*)::int FROM event_interests WHERE post_id = p.id AND status = 'joined') AS interest_count
+    FROM posts p JOIN users u ON u.id = p.author_id
+    LEFT JOIN groups g ON g.id = p.group_id LEFT JOIN venues v ON v.id = p.venue_id
+    WHERE p.id = ${id}::uuid AND p.deleted_at IS NULL AND u.deleted_at IS NULL`;
   if (!post) throw notFound("post_not_found", "No such post");
   return post;
 }
@@ -52,6 +60,11 @@ async function loadVisiblePost(actorId: string, id: string) {
   if (blocked.includes(post.author_id as string)) {
     throw notFound("post_not_found", "No such post");
   }
+  if (post.visibility !== "public" && post.author_id !== actorId) {
+    const [member] = await sql`SELECT 1 FROM group_members
+      WHERE group_id = ${post.group_id} AND user_id = ${actorId} AND left_at IS NULL`;
+    if (!member) throw notFound("post_not_found", "No such post");
+  }
   return post;
 }
 
@@ -62,6 +75,7 @@ feedRoutes.post("/posts", async (c) => {
     throw badRequest("invalid_body", parsed.error.issues.map((i) => i.message).join("; "));
   }
   const b = parsed.data;
+  await requireOwnedUploads(actor.id,b.media.map(m=>m.url));
 
   if (b.kind === "open_event" && (!b.event_at || !b.capacity)) {
     throw badRequest("event_needs_details", "An open event needs a date and a capacity");
@@ -115,9 +129,18 @@ feedRoutes.get("/feed", async (c) => {
     throw badRequest("invalid_cursor", "before must be an ISO 8601 timestamp");
   }
 
+  const beforeId = c.req.query("before_id");
+  if (beforeId !== undefined && (!before || !z.string().uuid().safeParse(beforeId).success)) {
+    throw badRequest("invalid_cursor", "before_id must be a UUID paired with before");
+  }
   const kind = c.req.query("kind");
   if (kind !== undefined && kind !== "recap" && kind !== "open_event") {
     throw badRequest("invalid_kind", "kind must be recap or open_event");
+  }
+
+  const scope = c.req.query("scope");
+  if (scope !== undefined && scope !== "explore") {
+    throw badRequest("invalid_scope", "scope must be explore");
   }
 
   const rows = await sql`
@@ -129,7 +152,10 @@ feedRoutes.get("/feed", async (c) => {
            (SELECT count(*)::int FROM post_likes l WHERE l.post_id = p.id) AS like_count,
            (SELECT count(*)::int FROM post_comments cm
              WHERE cm.post_id = p.id AND cm.deleted_at IS NULL) AS comment_count,
-           (SELECT count(*)::int FROM event_interests e WHERE e.post_id = p.id) AS interest_count,
+           (SELECT count(*)::int FROM event_interests e WHERE e.post_id = p.id AND e.status = 'joined') AS interest_count,
+           EXISTS (SELECT 1 FROM event_interests e WHERE e.post_id = p.id
+                     AND e.user_id = ${actor.id} AND e.status = 'joined') AS viewer_joined,
+           (p.author_id = ${actor.id}) AS viewer_host,
            EXISTS (SELECT 1 FROM post_likes l
                     WHERE l.post_id = p.id AND l.user_id = ${actor.id}) AS liked_by_me,
            coalesce((SELECT json_agg(json_build_object('url', m.url, 'width', m.width,
@@ -140,12 +166,21 @@ feedRoutes.get("/feed", async (c) => {
     LEFT JOIN groups g ON g.id = p.group_id
     LEFT JOIN venues v ON v.id = p.venue_id
     WHERE p.deleted_at IS NULL
-      AND p.visibility = 'public'
+      AND (p.visibility = 'public' ${scope === "explore" ? sql`OR p.author_id = ${actor.id}
+        OR EXISTS (SELECT 1 FROM group_members gm WHERE gm.group_id = p.group_id
+                    AND gm.user_id = ${actor.id} AND gm.left_at IS NULL)` : sql``})
+      ${scope === "explore" ? sql`AND p.kind = 'open_event' AND (
+        p.author_id = ${actor.id}
+        OR EXISTS (SELECT 1 FROM event_interests e WHERE e.post_id = p.id
+                    AND e.user_id = ${actor.id} AND e.status = 'joined')
+        OR (p.event_at >= now() AND p.group_id IS NULL AND (p.capacity IS NULL OR
+          (SELECT count(*) FROM event_interests e WHERE e.post_id = p.id AND e.status = 'joined') + 1 < p.capacity))
+      )` : sql``}
       AND u.deleted_at IS NULL
       ${blocked.length > 0 ? sql`AND p.author_id <> ALL(${blocked}::uuid[])` : sql``}
       ${kind ? sql`AND p.kind = ${kind}::post_kind` : sql``}
-      ${before ? sql`AND p.created_at < ${before}` : sql``}
-    ORDER BY p.created_at DESC
+      ${before && beforeId ? sql`AND (p.created_at, p.id) < (${before}::timestamptz, ${beforeId}::uuid)` : before ? sql`AND p.created_at < ${before}` : sql``}
+    ORDER BY p.created_at DESC, p.id DESC
     LIMIT ${limit}`;
 
   return ok(c, rows);
@@ -168,7 +203,8 @@ feedRoutes.get("/posts/:id", async (c) => {
     SELECT e.user_id, e.status, u.display_name FROM event_interests e
     JOIN users u ON u.id = e.user_id WHERE e.post_id = ${post.id}`;
 
-  return ok(c, { ...post, media, comments, interests });
+  const [liked] = await sql`SELECT 1 FROM post_likes WHERE post_id = ${post.id} AND user_id = ${actor.id}`;
+  return ok(c, { ...post, liked_by_me: !!liked, media, comments, interests });
 });
 
 feedRoutes.delete("/posts/:id", async (c) => {
@@ -252,7 +288,9 @@ feedRoutes.put("/posts/:id/interest", async (c) => {
    * joining the same event, which is the only place it matters.
    */
   const count = await sql.begin(async (tx) => {
-    await tx`SELECT id FROM posts WHERE id = ${post.id} FOR UPDATE`;
+    const [locked] = await tx`SELECT group_id, deleted_at FROM posts WHERE id = ${post.id} FOR UPDATE`;
+    if (locked?.deleted_at) throw notFound("post_not_found", "No such post");
+    if (locked?.group_id) throw conflict("already_converted", "Manage attendance in the event group");
 
     const [{ joined }] = await tx`
       SELECT count(*)::int AS joined FROM event_interests
@@ -279,8 +317,11 @@ feedRoutes.put("/posts/:id/interest", async (c) => {
 feedRoutes.delete("/posts/:id/interest", async (c) => {
   const actor = c.get("actor");
   const post = await loadVisiblePost(actor.id, c.req.param("id"));
-  await sql`DELETE FROM event_interests
-            WHERE post_id = ${post.id} AND user_id = ${actor.id}`;
+  await sql.begin(async (tx) => {
+    const [locked] = await tx`SELECT group_id FROM posts WHERE id = ${post.id} FOR UPDATE`;
+    if (locked?.group_id) throw conflict("already_converted", "Manage attendance in the event group");
+    await tx`DELETE FROM event_interests WHERE post_id = ${post.id} AND user_id = ${actor.id}`;
+  });
   return ok(c, { status: null });
 });
 
@@ -303,14 +344,13 @@ feedRoutes.post("/posts/:id/convert", async (c) => {
     throw conflict("already_converted", "This event already has a group");
   }
 
-  const joined = await sql`
-    SELECT user_id FROM event_interests
-    WHERE post_id = ${post.id} AND status = 'joined'`;
-  if (joined.length === 0) {
-    throw badRequest("nobody_joined", "Nobody has joined this event yet");
-  }
-
   const created = await sql.begin(async (tx) => {
+    const [locked] = await tx`SELECT * FROM posts WHERE id = ${post.id} FOR UPDATE`;
+    if (!locked || locked.deleted_at) throw notFound("post_not_found", "No such post");
+    if (locked.group_id) throw conflict("already_converted", "This event already has a group");
+    const joined = await tx`SELECT user_id FROM event_interests
+      WHERE post_id = ${post.id} AND status = 'joined'`;
+    if (joined.length === 0) throw badRequest("nobody_joined", "Nobody has joined this event yet");
     const [group] = await tx`
       INSERT INTO groups (name, kind, created_by, neighbourhood)
       VALUES (${(post.caption as string | null)?.slice(0, 60) || `${post.activity_type} group`},
@@ -331,8 +371,8 @@ feedRoutes.post("/posts/:id/convert", async (c) => {
                      ${new Date(Date.now() + DEFAULT_INVITE_TTL_DAYS * 86_400_000).toISOString()},
                      ${DEFAULT_INVITE_MAX_USES})`;
     await tx`UPDATE posts SET group_id = ${group!.id} WHERE id = ${post.id}`;
-    return group!;
+    return { group: group!, member_count: joined.length + 1 };
   });
 
-  return ok(c, { group: created, member_count: joined.length + 1 }, 201);
+  return ok(c, created, 201);
 });

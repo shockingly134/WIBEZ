@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { RequestStatusSchema, text } from "@wibez/core";
 import { sql } from "../db";
-import { badRequest, notFound, ok } from "../http";
+import { badRequest, conflict, notFound, ok } from "../http";
 import { requireAdmin, requireAuth } from "../middleware/auth";
 import { legalTransitions, toQueueError, transitionRequest } from "../services/request-queue";
 import { priorityInputFor, recomputeOpenRequests, recomputePriority } from "../services/priority";
@@ -463,6 +463,10 @@ adminRoutes.post("/requests/:id/quote", async (c) => {
    * off the back of the older one while a live price was on the table.
    */
   const quote = await sql.begin(async (tx) => {
+    const [locked] = await tx`SELECT status FROM activity_requests WHERE id = ${id}::uuid FOR UPDATE`;
+    if (!["queued", "under_review", "info_needed", "quoted", "held"].includes(locked?.status as string)) {
+      throw conflict("request_not_quotable", "This request can no longer receive a quote");
+    }
     await tx`
       UPDATE quotes SET status = 'superseded'
       WHERE request_id = ${id}::uuid AND status = 'sent'`;
@@ -477,8 +481,8 @@ adminRoutes.post("/requests/:id/quote", async (c) => {
       RETURNING *`;
 
     // A quote only means anything once the request says so.
-    if (req.status !== "quoted") {
-      if (req.status === "queued") {
+    if (locked!.status !== "quoted") {
+      if (locked!.status === "queued") {
         await tx`SELECT transition_request(${id}::uuid, 'under_review'::request_status,
                  ${actor.id}::uuid, NULL)`;
       }

@@ -32,7 +32,7 @@ function Avatar({ name, url }: { name: string; url: string | null }) {
 function PostCard({ post }: { post: FeedPost }) {
   const isEvent = post.kind === "open_event";
   const spotsLeft = isEvent && post.capacity !== null
-    ? Math.max(0, post.capacity - post.interest_count)
+    ? Math.max(0, post.capacity - post.interest_count - 1)
     : null;
 
   return (

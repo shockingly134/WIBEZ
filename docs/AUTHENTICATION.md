@@ -1,0 +1,43 @@
+# Beta authentication
+
+The beta uses email and password for existing accounts. Registration and password recovery verify email through Firebase email links before the user chooses a WIBEZ password. Date of birth is no longer collected or enforced; historical values remain nullable and private.
+
+## Client journeys
+
+- **Sign in:** email and password. Incorrect credentials and unknown addresses have the same error.
+- **Create account:** email, Firebase link, name, password and confirmation. Verification alone creates neither a WIBEZ account nor a WIBEZ session.
+- **Forgot password:** email, Firebase link, new password and confirmation. This also lets existing code-only accounts set their first password. A successful reset revokes every existing database session and returns to sign-in.
+- **Invites:** clients preserve a validated `/join/[token]` destination through sign-in and registration.
+
+Web forms retain visible labels, password manager support, paste, a password visibility control, loading feedback and recovery/back actions. Native registration and recovery finish in the web app; native sign-in stays in the app. The server owns validation and authorization.
+
+## Security and concurrency
+
+Passwords are salted with 16 random bytes and hashed using asynchronous Node scrypt with N=131072, r=8 and p=1. Each derivation uses approximately 128 MiB and the process admits at most four simultaneous derivations. Passwords contain 12–128 characters and are never trimmed.
+
+The legacy code endpoint remains available during transition: codes expire after ten minutes and reject after five wrong guesses. PostgreSQL advisory locks serialize its request admission, invalidation and verification. Limits are three requests per address per fifteen minutes and ten per IP per hour. Password login attempts are limited to twelve per address and sixty per IP per fifteen minutes before hashing.
+
+Registration and recovery tickets have separate purposes. Tickets are signed, expire after twenty minutes and are consumed once in the same transaction as the account change. Firebase proof requires a verified mailbox and authentication in the last ten minutes. Password reset invalidates older recovery tickets. Login session creation locks the user record to prevent a concurrent reset leaving a newly issued stale-password session alive.
+
+## Deployment and migration
+
+Apply `0013_password_auth.sql` through the migration runner before starting the new API. It adds password hashes, purpose tags, a consumed-ticket ledger and login attempt records; it preserves historical users and retires previously live OTP sign-in codes. Users with no password should choose **Forgot password**.
+
+Set a strong `AUTH_SECRET`. The current Firebase link flow sends through Firebase; the mail transports below are only needed for clients still using the legacy `/auth/otp/*` endpoints:
+
+- Resend: `MAIL_PROVIDER=resend`, `RESEND_API_KEY` and a verified `MAIL_FROM` domain.
+- Gmail SMTP: `MAIL_PROVIDER=gmail`, `SMTP_USER` (the sender Gmail address) and `SMTP_PASS` (a Google App Password). Turn on Google 2-Step Verification before creating the App Password. WIBEZ connects to `smtp.gmail.com` on TLS port 465 and sends as `SMTP_USER`; `MAIL_FROM` is ignored for Gmail. Keep both credentials server-side only.
+
+Set `MAIL_PROVIDER` explicitly when both provider credentials remain in `.env`. Changes to `.env` require an API restart. Gmail is useful for small tests; use a transactional mail provider for production delivery and monitoring. The console mailer and development account switcher are forbidden in production. Tests mock mail delivery and run on disposable databases. No live provider credentials are needed for tests.
+
+## Firebase email links
+
+The current registration and password recovery screens send Firebase email sign-in links. The Firebase web configuration is public and stored in `packages/core/src/firebase-config.ts`; do not put a service-account private key there. Existing users still sign in through WIBEZ with email and password. After a link is opened, Firebase signs in the mailbox owner, the API checks the Firebase ID token and verified email against this project's Identity Toolkit account lookup, and WIBEZ issues a short-lived one-use registration or recovery ticket. The user then chooses a WIBEZ password. Historical `/auth/otp/*` endpoints remain for compatibility but are not used by the registration and recovery screens. The empty `NEXT_PUBLIC_FIREBASE_*` and `EXPO_PUBLIC_FIREBASE_*` placeholders in `.env.example` do not configure this link flow.
+
+In Firebase Console, enable **Authentication → Sign-in method → Email/Password** and **Email link**. Add `localhost` to **Authentication → Settings → Authorized domains** for local web testing. The WIBEZ web app must be running on `http://localhost:3000` for local links. Native builds need `EXPO_PUBLIC_AUTH_WEB_URL` set to the deployed HTTPS WIBEZ web app; verification and password setup finish there, after which the user signs in on the device. Set up and test the deployed callback URL before inviting native users. Firebase's default email sender has quota limits; check current limits in Firebase Console.
+
+`TRUST_PROXY=false` is the default. Enable it only if the trusted reverse proxy overwrites `X-Forwarded-For` and direct access to the API is blocked. Otherwise request limits use the connected socket address. A proxy deployment that leaves it disabled safely shares its IP allowance among clients, which can cause legitimate rate limits.
+
+Retain auth request/attempt rows long enough for their rate-limit windows. Retain consumed ticket rows at least twenty minutes before scheduled cleanup. No cleanup job is included in this change.
+
+Matchmaking remains disabled by default. Its phone verification, report and minimum group size checks remain; it no longer depends on date of birth.

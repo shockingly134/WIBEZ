@@ -1,0 +1,3 @@
+ Test Files  1 passed (1)
+      Tests  43 passed (43)
+   Duration  999ms (transform 167ms, setup 0ms, collect 197ms, tests 33ms, environment 0ms, prepare 309ms)

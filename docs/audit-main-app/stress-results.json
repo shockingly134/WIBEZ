@@ -1,0 +1,350 @@
+[
+  {
+    "id": "S01",
+    "expected": "Outsider cannot read a group-only post",
+    "actual": {
+      "status": 200,
+      "caption": "Private audit caption"
+    },
+    "verdict": "FAIL"
+  },
+  {
+    "id": "S02",
+    "expected": "Outsider cannot comment on a private post",
+    "actual": {
+      "status": 201
+    },
+    "verdict": "FAIL"
+  },
+  {
+    "id": "S03",
+    "expected": "Deleted content absent from home preview",
+    "actual": {
+      "preview": "Deleted secret audit body"
+    },
+    "verdict": "FAIL"
+  },
+  {
+    "id": "S04",
+    "expected": "Removing mention clears metadata",
+    "actual": {
+      "mentions": [
+        "061956dc-a9f7-4eda-a8a5-c0345572b960"
+      ]
+    },
+    "verdict": "FAIL"
+  },
+  {
+    "id": "S05",
+    "expected": "Outsider denied chat",
+    "actual": {
+      "status": 403
+    },
+    "verdict": "PASS"
+  },
+  {
+    "id": "S06",
+    "expected": "Malformed UUID rejected",
+    "actual": {
+      "status": 400
+    },
+    "verdict": "PASS"
+  },
+  {
+    "id": "S07",
+    "expected": "Unsigned caller denied groups",
+    "actual": {
+      "status": 401
+    },
+    "verdict": "PASS"
+  },
+  {
+    "id": "S08",
+    "expected": "Member denied admin",
+    "actual": {
+      "status": 403
+    },
+    "verdict": "PASS"
+  },
+  {
+    "id": "S09",
+    "expected": "Exactly one guest gets final seat in 12 parallel joins",
+    "actual": {
+      "successful": 1,
+      "full": 11
+    },
+    "verdict": "PASS"
+  },
+  {
+    "id": "S10",
+    "expected": "One conversion creates one group",
+    "actual": {
+      "created": 8,
+      "statuses": [
+        201,
+        201,
+        201,
+        201,
+        201,
+        201,
+        201,
+        201
+      ]
+    },
+    "verdict": "FAIL"
+  },
+  {
+    "id": "S11",
+    "expected": "Only one expense correction survives",
+    "actual": {
+      "created": 8,
+      "statuses": [
+        201,
+        201,
+        201,
+        201,
+        201,
+        201,
+        201,
+        201
+      ]
+    },
+    "verdict": "FAIL"
+  },
+  {
+    "id": "S12",
+    "expected": "Stable settlement key produces one settlement",
+    "actual": {
+      "unique": 1,
+      "created": 1
+    },
+    "verdict": "PASS"
+  },
+  {
+    "id": "S13",
+    "expected": "Already-member invite replay has no server errors",
+    "actual": {
+      "statuses": [
+        409,
+        409,
+        409,
+        409,
+        409,
+        409,
+        409,
+        409,
+        409,
+        409,
+        409,
+        409
+      ]
+    },
+    "verdict": "PASS"
+  },
+  {
+    "id": "S14",
+    "expected": "Confirm and cancel cannot both succeed on same state",
+    "actual": {
+      "bothSucceeded": 20,
+      "trials": 20,
+      "finalStates": [
+        "cancelled",
+        "cancelled",
+        "cancelled",
+        "cancelled",
+        "cancelled",
+        "cancelled",
+        "cancelled",
+        "cancelled",
+        "cancelled",
+        "cancelled",
+        "cancelled",
+        "cancelled",
+        "cancelled",
+        "cancelled",
+        "cancelled",
+        "cancelled",
+        "cancelled",
+        "cancelled",
+        "cancelled",
+        "cancelled"
+      ]
+    },
+    "verdict": "FAIL"
+  },
+  {
+    "id": "S15",
+    "expected": "Cancelled settlement remains terminal (policy assumption)",
+    "actual": {
+      "dispute": 200,
+      "confirm": 200,
+      "status": "confirmed"
+    },
+    "verdict": "FAIL"
+  },
+  {
+    "id": "S16",
+    "expected": "Past-deadline quote cannot be accepted",
+    "actual": {
+      "status": 200,
+      "requestStatus": "accepted"
+    },
+    "verdict": "FAIL"
+  },
+  {
+    "id": "S17",
+    "expected": "Email OTP burst respects email quota",
+    "actual": {
+      "success": 20,
+      "limited": 0
+    },
+    "verdict": "FAIL"
+  },
+  {
+    "id": "S18",
+    "expected": "Concurrent first acceptance has no server errors",
+    "actual": {
+      "statuses": [
+        201,
+        500,
+        500,
+        500,
+        500,
+        500,
+        500,
+        500,
+        500,
+        500,
+        500,
+        500
+      ]
+    },
+    "verdict": "FAIL"
+  },
+  {
+    "id": "S19",
+    "expected": "Export includes messages written by user",
+    "actual": {
+      "keys": [
+        "exported_at",
+        "user",
+        "groups",
+        "requests",
+        "attendance",
+        "payments"
+      ]
+    },
+    "verdict": "FAIL"
+  },
+  {
+    "id": "S20",
+    "expected": "Archived group rejects new message",
+    "actual": {
+      "status": 403
+    },
+    "verdict": "PASS"
+  },
+  {
+    "id": "S21",
+    "expected": "Mobile-generated settlement key accepted",
+    "actual": {
+      "keyLength": 91,
+      "status": 400,
+      "error": "invalid_body"
+    },
+    "verdict": "FAIL"
+  },
+  {
+    "id": "S22",
+    "expected": "Blocked outsider cannot join group with blocker (new intended rule)",
+    "actual": {
+      "status": 201
+    },
+    "verdict": "FAIL"
+  },
+  {
+    "id": "S23",
+    "expected": "Equal-time messages not skipped by paging",
+    "actual": {
+      "tiedOnPage1": 5,
+      "tiedOnPage2": 0
+    },
+    "verdict": "FAIL"
+  },
+  {
+    "id": "S24",
+    "expected": "Archive blocks new live activity (policy pending)",
+    "actual": {
+      "status": 200
+    },
+    "verdict": "FAIL"
+  },
+  {
+    "id": "S25",
+    "expected": "Nonmember admin read bypass does not allow chat writing (policy pending)",
+    "actual": {
+      "status": 201
+    },
+    "verdict": "FAIL"
+  },
+  {
+    "id": "S26",
+    "expected": "Failed group creation rolls back whole group",
+    "actual": {
+      "status": 500,
+      "orphanGroups": 1
+    },
+    "verdict": "FAIL"
+  },
+  {
+    "id": "S27",
+    "expected": "One open report per pair even under concurrency",
+    "actual": {
+      "created": 1
+    },
+    "verdict": "PASS"
+  },
+  {
+    "id": "S28",
+    "expected": "Fractional page limit rejected as 400",
+    "actual": {
+      "status": 400,
+      "error": "invalid_id"
+    },
+    "verdict": "PASS"
+  },
+  {
+    "id": "S29",
+    "expected": "Exactly one member consumes last invite use",
+    "actual": {
+      "created": 1,
+      "failed": 11
+    },
+    "verdict": "PASS"
+  },
+  {
+    "id": "S30",
+    "expected": "Organiser cannot invent attendees without yes votes (new approved rule)",
+    "actual": {
+      "before": 0,
+      "after": 5,
+      "status": 200
+    },
+    "verdict": "FAIL"
+  },
+  {
+    "id": "S31",
+    "expected": "Post detail supplies the declared client display contract",
+    "actual": {
+      "status": 200,
+      "missing": [
+        "author_name",
+        "author_avatar",
+        "group_name",
+        "like_count",
+        "liked_by_me"
+      ]
+    },
+    "verdict": "FAIL"
+  }
+]

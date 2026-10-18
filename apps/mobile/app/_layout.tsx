@@ -1,5 +1,6 @@
+import { useReducedMotion } from "@/lib/motion";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { Stack, router, useRootNavigationState, useSegments } from "expo-router";
+import { Stack, router, useRootNavigationState, useSegments, useGlobalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { isSignedIn, loadSession, onSessionChange } from "@/lib/session";
 import { ThemeProvider, useTheme } from "@/components/theme";
@@ -32,6 +33,7 @@ export default function RootLayout() {
  */
 function useAuthGate() {
   const segments = useSegments();
+  const { returnTo } = useGlobalSearchParams<{ returnTo?: string }>();
   // Navigating before the navigator has mounted is silently dropped, which
   // leaves a signed-out visitor on a blank screen instead of at sign-in.
   const navReady = useRootNavigationState()?.key;
@@ -42,17 +44,18 @@ function useAuthGate() {
   useEffect(() => {
     if (!navReady) return;
     const onSignIn = segments[0] === "sign-in";
-    if (!signedIn && !onSignIn) {
+    if (!signedIn && !onSignIn && String(segments[0]) !== "join") {
       // replace, not push: there is nothing behind a screen you were bounced
       // off, and a back gesture should not return to it.
       router.replace("/sign-in");
     } else if (signedIn && onSignIn) {
-      router.replace("/(tabs)/groups");
+      router.replace(typeof returnTo === "string" && /^\/join\/[A-Za-z0-9_-]+$/.test(returnTo) ? returnTo as import("expo-router").Href : "/(tabs)/groups");
     }
-  }, [signedIn, segments, navReady]);
+  }, [signedIn, segments, navReady, returnTo]);
 }
 
 function Navigation() {
+  const reduced = useReducedMotion();
   const { t, scheme } = useTheme();
   useAuthGate();
 
@@ -62,6 +65,7 @@ function Navigation() {
       <StatusBar style={scheme === "dark" ? "light" : "dark"} />
       <Stack
         screenOptions={{
+          animation: reduced ? "none" : "slide_from_right",
           headerStyle: { backgroundColor: t.bg },
           headerTitleStyle: { fontWeight: "700" },
           headerTintColor: t.text,
@@ -69,11 +73,17 @@ function Navigation() {
           headerShadowVisible: false,
         }}
       >
+        <Stack.Screen name="people" options={{title:"Your people"}} />
+        <Stack.Screen name="users/[id]" options={{title:"Profile"}} />
+        <Stack.Screen name="stories/new" options={{title:"Add story",presentation:"modal"}} />
+        <Stack.Screen name="stories/[id]" options={{title:"Story"}} />
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         {/* No header and no back: there is nowhere to go until you are in. */}
         <Stack.Screen name="sign-in" options={{ headerShown: false, gestureEnabled: false }} />
+        <Stack.Screen name="join/[token]" options={{ title: "Join group" }} />
         <Stack.Screen name="groups/new" options={{ title: "New group", presentation: "modal" }} />
-        <Stack.Screen name="groups/[id]/index" options={{ title: "" }} />
+        <Stack.Screen name="groups/[id]/index" options={{ headerShown: false }} />
+        <Stack.Screen name="groups/[id]/details" options={{ title: "Group profile" }} />
         <Stack.Screen
           name="groups/[id]/chat"
           options={{ title: "", headerBackTitle: "Back" }}

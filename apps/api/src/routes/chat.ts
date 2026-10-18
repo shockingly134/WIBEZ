@@ -4,22 +4,14 @@ import {
   EDIT_WINDOW_MINUTES, REACTIONS, SendMessageSchema, findMentions,
 } from "@wibez/core";
 import { sql } from "../db";
-import { badRequest, forbidden, notFound, ok } from "../http";
+import { badRequest, conflict, forbidden, notFound, ok } from "../http";
+import { isBlockedBetween } from "../services/blocks";
 import { requireAuth } from "../middleware/auth";
-import { requireMember } from "../services/groups";
-import { devAuthAllowed } from "../env";
+import { requireMember, requireGroupWritable } from "../services/groups";
 
-/**
- * DEVELOPMENT CHAT TRANSPORT.
- *
- * Firestore owns messages (ARCHITECTURE §1). These routes read and write
- * `dev_messages`, which exists only so the chat screen can be built and used
- * before a Firebase project is available.
- *
- * Gated on the same two-part check as the dev account switcher, so they cannot
- * respond in production even if the router is mounted. Deleted in Sprint 1
- * alongside the table.
- */
+
+/** Authenticated PostgreSQL chat. Polling clients receive a complete recent snapshot;
+ * historical pages use a stable timestamp/id cursor. No dev-auth dependency. */
 export const chatRoutes = new Hono();
 
 /**
@@ -39,15 +31,6 @@ const CHAT_PATHS = [
 ] as const;
 
 for (const path of CHAT_PATHS) {
-  chatRoutes.use(path, async (c, next) => {
-    if (!devAuthAllowed()) {
-      throw forbidden(
-        "dev_chat_disabled",
-        "Chat runs on Firestore. This development transport is not available here.",
-      );
-    }
-    await next();
-  });
   chatRoutes.use(path, requireAuth);
 }
 
@@ -65,7 +48,7 @@ async function threadFor(groupId: string) {
 const selectMessages = (actorId: string) => sql`
   SELECT m.id, m.thread_id, m.author_id,
          CASE WHEN m.deleted_at IS NOT NULL THEN '' ELSE m.body END AS body,
-         m.kind, m.meta, m.created_at,
+         m.kind, CASE WHEN m.deleted_at IS NOT NULL THEN '{}'::jsonb ELSE m.meta END AS meta, m.created_at, m.client_nonce,
          u.display_name AS author_name, u.avatar_url,
          coalesce((
            SELECT json_agg(json_build_object(
@@ -81,13 +64,14 @@ const selectMessages = (actorId: string) => sql`
            ) x
          ), '[]'::json) AS reactions,
          m.edited_at, m.deleted_at IS NOT NULL AS deleted, m.pinned_at,
-         m.attachment_url, m.mentions,
+         CASE WHEN m.deleted_at IS NOT NULL THEN NULL ELSE m.attachment_url END AS attachment_url,
+         CASE WHEN m.deleted_at IS NOT NULL THEN '{}'::uuid[] ELSE m.mentions END AS mentions,
          CASE WHEN m.reply_to IS NULL THEN NULL ELSE (
            SELECT json_build_object(
              'id', p.id,
              'author_name', pu.display_name,
-             'body', CASE WHEN p.deleted_at IS NOT NULL THEN '' ELSE p.body END,
-             'deleted', p.deleted_at IS NOT NULL)
+             'body', CASE WHEN p.deleted_at IS NOT NULL OR EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ${actorId} AND b.blocked_id = p.author_id) OR (b.blocked_id = ${actorId} AND b.blocker_id = p.author_id)) THEN '' ELSE p.body END,
+             'deleted', p.deleted_at IS NOT NULL OR EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ${actorId} AND b.blocked_id = p.author_id) OR (b.blocked_id = ${actorId} AND b.blocker_id = p.author_id)))
            FROM dev_messages p JOIN users pu ON pu.id = p.author_id
            WHERE p.id = m.reply_to
          ) END AS reply_to
@@ -99,19 +83,34 @@ chatRoutes.get("/groups/:groupId/messages", async (c) => {
   await requireMember(groupId, actor);
   const threadId = await threadFor(groupId);
 
-  const limit = Math.min(Number(c.req.query("limit") ?? 60), 200);
-  if (!Number.isFinite(limit) || limit < 1) {
+  const ids = c.req.query("ids");
+  if (ids !== undefined) {
+    const selected = z.array(z.string().uuid()).min(1).max(200).safeParse(ids.split(","));
+    if (!selected.success) throw badRequest("invalid_ids", "Choose between 1 and 200 message ids");
+    const rows = await sql`${selectMessages(actor.id)} WHERE m.thread_id = ${threadId}::uuid AND m.id = ANY(${selected.data}::uuid[])
+      AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ${actor.id} AND b.blocked_id = m.author_id) OR (b.blocked_id = ${actor.id} AND b.blocker_id = m.author_id))
+      ORDER BY m.created_at, m.id`;
+    return ok(c, rows);
+  }
+  const limit = Number(c.req.query("limit") ?? 60);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
     throw badRequest("invalid_limit", "limit must be a positive number");
   }
   const before = c.req.query("before");
 
+  if (before && !z.string().uuid().safeParse(before).success) throw badRequest("invalid_cursor", "Invalid message cursor");
+  if (before) {
+    const [cursor] = await sql`SELECT 1 FROM dev_messages WHERE id = ${before}::uuid AND thread_id = ${threadId}::uuid`;
+    if (!cursor) throw badRequest("invalid_cursor", "Cursor does not belong to this chat");
+  }
   // Newest-first for the page, then reversed: the screen wants oldest at top.
   const rows = await sql`
     ${selectMessages(actor.id)}
     WHERE m.thread_id = ${threadId}::uuid
-      ${before ? sql`AND m.created_at < (
-          SELECT created_at FROM dev_messages WHERE id = ${before}::uuid)` : sql``}
-    ORDER BY m.created_at DESC
+      AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ${actor.id} AND b.blocked_id = m.author_id) OR (b.blocked_id = ${actor.id} AND b.blocker_id = m.author_id))
+      ${before ? sql`AND (m.created_at, m.id) < (
+          SELECT created_at, id FROM dev_messages WHERE id = ${before}::uuid AND thread_id = ${threadId}::uuid)` : sql``}
+    ORDER BY m.created_at DESC, m.id DESC
     LIMIT ${limit}`;
 
   return ok(c, rows.reverse());
@@ -139,7 +138,7 @@ chatRoutes.put("/groups/:groupId/read", async (c) => {
 chatRoutes.post("/groups/:groupId/messages", async (c) => {
   const actor = c.get("actor");
   const groupId = c.req.param("groupId");
-  await requireMember(groupId, actor);
+  await requireGroupWritable(groupId, actor);
 
   const [group] = await sql`SELECT archived_at FROM groups WHERE id = ${groupId}::uuid`;
   if (group?.archived_at) throw forbidden("group_archived", "That group has been archived");
@@ -147,6 +146,7 @@ chatRoutes.post("/groups/:groupId/messages", async (c) => {
   const parsed = SendMessageSchema.extend({
     reply_to: z.string().uuid().nullable().optional(),
     attachment_url: z.string().url().nullable().optional(),
+    client_nonce: z.string().uuid().optional(),
   }).safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) {
     throw badRequest("invalid_body", parsed.error.issues.map((i) => i.message).join("; "));
@@ -159,7 +159,8 @@ chatRoutes.post("/groups/:groupId/messages", async (c) => {
   if (parsed.data.reply_to) {
     const [target] = await sql`
       SELECT 1 FROM dev_messages
-      WHERE id = ${parsed.data.reply_to}::uuid AND thread_id = ${threadId}::uuid`;
+      WHERE id = ${parsed.data.reply_to}::uuid AND thread_id = ${threadId}::uuid
+      AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ${actor.id} AND b.blocked_id = dev_messages.author_id) OR (b.blocked_id = ${actor.id} AND b.blocker_id = dev_messages.author_id))`;
     if (!target) throw badRequest("reply_not_in_thread", "That message is not in this chat");
   }
 
@@ -172,12 +173,22 @@ chatRoutes.post("/groups/:groupId/messages", async (c) => {
     members.map((m) => ({ id: m.id as string, display_name: m.display_name as string })),
   );
 
+  if (parsed.data.client_nonce) {
+    const [existing] = await sql`SELECT body, reply_to, attachment_url FROM dev_messages WHERE thread_id = ${threadId}::uuid AND author_id = ${actor.id} AND client_nonce = ${parsed.data.client_nonce}::uuid`;
+    if (existing && (existing.body !== parsed.data.body || existing.reply_to !== (parsed.data.reply_to ?? null) || existing.attachment_url !== (parsed.data.attachment_url ?? null))) {
+      throw conflict("nonce_reused", "This send identifier belongs to another message");
+    }
+  }
   const [inserted] = await sql`
-    INSERT INTO dev_messages (thread_id, author_id, body, reply_to, attachment_url, mentions)
+    INSERT INTO dev_messages (thread_id, author_id, body, reply_to, attachment_url, mentions, client_nonce)
     VALUES (${threadId}::uuid, ${actor.id}, ${parsed.data.body},
             ${parsed.data.reply_to ?? null}, ${parsed.data.attachment_url ?? null},
-            ${mentions}::uuid[])
+            ${mentions}::uuid[], ${parsed.data.client_nonce ?? null})
+    ON CONFLICT (thread_id, author_id, client_nonce) WHERE client_nonce IS NOT NULL DO UPDATE SET client_nonce = EXCLUDED.client_nonce
+    WHERE dev_messages.body = EXCLUDED.body AND dev_messages.reply_to IS NOT DISTINCT FROM EXCLUDED.reply_to AND dev_messages.attachment_url IS NOT DISTINCT FROM EXCLUDED.attachment_url
     RETURNING id`;
+
+  if (!inserted) throw conflict("nonce_reused", "This send identifier belongs to another message");
 
   // Sending is the clearest possible signal that you have stopped typing.
   await sql`DELETE FROM dev_typing
@@ -197,11 +208,12 @@ chatRoutes.put("/messages/:id/reaction", async (c) => {
   const id = c.req.param("id");
 
   const [message] = await sql`
-    SELECT m.id, th.group_id
+    SELECT m.id, m.deleted_at, m.author_id, th.group_id
     FROM dev_messages m JOIN threads th ON th.id = m.thread_id
     WHERE m.id = ${id}::uuid`;
-  if (!message) throw notFound("message_not_found", "No such message");
-  await requireMember(message.group_id as string, actor);
+  if (!message || message.deleted_at) throw notFound("message_not_found", "No such message");
+  await requireGroupWritable(message.group_id as string, actor);
+  if (await isBlockedBetween(actor.id, message.author_id as string)) throw forbidden("blocked_content", "This message is unavailable");
 
   const parsed = z.object({
     emoji: z.enum(REACTIONS).nullable(),
@@ -238,7 +250,8 @@ chatRoutes.patch("/messages/:id", async (c) => {
     SELECT m.*, th.group_id FROM dev_messages m
     JOIN threads th ON th.id = m.thread_id WHERE m.id = ${id}::uuid`;
   if (!message || message.deleted_at) throw notFound("message_not_found", "No such message");
-  await requireMember(message.group_id as string, actor);
+  await requireGroupWritable(message.group_id as string, actor);
+  if (await isBlockedBetween(actor.id, message.author_id as string)) throw forbidden("blocked_content", "This message is unavailable");
 
   if (message.author_id !== actor.id) {
     throw forbidden("not_the_author", "You can only edit your own messages");
@@ -254,8 +267,10 @@ chatRoutes.patch("/messages/:id", async (c) => {
   const parsed = SendMessageSchema.safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) throw badRequest("invalid_body", "A message needs a body");
 
+  const members = await sql`SELECT u.id, u.display_name FROM group_members gm JOIN users u ON u.id = gm.user_id WHERE gm.group_id = ${message.group_id} AND gm.left_at IS NULL`;
+  const mentions = findMentions(parsed.data.body, members.map(m => ({ id: m.id as string, display_name: m.display_name as string })));
   await sql`
-    UPDATE dev_messages SET body = ${parsed.data.body}, edited_at = NOW()
+    UPDATE dev_messages SET body = ${parsed.data.body}, mentions = ${mentions}::uuid[], edited_at = NOW()
     WHERE id = ${id}::uuid`;
   const [row] = await sql`${selectMessages(actor.id)} WHERE m.id = ${id}::uuid`;
   return ok(c, row);
@@ -276,10 +291,11 @@ chatRoutes.delete("/messages/:id", async (c) => {
     SELECT m.*, th.group_id FROM dev_messages m
     JOIN threads th ON th.id = m.thread_id WHERE m.id = ${id}::uuid`;
   if (!message) throw notFound("message_not_found", "No such message");
-  const role = await requireMember(message.group_id as string, actor);
+  const role = await requireGroupWritable(message.group_id as string, actor);
+  if (await isBlockedBetween(actor.id, message.author_id as string)) throw forbidden("blocked_content", "This message is unavailable");
 
   const canDelete =
-    message.author_id === actor.id || role === "owner" || role === "platform_admin";
+    message.author_id === actor.id || role === "owner" || role === "admin";
   if (!canDelete) throw forbidden("not_the_author", "You can only delete your own messages");
 
   await sql`
@@ -301,7 +317,8 @@ chatRoutes.put("/messages/:id/pin", async (c) => {
     SELECT m.*, th.group_id FROM dev_messages m
     JOIN threads th ON th.id = m.thread_id WHERE m.id = ${id}::uuid`;
   if (!message || message.deleted_at) throw notFound("message_not_found", "No such message");
-  await requireMember(message.group_id as string, actor);
+  await requireGroupWritable(message.group_id as string, actor);
+  if (await isBlockedBetween(actor.id, message.author_id as string)) throw forbidden("blocked_content", "This message is unavailable");
 
   const parsed = z.object({ pinned: z.boolean() })
     .safeParse(await c.req.json().catch(() => ({})));
@@ -326,6 +343,7 @@ chatRoutes.get("/groups/:groupId/pinned", async (c) => {
     ${selectMessages(actor.id)}
     WHERE m.thread_id = ${threadId}::uuid
       AND m.pinned_at IS NOT NULL AND m.deleted_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ${actor.id} AND b.blocked_id = m.author_id) OR (b.blocked_id = ${actor.id} AND b.blocker_id = m.author_id))
     ORDER BY m.pinned_at DESC`;
   return ok(c, rows);
 });
@@ -342,7 +360,7 @@ const TYPING_WINDOW_SECONDS = 8;
 chatRoutes.put("/groups/:groupId/typing", async (c) => {
   const actor = c.get("actor");
   const groupId = c.req.param("groupId");
-  await requireMember(groupId, actor);
+  await requireGroupWritable(groupId, actor);
   const threadId = await threadFor(groupId);
 
   const parsed = z.object({ typing: z.boolean() })
@@ -372,6 +390,7 @@ chatRoutes.get("/groups/:groupId/typing", async (c) => {
     JOIN users u ON u.id = t.user_id
     WHERE t.thread_id = ${threadId}::uuid
       AND t.user_id <> ${actor.id}
+      AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ${actor.id} AND b.blocked_id = t.user_id) OR (b.blocked_id = ${actor.id} AND b.blocker_id = t.user_id))
       AND t.started_at > now() - ${`${TYPING_WINDOW_SECONDS} seconds`}::interval`;
   return ok(c, rows);
 });

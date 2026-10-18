@@ -71,11 +71,11 @@ describe("reading groups", () => {
     expect(r.status).toBe(404);
   });
 
-  it("lets a platform admin read any group", async () => {
+  it("requires membership even for platform admins", async () => {
     const g = await newGroup();
     const r = await get(platformAdmin, `/groups/${g.id}`);
-    expect(r.status).toBe(200);
-    expect(r.body.data.my_role).toBe("platform_admin");
+    expect(r.status).toBe(403);
+    expect(r.body.error.code).toBe("not_a_member");
   });
 
   it("returns members with their Wibez scores", async () => {

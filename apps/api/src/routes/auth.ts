@@ -1,136 +1,103 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { setCookie, deleteCookie, getCookie } from "hono/cookie";
-import {
-  CODE_SENT_MESSAGE, CODE_TTL_MINUTES, MINIMUM_AGE, RegisterUserSchema,
-  isAdult, looksLikeCode, looksLikeEmail, normaliseEmail,
-} from "@wibez/core";
+import { getConnInfo } from "@hono/node-server/conninfo";
+import { CODE_SENT_MESSAGE, CODE_TTL_MINUTES, PasswordSchema, RegisterUserSchema,
+  looksLikeCode, looksLikeEmail, normaliseEmail } from "@wibez/core";
 import { sql } from "../db";
-import { HttpError, badRequest, conflict, forbidden, ok, unauthorized } from "../http";
-import { resolveFirebaseUid, requireAuth } from "../middleware/auth";
-import { isProduction } from "../env";
+import { HttpError, badRequest, conflict, notFound, ok, unauthorized } from "../http";
+import { requireAuth } from "../middleware/auth";
+import { devAuthAllowed, isProduction } from "../env";
 import { mailer, signInMail } from "../services/mailer";
-import {
-  WRONG_CODE_MESSAGE, checkCode, createSession, issueCode, issueSignupTicket,
-  rateLimitMessage, readSignupTicket, revokeAllSessions, revokeSession, withinRateLimit,
-} from "../services/auth-session";
+import { verifiedFirebaseEmail } from "../services/firebase-email";
+import { hashPassword, verifyPassword } from "../services/password";
+import { WRONG_CODE_MESSAGE, admitLogin, checkCode, consumeTicket, createSession,
+  issueCode, issueSignupTicket, readTicket, revokeAllSessions, revokeSession } from "../services/auth-session";
 
 export const authRoutes = new Hono();
-
-/** The browser's half of a session. The mobile app uses the token directly. */
 export const SESSION_COOKIE = "wibez_session";
-
-/**
- * `SameSite=Lax` rather than `Strict`: the console is reached by following a
- * link often enough that Strict would log people out for no security gain here,
- * and no state-changing request in this API is a plain top-level GET.
- *
- * `Secure` follows NODE_ENV, because a Secure cookie is simply dropped over
- * plain HTTP and local development has no TLS.
- */
 function setSessionCookie(c: Parameters<typeof setCookie>[0], token: string, expires: Date) {
-  setCookie(c, SESSION_COOKIE, token, {
-    httpOnly: true,
-    secure: isProduction(),
-    sameSite: "Lax",
-    path: "/",
-    expires,
-  });
+  setCookie(c, SESSION_COOKIE, token, { httpOnly: true, secure: isProduction(),
+    sameSite: "Lax", path: "/", expires });
 }
+// Only trust forwarding headers behind an explicitly configured trusted proxy.
+function callerIp(c: Parameters<typeof getConnInfo>[0]): string | null {
+  if (process.env.TRUST_PROXY === "true") {
+    const forwarded = c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
+    if (forwarded) return forwarded.slice(0, 45);
+  }
+  try { return getConnInfo(c).remote.address?.slice(0, 45) ?? null; } catch { return null; }
+}
+const CodeRequest = z.object({ email: z.string().min(3).max(320),
+  purpose: z.enum(["registration", "recovery"]).default("registration") });
+const invalidTicket = () => unauthorized("Verification expired or already used. Request a new email link.");
+const invalidLogin = () => new HttpError(401, "invalid_credentials", "Email or password is incorrect. You can reset your password by email.");
 
-/** Behind a proxy this is the only honest source; direct, it is the socket. */
-const callerIp = (c: { req: { header: (n: string) => string | undefined } }) =>
-  c.req.header("x-forwarded-for")?.split(",")[0]?.trim()
-  ?? c.req.header("x-real-ip")?.trim()
-  ?? null;
-
-/* ── email one-time codes ─────────────────────────────────────────────────── */
-
-/**
- * Ask for a code.
- *
- * Answers identically whether or not the address has an account. A sign-in form
- * that says "no account with that email" is a way to find out who has one, and
- * this one is public.
- *
- * The code is generated, hashed and emailed; it is never returned, and the only
- * place the plaintext exists outside the email is the development mailer, which
- * refuses to run in production.
- */
-authRoutes.post("/otp/request", async (c) => {
-  const parsed = z.object({ email: z.string().min(3).max(320) })
-    .safeParse(await c.req.json().catch(() => ({})));
-  if (!parsed.success || !looksLikeEmail(parsed.data.email)) {
+authRoutes.post("/otp/request", async c => {
+  const parsed = CodeRequest.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success || !looksLikeEmail(parsed.data.email))
     throw badRequest("invalid_email", "That does not look like an email address");
-  }
-
   const email = normaliseEmail(parsed.data.email);
-  const ip = callerIp(c);
-
-  const limit = await withinRateLimit(email, ip);
-  if (!limit.allowed) {
-    throw new HttpError(429, "rate_limited", rateLimitMessage(limit.reason!));
-  }
-
-  const code = await issueCode(email, ip);
-  try {
-    await mailer().send(signInMail(email, code, CODE_TTL_MINUTES));
-  } catch (err) {
-    console.error("[auth] could not send the sign-in code", err);
+  const code = await issueCode(email, callerIp(c), new Date(), parsed.data.purpose);
+  try { await mailer().send(signInMail(email, code, CODE_TTL_MINUTES, parsed.data.purpose)); }
+  catch {
+    console.error("[auth] could not deliver verification email");
     throw new HttpError(502, "mail_failed", "We could not send that email. Try again shortly.");
   }
-
   return ok(c, { sent: true, message: CODE_SENT_MESSAGE });
 });
 
-/**
- * Hand back the code.
- *
- * An address nobody has used yet does not become an account here. It gets
- * `registration_required` and a short-lived session that can do exactly one
- * thing: call `/auth/register`. Creating the account at this point would mean
- * creating it without a date of birth, and the 18+ check is not optional in any
- * environment — CLAUDE.md rule 10.
- */
-authRoutes.post("/otp/verify", async (c) => {
-  const parsed = z.object({
-    email: z.string().min(3).max(320),
-    code:  z.string().min(4).max(12),
-  }).safeParse(await c.req.json().catch(() => ({})));
-  if (!parsed.success || !looksLikeEmail(parsed.data.email) || !looksLikeCode(parsed.data.code)) {
+authRoutes.post("/otp/verify", async c => {
+  const parsed = CodeRequest.extend({ code: z.string().max(12) })
+    .safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success || !looksLikeEmail(parsed.data.email) || !looksLikeCode(parsed.data.code))
     throw badRequest("invalid_body", WRONG_CODE_MESSAGE);
-  }
-
+  const { purpose } = parsed.data;
   const email = normaliseEmail(parsed.data.email);
-  const result = await checkCode(email, parsed.data.code.trim());
-  // One message for every failure. See `checkCode`.
-  if (!result.ok) throw unauthorized(WRONG_CODE_MESSAGE);
+  const proof = await checkCode(email, parsed.data.code.trim(), new Date(), purpose);
+  if (!proof.ok) throw unauthorized(WRONG_CODE_MESSAGE);
+  // Proof of mailbox access never directly grants a session, even for existing users.
+  const ticket = issueSignupTicket(email, new Date(), purpose, proof.issued_at);
+  return purpose === "registration"
+    ? ok(c, { registration_required: true, email, signup_ticket: ticket, message: "Email verified. Choose your name and password." })
+    : ok(c, { recovery_required: true, email, recovery_ticket: ticket, message: "Email verified. Choose a new password." });
+});
 
-  const [user] = await sql`
-    SELECT id, display_name, avatar_url, role
-    FROM users WHERE lower(email) = ${email} AND deleted_at IS NULL`;
+/** Firebase email-link sign-in proves mailbox access before WIBEZ issues a one-use ticket. */
+authRoutes.post("/firebase/verify", async c => {
+  const parsed = z.object({ id_token: z.string().min(20).max(8192),
+    purpose: z.enum(["registration", "recovery"]) })
+    .safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) throw badRequest("invalid_body", "Invalid verification request");
+  const proof = await verifiedFirebaseEmail(parsed.data.id_token);
+  const ticket = issueSignupTicket(proof.email, new Date(), parsed.data.purpose, proof.issued);
+  return parsed.data.purpose === "registration"
+    ? ok(c, { registration_required: true, email: proof.email, signup_ticket: ticket,
+      message: "Email verified. Choose your name and password." })
+    : ok(c, { recovery_required: true, email: proof.email, recovery_ticket: ticket,
+      message: "Email verified. Choose a new password." });
+});
 
-  if (!user) {
-    // Nothing is created here. The caller has proved they own the address and
-    // that is all — they come back to /auth/register with a name and a date of
-    // birth, because an account created now would have no birthday to check.
-    return ok(c, {
-      registration_required: true,
-      email,
-      signup_ticket: issueSignupTicket(email),
-      message: "Almost there — we need a name and your date of birth.",
-    });
-  }
-
-  const session = await createSession(user.id as string, c.req.header("user-agent") ?? null);
-  setSessionCookie(c, session.token, session.expires_at);
-
-  return ok(c, {
-    registration_required: false,
-    token: session.token,
-    expires_at: session.expires_at.toISOString(),
-    user,
+authRoutes.post("/login", async c => {
+  const parsed = z.object({ email: z.string().min(3).max(320), password: z.string().min(1).max(128) })
+    .safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success || !looksLikeEmail(parsed.data.email)) throw invalidLogin();
+  const email = normaliseEmail(parsed.data.email);
+  await admitLogin(email, callerIp(c));
+  const [found] = await sql`SELECT id, password_hash FROM users WHERE lower(email) = ${email} AND deleted_at IS NULL`;
+  const valid = await verifyPassword(parsed.data.password, found?.password_hash as string | null ?? null);
+  if (!valid || !found) throw invalidLogin();
+  const result = await sql.begin(async tx => {
+    // A simultaneous reset must either revoke this session or prevent its creation.
+    const [user] = await tx`SELECT id, display_name, avatar_url, role, password_hash FROM users
+      WHERE id = ${found.id} AND deleted_at IS NULL FOR UPDATE`;
+    if (!user || user.password_hash !== found.password_hash) throw invalidLogin();
+    const session = await createSession(user.id as string, c.req.header("user-agent") ?? null, new Date(), tx);
+    const { password_hash: _, ...publicUser } = user;
+    return { session, user: publicUser };
   });
+  setSessionCookie(c, result.session.token, result.session.expires_at);
+  return ok(c, { user: result.user, token: result.session.token, expires_at: result.session.expires_at.toISOString() });
 });
 
 authRoutes.post("/logout", async (c) => {
@@ -157,75 +124,87 @@ authRoutes.get("/sessions", requireAuth, async (c) => {
   return ok(c, rows);
 });
 
+
+authRoutes.post("/register", async c => {
+  const parsed = RegisterUserSchema.extend({ signup_ticket: z.string().min(1).max(2048) })
+    .safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) throw badRequest("invalid_body", parsed.error.issues.map(i => i.message).join("; "));
+  const ticket = readTicket(parsed.data.signup_ticket, "registration");
+  if (!ticket) throw invalidTicket();
+  const passwordHash = await hashPassword(parsed.data.password);
+  let result;
+  try {
+    result = await sql.begin(async tx => {
+      await consumeTicket(tx, parsed.data.signup_ticket);
+      const [user] = await tx`INSERT INTO users(display_name, email, password_hash, password_changed_at)
+        VALUES (${parsed.data.display_name}, ${ticket.email}, ${passwordHash}, clock_timestamp())
+        RETURNING id, display_name, avatar_url, role, created_at, deleted_at, email, dob, phone`;
+      await tx`INSERT INTO profiles(user_id) VALUES (${user!.id})`;
+      await tx`INSERT INTO wibez_scores(user_id) VALUES (${user!.id})`;
+      const session = await createSession(user!.id as string, c.req.header("user-agent") ?? null, new Date(), tx);
+      return { user: user!, session };
+    });
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505")
+      throw conflict("registration_unavailable", "Could not create this account. Try signing in or resetting your password.");
+    throw error;
+  }
+  setSessionCookie(c, result.session.token, result.session.expires_at);
+  return ok(c, { user: result.user, token: result.session.token, expires_at: result.session.expires_at.toISOString() }, 201);
+});
+
+authRoutes.post("/password/reset", async c => {
+  const parsed = z.object({ recovery_ticket: z.string().min(1).max(2048), password: PasswordSchema })
+    .safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) throw badRequest("invalid_body", parsed.error.issues.map(i => i.message).join("; "));
+  const ticket = readTicket(parsed.data.recovery_ticket, "recovery");
+  if (!ticket) throw invalidTicket();
+  const passwordHash = await hashPassword(parsed.data.password);
+  await sql.begin(async tx => {
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`otp:email:${ticket.email}`}, 0))`;
+    await consumeTicket(tx, parsed.data.recovery_ticket);
+    const [user] = await tx`SELECT id, password_changed_at FROM users
+      WHERE lower(email) = ${ticket.email} AND deleted_at IS NULL FOR UPDATE`;
+    if (user) {
+      if (user.password_changed_at && new Date(user.password_changed_at).getTime() > ticket.issued) throw invalidTicket();
+      await tx`UPDATE users SET password_hash = ${passwordHash}, password_changed_at = clock_timestamp() WHERE id = ${user.id}`;
+      await tx`UPDATE sessions SET revoked_at = NOW() WHERE user_id = ${user.id} AND revoked_at IS NULL`;
+      await tx`UPDATE auth_codes SET consumed_at = NOW() WHERE email = ${ticket.email}
+        AND purpose = 'recovery' AND consumed_at IS NULL`;
+    }
+    // Unknown mailboxes receive the same response, without creating an account.
+  });
+  deleteCookie(c, SESSION_COOKIE, { path: "/" });
+  return ok(c, { reset: true, message: "If an account exists, its password has been updated. Sign in with your new password." });
+});
+
 /**
- * Creates the Postgres user behind an already-authenticated Firebase identity.
+ * The seeded accounts, for the development account switcher — CLAUDE.md rule 11.
  *
- * The 18+ check runs here, server-side, on every environment including dev —
- * CLAUDE.md rule 10. The client's own claim about its age is never trusted.
+ * Gated on `devAuthAllowed()`, which needs both the env flag and a
+ * non-production NODE_ENV, and answers 404 rather than 403 when it is off: a
+ * route that exists only in development should not advertise itself in a
+ * deployment. `apps/api/src/__tests__/dev-auth.test.ts` proves the gate.
+ *
+ * Unauthenticated on purpose — you use it to pick who to become, which is
+ * before you are anybody. That is only acceptable because it cannot exist
+ * outside development, and it returns no credential: `x-dev-user-id` is
+ * separately gated on the same flag.
  */
-authRoutes.post("/register", async (c) => {
-  const body = await c.req.json().catch(() => ({}));
+authRoutes.get("/dev/users", async (c) => {
+  if (!devAuthAllowed()) throw notFound("not_found", "No such route");
 
-  const parsed = RegisterUserSchema.extend({
-    /** From `/auth/otp/verify`. Proves the address, carries no privileges. */
-    signup_ticket: z.string().max(400).optional(),
-  }).safeParse(body);
-  if (!parsed.success) {
-    throw badRequest("invalid_body", parsed.error.issues.map((i) => i.message).join("; "));
-  }
-  const b = parsed.data;
-
-  /**
-   * Two ways in, and both have to prove the identity before anything is
-   * written: a Firebase token, or a signup ticket from a verified email code.
-   */
-  const uid = await resolveFirebaseUid(c);
-  const ticketEmail = b.signup_ticket ? readSignupTicket(b.signup_ticket) : null;
-
-  if (!uid && !ticketEmail) {
-    throw unauthorized("Verify your email or sign in with Firebase before registering");
-  }
-
-  // The 18+ check runs here, server-side, in every environment — rule 10. The
-  // client's own claim about its age is never trusted, and there is no path to
-  // an account that skips this line.
-  if (!isAdult(b.dob)) {
-    throw forbidden("under_age", `You must be ${MINIMUM_AGE} or older to use WIBEZ.`);
-  }
-
-  const email = ticketEmail ?? (b.email ? normaliseEmail(b.email) : null);
-
-  if (uid) {
-    const [existing] = await sql`SELECT id FROM users WHERE firebase_uid = ${uid}`;
-    if (existing) throw conflict("already_registered", "This identity already has an account");
-  }
-  if (email) {
-    const [existing] = await sql`
-      SELECT id FROM users WHERE lower(email) = ${email} AND deleted_at IS NULL`;
-    if (existing) throw conflict("already_registered", "That address already has an account");
-  }
-
-  const [user] = await sql`
-    INSERT INTO users (firebase_uid, display_name, dob, phone, email)
-    VALUES (${uid}, ${b.display_name}, ${b.dob}, ${b.phone ?? null}, ${email})
-    RETURNING id, display_name, avatar_url, role, created_at, deleted_at`;
-
-  await sql`INSERT INTO profiles (user_id) VALUES (${user!.id})`;
-  await sql`INSERT INTO wibez_scores (user_id) VALUES (${user!.id})`;
-
-  // Registering signs you in. Making somebody ask for a second code straight
-  // after proving the same address would be ceremony, not security.
-  if (ticketEmail) {
-    const session = await createSession(user!.id as string, c.req.header("user-agent") ?? null);
-    setSessionCookie(c, session.token, session.expires_at);
-    return ok(c, {
-      user,
-      token: session.token,
-      expires_at: session.expires_at.toISOString(),
-    }, 201);
-  }
-
-  return ok(c, user, 201);
+  const rows = await sql`
+    SELECT u.id, u.display_name, u.email, u.role, u.avatar_url,
+           coalesce(w.score, 60) AS wibez_score,
+           (SELECT count(*)::int FROM group_members m
+             WHERE m.user_id = u.id AND m.left_at IS NULL) AS group_count
+    FROM users u
+    LEFT JOIN wibez_scores w ON w.user_id = u.id
+    WHERE u.deleted_at IS NULL
+    ORDER BY u.role DESC, group_count DESC, u.created_at
+    LIMIT 60`;
+  return ok(c, rows);
 });
 
 authRoutes.get("/me", requireAuth, async (c) => {

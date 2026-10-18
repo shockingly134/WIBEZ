@@ -66,8 +66,7 @@
     "PAYNOW_MOBILE",
     "PAYNOW_NAME",
     "RESEND_API_KEY",
-    "MAIL_FROM",
-    "PORT"
+    "MAIL_FROM"
   ],
   "globalPassThroughEnv": [
     "FIREBASE_*"

@@ -3,7 +3,7 @@ import { text } from "../text";
 
 export const UserRoleSchema = z.enum(["member", "admin"]);
 
-/** `dob` gates 18+ server-side and is never exposed to other users. */
+/** Public account fields. */
 export const UserSchema = z.object({
   id:           z.string().uuid(),
   display_name: text(60),
@@ -17,12 +17,14 @@ export const UserSchema = z.object({
 export const PrivateUserSchema = UserSchema.extend({
   phone: z.string().max(20).nullable(),
   email: z.string().email().nullable(),
-  dob:   z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  dob:   z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
 });
+
+export const PasswordSchema = z.string().min(12, "Use at least 12 characters.").max(128, "Use at most 128 characters.");
 
 export const RegisterUserSchema = z.object({
   display_name: text(60),
-  dob:          z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "dob must be YYYY-MM-DD"),
+  password:     PasswordSchema,
   phone:        z.string().max(20).optional(),
   email:        z.string().email().optional(),
 });

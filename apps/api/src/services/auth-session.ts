@@ -13,6 +13,8 @@ import {
   sessionExpiresAt,
 } from "@wibez/core";
 import { sql } from "../db";
+import type { TransactionSql } from "postgres";
+import { HttpError } from "../http";
 import { isProduction } from "../env";
 
 /**
@@ -97,27 +99,52 @@ export const rateLimitMessage = (reason: "email" | "ip") =>
  * Any earlier live code for the address is consumed first. Two valid codes at
  * once would double a guesser's chances and confuse anybody who asked twice.
  */
+export type CodePurpose = "registration" | "recovery";
+
+/** Admission and invalidation share locks across API workers and purposes. */
 export async function issueCode(
-  email: string,
-  ip: string | null,
-  now = new Date(),
+  email: string, ip: string | null, now = new Date(),
+  purpose: CodePurpose = "registration",
 ): Promise<string> {
   const code = generateCode();
-
   await sql.begin(async (tx) => {
-    await tx`
-      UPDATE auth_codes SET consumed_at = ${now.toISOString()}
-      WHERE email = ${email} AND consumed_at IS NULL`;
-    await tx`
-      INSERT INTO auth_codes (email, code_hash, expires_at, request_ip)
-      VALUES (${email}, ${hmac(code)}, ${codeExpiresAt(now).toISOString()}, ${ip})`;
+    if (ip) await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`otp:ip:${ip}`}, 0))`;
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`otp:email:${email}`}, 0))`;
+    const [byEmail] = await tx`SELECT count(*)::int n FROM auth_codes
+      WHERE email = ${email} AND created_at > ${requestWindowStart(now).toISOString()}`;
+    if (byEmail!.n >= MAX_REQUESTS_PER_WINDOW)
+      throw new HttpError(429, "rate_limited", rateLimitMessage("email"));
+    if (ip) {
+      const [byIp] = await tx`SELECT count(*)::int n FROM auth_codes
+        WHERE request_ip = ${ip} AND created_at > ${ipWindowStart(now).toISOString()}`;
+      if (byIp!.n >= MAX_REQUESTS_PER_IP)
+        throw new HttpError(429, "rate_limited", rateLimitMessage("ip"));
+    }
+    await tx`UPDATE auth_codes SET consumed_at = ${now.toISOString()}
+      WHERE email = ${email} AND purpose = ${purpose} AND consumed_at IS NULL`;
+    await tx`INSERT INTO auth_codes (email, purpose, code_hash, expires_at, request_ip, created_at)
+      VALUES (${email}, ${purpose}, ${hmac(`${purpose}:${code}`)}, ${codeExpiresAt(now).toISOString()}, ${ip}, clock_timestamp())`;
   });
-
   return code;
 }
 
+/** Password attempts are counted before expensive hashing, including successes. */
+export async function admitLogin(email: string, ip: string | null): Promise<void> {
+  await sql.begin(async tx => {
+    if (ip) await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`login:ip:${ip}`}, 0))`;
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`login:email:${email}`}, 0))`;
+    const [counts] = await tx`SELECT count(*) FILTER (WHERE email = ${email})::int AS email_n,
+      count(*) FILTER (WHERE request_ip = ${ip})::int AS ip_n FROM login_attempts
+      WHERE created_at > NOW() - interval '15 minutes'
+        AND (email = ${email} OR request_ip = ${ip})`;
+    if (counts!.email_n >= 12 || (ip && counts!.ip_n >= 60))
+      throw new HttpError(429, "rate_limited", "Too many sign-in attempts. Try again in 15 minutes.");
+    await tx`INSERT INTO login_attempts(email, request_ip) VALUES (${email}, ${ip})`;
+  });
+}
+
 export type CodeCheck =
-  | { ok: true }
+  | { ok: true; issued_at: number }
   | { ok: false; reason: "no_code" | "expired" | "already_used" | "too_many_attempts" | "wrong" };
 
 /**
@@ -131,12 +158,14 @@ export async function checkCode(
   email: string,
   code: string,
   now = new Date(),
+  purpose: CodePurpose = "registration",
 ): Promise<CodeCheck> {
   return sql.begin(async (tx) => {
-    // Locked, so two submissions of the same code cannot both pass.
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`otp:email:${email}`}, 0))`;
+    // Serialize verification with resends and other verifications.
     const [row] = await tx`
-      SELECT id, code_hash, attempts, expires_at, consumed_at
-      FROM auth_codes WHERE email = ${email}
+      SELECT id, code_hash, attempts, expires_at, consumed_at, created_at
+      FROM auth_codes WHERE email = ${email} AND purpose = ${purpose}
       ORDER BY created_at DESC LIMIT 1
       FOR UPDATE`;
     if (!row) return { ok: false, reason: "no_code" } as const;
@@ -149,7 +178,7 @@ export async function checkCode(
     if (rejection) return { ok: false, reason: rejection } as const;
 
     const expected = Buffer.from(row.code_hash as string, "hex");
-    const actual = Buffer.from(hmac(code), "hex");
+    const actual = Buffer.from(hmac(`${purpose}:${code}`), "hex");
     // Constant time, so the comparison itself leaks nothing about the code.
     const matches = expected.length === actual.length && timingSafeEqual(expected, actual);
 
@@ -159,7 +188,7 @@ export async function checkCode(
     }
 
     await tx`UPDATE auth_codes SET consumed_at = ${now.toISOString()} WHERE id = ${row.id}`;
-    return { ok: true } as const;
+    return { ok: true, issued_at: new Date(row.created_at as string).getTime() } as const;
   });
 }
 
@@ -179,11 +208,12 @@ export async function createSession(
   userId: string,
   userAgent: string | null,
   now = new Date(),
+  connection: typeof sql | TransactionSql = sql,
 ): Promise<IssuedSession> {
   const token = randomBytes(32).toString("base64url");
   const expires = sessionExpiresAt(now);
 
-  await sql`
+  await connection`
     INSERT INTO sessions (user_id, token_hash, user_agent, expires_at)
     VALUES (${userId}, ${sha256(token)}, ${userAgent?.slice(0, 200) ?? null},
             ${expires.toISOString()})`;
@@ -232,48 +262,31 @@ export async function revokeAllSessions(userId: string): Promise<number> {
 
 export const MAX_CODE_ATTEMPTS = MAX_ATTEMPTS;
 
-/* ── signup tickets ───────────────────────────────────────────────────────── */
-
-/**
- * Proof that somebody owns an address, carried across the two-step signup.
- *
- * Verifying a code for an address with no account must not create one: an
- * account without a date of birth would walk straight past the 18+ check
- * (CLAUDE.md rule 10). So the caller gets a ticket instead, and comes back with
- * a name and a birthday.
- *
- * Signed rather than stored — it carries its own expiry and is useless for
- * anything but registering the one address inside it, so a row would buy
- * nothing.
- */
+/* Verification tickets carry purpose and a nonce; consumption is transactional. */
 const TICKET_TTL_MINUTES = 20;
-
-export function issueSignupTicket(email: string, now = new Date()): string {
-  const expires = now.getTime() + TICKET_TTL_MINUTES * 60_000;
-  const payload = `${email}.${expires}`;
-  return `${Buffer.from(payload).toString("base64url")}.${hmac(payload)}`;
+export type VerifiedTicket = { email: string; purpose: CodePurpose; issued: number; nonce: string };
+export function issueSignupTicket(email: string, now = new Date(), purpose: CodePurpose = "registration", proofIssuedAt = now.getTime()): string {
+  const payload = Buffer.from(JSON.stringify({ email, purpose, issued: proofIssuedAt,
+    expires: now.getTime() + TICKET_TTL_MINUTES * 60_000, nonce: randomBytes(24).toString("hex") })).toString("base64url");
+  return `${payload}.${hmac(payload)}`;
 }
-
-/** The address the ticket proves, or null if it is forged or stale. */
-export function readSignupTicket(ticket: string, now = new Date()): string | null {
-  const [encoded, signature] = ticket.split(".");
-  if (!encoded || !signature) return null;
-
-  let payload: string;
+export function readTicket(ticket: string, purpose: CodePurpose, now = new Date()): VerifiedTicket | null {
+  const parts = ticket.split(".");
+  if (parts.length !== 2 || !/^[a-f0-9]{64}$/.test(parts[1]!)) return null;
+  if (!timingSafeEqual(Buffer.from(hmac(parts[0]!), "hex"), Buffer.from(parts[1]!, "hex"))) return null;
   try {
-    payload = Buffer.from(encoded, "base64url").toString();
-  } catch {
-    return null;
-  }
-
-  const expected = Buffer.from(hmac(payload), "hex");
-  const actual = Buffer.from(signature, "hex");
-  if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return null;
-
-  const at = payload.lastIndexOf(".");
-  const email = payload.slice(0, at);
-  const expires = Number(payload.slice(at + 1));
-  if (!Number.isFinite(expires) || expires <= now.getTime()) return null;
-
-  return email;
+    const data = JSON.parse(Buffer.from(parts[0]!, "base64url").toString());
+    if (data.purpose !== purpose || typeof data.email !== "string" || typeof data.nonce !== "string"
+      || !Number.isFinite(data.issued) || !Number.isFinite(data.expires)
+      || data.expires <= now.getTime() || data.issued > now.getTime()) return null;
+    return data;
+  } catch { return null; }
+}
+export function readSignupTicket(ticket: string, now = new Date()): string | null {
+  return readTicket(ticket, "registration", now)?.email ?? null;
+}
+export async function consumeTicket(tx: TransactionSql, ticket: string): Promise<void> {
+  const rows = await tx`INSERT INTO auth_ticket_uses(ticket_hash) VALUES (${sha256(ticket)})
+    ON CONFLICT DO NOTHING RETURNING ticket_hash`;
+  if (!rows.length) throw new HttpError(401, "invalid_ticket", "Verification expired or already used. Request a new email link.");
 }

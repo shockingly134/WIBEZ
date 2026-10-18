@@ -9,9 +9,9 @@ import {
 import { sql } from "../db";
 import { badRequest, conflict, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
-import { membershipOf, requireMember } from "../services/groups";
+import { membershipOf, requireMember, requireGroupWritable } from "../services/groups";
 import { recomputePriority } from "../services/priority";
-import { transitionRequest } from "../services/request-queue";
+import { transitionRequest, toQueueError } from "../services/request-queue";
 
 export const requestRoutes = new Hono();
 
@@ -30,6 +30,15 @@ const REQUEST_PATHS = [
   "/requests/:id/*",
 ] as const;
 for (const path of REQUEST_PATHS) requestRoutes.use(path, requireAuth);
+for (const path of REQUEST_PATHS) requestRoutes.use(path, async (c, next) => {
+  const contentWrite = /^\/groups\/[^/]+\/requests$/.test(c.req.path)
+    || /^\/requests\/[^/]+(?:\/(?:vote|votes|submit|decide|nudge|rebook|accept-quote))?$/.test(c.req.path);
+  if (contentWrite && !["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
+    const groupId = c.req.param("groupId") ?? (await loadRequest(c.req.param("id")!)).group_id as string;
+    await requireGroupWritable(groupId, c.get("actor"));
+  }
+  await next();
+});
 
 async function loadRequest(id: string) {
   const [row] = await sql`SELECT * FROM activity_requests WHERE id = ${id}::uuid`;
@@ -549,13 +558,22 @@ requestRoutes.post("/requests/:id/accept-quote", async (c) => {
   const req = await loadRequest(c.req.param("id"));
   await requireMember(req.group_id as string, actor);
 
-  // Two people in the group tapping accept at nearly the same time is the
-  // normal case, not an error.
-  if (req.status === "accepted") return ok(c, req);
-
-  const row = await transitionRequest(req.id as string, "accepted", { actorId: actor.id });
-  await sql`
-    UPDATE quotes SET status = 'accepted'
-    WHERE request_id = ${req.id} AND status = 'sent'`;
+  const row = await sql.begin(async (tx) => {
+    const [locked] = await tx`SELECT * FROM activity_requests WHERE id = ${req.id} FOR UPDATE`;
+    if (locked?.status === "accepted") return locked;
+    const [quote] = await tx`SELECT * FROM quotes WHERE request_id = ${req.id}
+      ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE`;
+    if (!quote || quote.status !== "sent") throw conflict("no_live_quote", "There is no current quote to accept");
+    if (new Date(quote.expires_at as string).getTime() <= Date.now()) {
+      throw conflict("quote_expired", "This quote has expired. Please request a new quote.");
+    }
+    const [accepted] = await tx`SELECT * FROM transition_request(${req.id}::uuid,
+      'accepted'::request_status, ${actor.id}::uuid, NULL)`;
+    await tx`UPDATE quotes SET status = 'accepted' WHERE id = ${quote.id}`;
+    return accepted!;
+  }).catch((error: unknown) => {
+    if (error instanceof Error && "status" in error) throw error;
+    throw toQueueError(error);
+  });
   return ok(c, row);
 });

@@ -6,7 +6,7 @@ import { badRequest, conflict, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
 import {
   DEFAULT_INVITE_MAX_USES, DEFAULT_INVITE_TTL_DAYS,
-  inviteToken, membershipOf, requireGroupAdmin, requireMember,
+  inviteToken, membershipOf, requireGroupAdmin, requireMember, requireGroupWritable,
 } from "../services/groups";
 
 export const groupRoutes = new Hono();
@@ -57,16 +57,20 @@ groupRoutes.get("/", async (c) => {
               ORDER BY r.created_at DESC LIMIT 1
             ) x) AS live_request,
            (SELECT row_to_json(m) FROM (
-              SELECT dm.body, dm.created_at, dm.kind, u.display_name AS author_name,
+              SELECT CASE WHEN dm.deleted_at IS NOT NULL THEN '' ELSE dm.body END AS body,
+                     dm.deleted_at IS NOT NULL AS deleted, dm.created_at, dm.kind, u.display_name AS author_name,
                      dm.author_id = ${actor.id} AS mine
               FROM dev_messages dm
               JOIN users u ON u.id = dm.author_id
-              WHERE dm.thread_id = th.id
+              WHERE dm.thread_id = th.id AND dm.deleted_at IS NULL
+                AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ${actor.id} AND b.blocked_id = dm.author_id) OR (b.blocked_id = ${actor.id} AND b.blocker_id = dm.author_id))
               ORDER BY dm.created_at DESC LIMIT 1
             ) m) AS last_message,
            (SELECT count(*)::int FROM dev_messages dm
              WHERE dm.thread_id = th.id
                AND dm.author_id <> ${actor.id}
+               AND dm.deleted_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker_id = ${actor.id} AND b.blocked_id = dm.author_id) OR (b.blocked_id = ${actor.id} AND b.blocker_id = dm.author_id))
                AND dm.created_at > coalesce(tr.last_read_at, gm.joined_at)) AS unread_count,
            greatest(
              coalesce((SELECT max(dm.created_at) FROM dev_messages dm
@@ -78,7 +82,7 @@ groupRoutes.get("/", async (c) => {
     JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = ${actor.id} AND gm.left_at IS NULL
     LEFT JOIN threads th ON th.group_id = g.id
     LEFT JOIN thread_reads tr ON tr.thread_id = th.id AND tr.user_id = ${actor.id}
-    WHERE g.archived_at IS NULL
+    WHERE (${c.req.query("archived") == "true"} OR g.archived_at IS NULL)
     ORDER BY last_activity_at DESC`;
   return ok(c, rows);
 });
@@ -88,24 +92,27 @@ groupRoutes.post("/", async (c) => {
   const actor = c.get("actor");
   const body = await parse(CreateGroup, await c.req.json().catch(() => ({})));
 
-  const [group] = await sql`
+  const result = await sql.begin(async (tx) => {
+  const [group] = await tx`
     INSERT INTO groups (name, kind, created_by, neighbourhood, avatar_url)
     VALUES (${body.name}, 'invite', ${actor.id},
             ${body.neighbourhood ?? null}, ${body.avatar_url ?? null})
     RETURNING *`;
 
-  await sql`INSERT INTO group_members (group_id, user_id, role)
+  await tx`INSERT INTO group_members (group_id, user_id, role)
             VALUES (${group!.id}, ${actor.id}, 'owner')`;
-  await sql`INSERT INTO threads (group_id, firestore_path)
+  await tx`INSERT INTO threads (group_id, firestore_path)
             VALUES (${group!.id}, ${`groups/${group!.id}/messages`})`;
 
   const expires = new Date(Date.now() + DEFAULT_INVITE_TTL_DAYS * 86_400_000);
-  const [invite] = await sql`
+  const [invite] = await tx`
     INSERT INTO group_invites (group_id, token, created_by, expires_at, max_uses)
     VALUES (${group!.id}, ${inviteToken()}, ${actor.id}, ${expires.toISOString()}, ${DEFAULT_INVITE_MAX_USES})
     RETURNING token, expires_at, max_uses, use_count`;
 
-  return ok(c, { ...group, my_role: "owner", member_count: 1, invite }, 201);
+  return { ...group, my_role: "owner", member_count: 1, invite };
+  });
+  return ok(c, result, 201);
 });
 
 groupRoutes.get("/:id", async (c) => {
@@ -126,6 +133,7 @@ groupRoutes.patch("/:id", async (c) => {
   const actor = c.get("actor");
   const id = c.req.param("id");
   await requireGroupAdmin(id, actor);
+  await requireGroupWritable(id, actor);
   const body = await parse(UpdateGroup, await c.req.json().catch(() => ({})));
   if (Object.keys(body).length === 0) throw badRequest("empty_update", "Nothing to update");
 
@@ -137,12 +145,14 @@ groupRoutes.patch("/:id", async (c) => {
 groupRoutes.post("/:id/archive", async (c) => {
   const actor = c.get("actor");
   const id = c.req.param("id");
-  const role = await requireMember(id, actor);
-  if (role !== "owner" && role !== "platform_admin") {
-    throw forbidden("owner_required", "Only the group owner can archive it");
-  }
-  const [group] = await sql`
-    UPDATE groups SET archived_at = NOW() WHERE id = ${id}::uuid RETURNING *`;
+  const group = await sql.begin(async (tx) => {
+    const [existing] = await tx`SELECT id FROM groups WHERE id = ${id}::uuid FOR UPDATE`;
+    if (!existing) throw notFound("group_not_found", "No such group");
+    const [member] = await tx`SELECT role FROM group_members WHERE group_id = ${id}::uuid AND user_id = ${actor.id} AND left_at IS NULL`;
+    if (member?.role !== "owner") throw forbidden("owner_required", "Only the group owner can archive it");
+    const [archived] = await tx`UPDATE groups SET archived_at = NOW() WHERE id = ${id}::uuid RETURNING *`;
+    return archived;
+  });
   return ok(c, group);
 });
 
@@ -166,20 +176,17 @@ groupRoutes.get("/:id/members", async (c) => {
 groupRoutes.delete("/:id/members/me", async (c) => {
   const actor = c.get("actor");
   const id = c.req.param("id");
-  const role = await membershipOf(id, actor.id);
-  if (!role) throw notFound("not_a_member", "You are not in this group");
-
-  if (role === "owner") {
-    const [{ others }] = await sql`
-      SELECT count(*)::int AS others FROM group_members
-      WHERE group_id = ${id}::uuid AND left_at IS NULL AND user_id <> ${actor.id}::uuid`;
-    if (others > 0) {
-      throw conflict("owner_must_transfer", "Hand ownership to someone else before leaving");
+  await sql.begin(async (tx) => {
+    await tx`SELECT id FROM groups WHERE id = ${id}::uuid FOR UPDATE`;
+    const [member] = await tx`SELECT role FROM group_members WHERE group_id = ${id}::uuid AND user_id = ${actor.id} AND left_at IS NULL`;
+    if (!member) throw notFound("not_a_member", "You are not in this group");
+    if (member.role === "owner") {
+      const [other] = await tx`SELECT 1 FROM group_members WHERE group_id = ${id}::uuid AND user_id <> ${actor.id} AND left_at IS NULL LIMIT 1`;
+      if (other) throw conflict("owner_must_transfer", "Hand ownership to someone else before leaving");
+      await tx`UPDATE groups SET archived_at = coalesce(archived_at, NOW()) WHERE id = ${id}::uuid`;
     }
-  }
-
-  await sql`UPDATE group_members SET left_at = NOW()
-            WHERE group_id = ${id}::uuid AND user_id = ${actor.id}::uuid`;
+    await tx`UPDATE group_members SET left_at = NOW(), role = 'member' WHERE group_id = ${id}::uuid AND user_id = ${actor.id}`;
+  });
   return ok(c, { left: true });
 });
 
@@ -250,4 +257,52 @@ groupRoutes.post("/:id/invites/:inviteId/revoke", async (c) => {
     RETURNING *`;
   if (!invite) throw notFound("invite_not_found", "No such active invite");
   return ok(c, invite);
+});
+
+/** Role changes serialize on the group, so concurrent handovers cannot create two owners. */
+groupRoutes.post("/:id/transfer", async (c) => {
+  const actor = c.get("actor"); const id = c.req.param("id");
+  const body = await parse(z.object({ user_id: z.string().uuid() }), await c.req.json().catch(() => ({})));
+  if (body.user_id === actor.id) throw badRequest("same_owner", "Choose another member");
+  await sql.begin(async (tx) => {
+    const [group] = await tx`SELECT id, archived_at FROM groups WHERE id = ${id}::uuid FOR UPDATE`;
+    if (!group) throw notFound("group_not_found", "No such group");
+    const rows = await tx`SELECT user_id, role FROM group_members WHERE group_id = ${id}::uuid AND left_at IS NULL`;
+    if (rows.find(m => m.user_id === actor.id)?.role !== "owner") throw forbidden("owner_required", "Only the owner can transfer ownership");
+    if (!rows.some(m => m.user_id === body.user_id)) throw badRequest("not_in_group", "Choose a current member");
+    await tx`UPDATE group_members SET role = 'admin' WHERE group_id = ${id}::uuid AND user_id = ${actor.id}`;
+    await tx`UPDATE group_members SET role = 'owner' WHERE group_id = ${id}::uuid AND user_id = ${body.user_id}`;
+  });
+  return ok(c, { owner_id: body.user_id });
+});
+
+groupRoutes.patch("/:id/members/:userId", async (c) => {
+  const actor = c.get("actor"); const id = c.req.param("id"); const target = c.req.param("userId");
+  const body = await parse(z.object({ role: z.enum(["admin", "member"]) }), await c.req.json().catch(() => ({})));
+  await sql.begin(async (tx) => {
+    const [group] = await tx`SELECT archived_at FROM groups WHERE id = ${id}::uuid FOR UPDATE`;
+    if (!group) throw notFound("group_not_found", "No such group");
+    const [owner] = await tx`SELECT 1 FROM group_members WHERE group_id = ${id}::uuid AND user_id = ${actor.id} AND role = 'owner' AND left_at IS NULL`;
+    if (!owner) throw forbidden("owner_required", "Only the owner can change group roles");
+    const [changed] = await tx`UPDATE group_members SET role = ${body.role} WHERE group_id = ${id}::uuid AND user_id = ${target}::uuid AND role <> 'owner' AND left_at IS NULL RETURNING user_id`;
+    if (!changed) throw badRequest("invalid_member", "Choose another active member; transfer ownership separately");
+  });
+  return ok(c, { user_id: target, role: body.role });
+});
+
+groupRoutes.delete("/:id/members/:userId", async (c) => {
+  const actor = c.get("actor"); const id = c.req.param("id"); const target = c.req.param("userId");
+  await sql.begin(async (tx) => {
+    const [group] = await tx`SELECT archived_at FROM groups WHERE id = ${id}::uuid FOR UPDATE`;
+    if (!group) throw notFound("group_not_found", "No such group");
+    const rows = await tx`SELECT user_id, role FROM group_members WHERE group_id = ${id}::uuid AND left_at IS NULL`;
+    const role = rows.find(m => m.user_id === actor.id)?.role;
+    const member = rows.find(m => m.user_id === target);
+    if (target === actor.id) throw badRequest("use_leave", "Use Leave group to leave yourself");
+    if (!member) throw notFound("not_in_group", "That person is not a current member");
+    if (member.role === 'owner' || (role !== 'owner' && !(role === 'admin' && member.role === 'member'))) throw forbidden("group_admin_required", "Only the owner can remove admins; admins can remove members");
+    await tx`UPDATE group_members SET left_at = NOW(), role = 'member' WHERE group_id = ${id}::uuid AND user_id = ${target}::uuid`;
+    await tx`UPDATE group_invites SET revoked_at = NOW() WHERE group_id = ${id}::uuid AND created_by = ${target}::uuid AND revoked_at IS NULL`;
+  });
+  return ok(c, { removed: target });
 });

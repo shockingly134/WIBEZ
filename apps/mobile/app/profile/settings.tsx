@@ -18,6 +18,8 @@ export default function SettingsScreen() {
   const [bankName, setBankName] = useState("");
   const [shared, setShared] = useState(false);
   const [savingProxy, setSavingProxy] = useState(false);
+  const [payoutMessage, setPayoutMessage] = useState<string | null>(null);
+  const [payoutError, setPayoutError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!proxy.data) return;
@@ -27,18 +29,16 @@ export default function SettingsScreen() {
   }, [proxy.data]);
 
   async function savePayout() {
-    setSavingProxy(true);
+    setSavingProxy(true); setPayoutMessage(null); setPayoutError(null);
     try {
       await api.payoutProxy.set({
         kind: "mobile", value: payNow.trim(),
         display_name: bankName.trim() || undefined, shared,
       });
       await proxy.reload();
-      Alert.alert("Saved", shared
-        ? "People you split with can now get a QR that pays you."
-        : "Saved, but not shared — nobody can see it yet.");
+      setPayoutMessage(shared ? "PayNow details saved and shared with people you split with." : "PayNow details saved privately. Your personal QR is ready in Wallet.");
     } catch (e) {
-      Alert.alert("Couldn't save that", e instanceof Error ? e.message : "Try again");
+      setPayoutError(e instanceof Error ? e.message : "Could not save your PayNow details.");
     } finally {
       setSavingProxy(false);
     }
@@ -102,6 +102,7 @@ export default function SettingsScreen() {
               return (
                 <Pressable
                   key={option.id}
+                  accessibilityRole="radio" accessibilityLabel={`${option.label} appearance`} accessibilityState={{ checked: active }}
                   onPress={() => setMode(option.id)}
                   style={[styles.mode, active && styles.modeOn]}
                 >
@@ -137,10 +138,12 @@ export default function SettingsScreen() {
             Add a PayNow number so people who owe you can pay you in one tap. We
             never touch this money — it goes straight from their bank to yours.
           </Text>
-          <TextInput style={styles.input} value={payNow} onChangeText={setPayNow}
+          <Text style={styles.switchLabel}>PayNow mobile number</Text>
+          <TextInput accessibilityLabel="PayNow mobile number" style={styles.input} value={payNow} onChangeText={setPayNow}
                      placeholder="Mobile number" placeholderTextColor={t.dim}
                      keyboardType="phone-pad" />
-          <TextInput style={styles.input} value={bankName} onChangeText={setBankName}
+          <Text style={styles.switchLabel}>Name shown by your bank (optional)</Text>
+          <TextInput accessibilityLabel="PayNow bank display name" style={styles.input} value={bankName} onChangeText={setBankName}
                      placeholder="Name your bank shows (optional)" placeholderTextColor={t.dim} />
           <View style={styles.switchRow}>
             <View style={{ flex: 1 }}>
@@ -153,6 +156,8 @@ export default function SettingsScreen() {
             </View>
             <Switch value={shared} onValueChange={setShared} />
           </View>
+          {payoutError && <Text accessibilityRole="alert" style={{ color: t.red }}>{payoutError}</Text>}
+          {payoutMessage && <Text accessibilityLiveRegion="polite" style={{ color: t.green }}>{payoutMessage}</Text>}
           <Button label={savingProxy ? "Saving…" : "Save"} onPress={savePayout}
                   disabled={savingProxy || payNow.trim().length < 8} />
           {proxy.data ? (
@@ -207,7 +212,7 @@ export default function SettingsScreen() {
         </Card>
 
         <Text style={styles.legal}>
-          WIBEZ · 18+ · Singapore. Everything here is on Singapore time.
+          WIBEZ · Singapore. Everything here is on Singapore time.
         </Text>
       </ScrollView>
     </Screen>

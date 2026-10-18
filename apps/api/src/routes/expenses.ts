@@ -13,7 +13,7 @@ import {
 import { sql } from "../db";
 import { badRequest, conflict, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
-import { membershipOf } from "../services/groups";
+import { membershipOf, requireGroupWritable } from "../services/groups";
 import { isBlockedBetween } from "../services/blocks";
 import {
   forbiddenPairs,
@@ -174,6 +174,16 @@ async function insertExpense(args: {
 
   try {
     return await sql.begin(async (tx) => {
+      if (args.body.request_id) {
+        const [request] = await tx`SELECT 1 FROM activity_requests
+          WHERE id = ${args.body.request_id} AND group_id = ${args.groupId}`;
+        if (!request) throw badRequest("request_not_in_group", "That plan belongs to another group");
+      }
+      if (args.supersedes) {
+        const [original] = await tx`SELECT * FROM expenses WHERE id = ${args.supersedes} FOR UPDATE`;
+        if (!original || original.voided_at) throw conflict("expense_already_voided", "That expense has already been removed");
+        await tx`UPDATE expenses SET voided_at = NOW(), voided_by = ${args.actorId} WHERE id = ${args.supersedes}`;
+      }
       const [expense] = await tx`
         INSERT INTO expenses
           (group_id, request_id, collected_by, paid_by, created_by, description,
@@ -222,6 +232,7 @@ expenseRoutes.post("/groups/:groupId/expenses", async (c) => {
   const role = await membershipOf(groupId, actor.id);
   if (!role) throw forbidden("not_a_member", "Only members of the group can add an expense");
 
+  await requireGroupWritable(groupId, actor);
   const body = await parse(c, CreateExpenseSchema);
   const paidBy = body.paid_by ?? actor.id;
 
@@ -321,10 +332,6 @@ expenseRoutes.post("/expenses/:id/revise", async (c) => {
     supersedes: original.id as string,
   });
 
-  await sql`
-    UPDATE expenses SET voided_at = NOW(), voided_by = ${actor.id}
-    WHERE id = ${original.id} AND voided_at IS NULL`;
-
   return ok(c, {
     ...revision,
     shares: await withShares(revision.id as string),
@@ -345,7 +352,8 @@ expenseRoutes.post("/expenses/:id/void", async (c) => {
   // them still reconciles, and the balance simply moves.
   const [row] = await sql`
     UPDATE expenses SET voided_at = NOW(), voided_by = ${actor.id}
-    WHERE id = ${expense.id} RETURNING *`;
+    WHERE id = ${expense.id} AND voided_at IS NULL RETURNING *`;
+  if (!row) throw conflict("expense_already_voided", "That expense has already been removed");
   return ok(c, row);
 });
 
@@ -412,10 +420,8 @@ const SettlementSchema = z.object({
 /**
  * "I sent you S$12."
  *
- * The claim moves the balance immediately and is rendered as a claim, with the
- * payee able to confirm or dispute it. The alternative — balances that only
- * move on confirmation — leaves somebody who has actually paid reading as a
- * debtor until their friend opens the app.
+ * A claim stays pending until the payee confirms it. Only confirmation changes
+ * the ledger; cancellation and dispute cannot erase a confirmed payment.
  *
  * `from_user_id` is always the actor. Recording an expense somebody else paid is
  * fine; recording a settlement on their behalf is a debtor erasing their own
@@ -439,10 +445,11 @@ expenseRoutes.post("/groups/:groupId/settlements", async (c) => {
     throw badRequest("payee_not_in_group", "They are not part of this group's money");
   });
 
+  const settlementId = crypto.randomUUID();
   const [row] = await sql`
     INSERT INTO settlements
-      (group_id, from_user_id, to_user_id, amount_cents, method, note, idempotency_key)
-    VALUES (${groupId}::uuid, ${actor.id}, ${body.to_user_id}::uuid, ${body.amount_cents},
+      (id, reference, group_id, from_user_id, to_user_id, amount_cents, method, note, idempotency_key)
+    VALUES (${settlementId}, ${settlementReference(settlementId)}, ${groupId}::uuid, ${actor.id}, ${body.to_user_id}::uuid, ${body.amount_cents},
             ${body.method}, ${body.note ?? null}, ${body.idempotency_key ?? null})
     ON CONFLICT (group_id, idempotency_key) WHERE idempotency_key IS NOT NULL
     DO NOTHING
@@ -453,12 +460,13 @@ expenseRoutes.post("/groups/:groupId/settlements", async (c) => {
     const [existing] = await sql`
       SELECT * FROM settlements
       WHERE group_id = ${groupId}::uuid AND idempotency_key = ${body.idempotency_key ?? null}`;
+    if (!existing || existing.from_user_id !== actor.id || existing.to_user_id !== body.to_user_id
+      || existing.amount_cents !== body.amount_cents || existing.method !== body.method
+      || existing.note !== (body.note ?? null)) {
+      throw conflict("idempotency_conflict", "That payment reference has already been used for another payment");
+    }
     return ok(c, existing, 200);
   }
-
-  await sql`
-    UPDATE settlements SET reference = ${settlementReference(row.id as string)}
-    WHERE id = ${row.id}`;
 
   return ok(c, { ...row, reference: settlementReference(row.id as string) }, 201);
 });
@@ -502,7 +510,12 @@ expenseRoutes.post("/settlements/:id/confirm", async (c) => {
 
   const [row] = await sql`
     UPDATE settlements SET status = 'confirmed', confirmed_at = NOW(), disputed_at = NULL
-    WHERE id = ${settlement.id} RETURNING *`;
+    WHERE id = ${settlement.id} AND status IN ('claimed', 'disputed') RETURNING *`;
+  if (!row) {
+    const current = await loadSettlement(settlement.id as string);
+    if (current.status === 'confirmed') return ok(c, current);
+    throw conflict('settlement_cancelled', 'That payment was cancelled');
+  }
   return ok(c, row);
 });
 
@@ -523,23 +536,21 @@ expenseRoutes.post("/settlements/:id/dispute", async (c) => {
     UPDATE settlements
     SET status = 'disputed', disputed_at = NOW(), confirmed_at = NULL,
         note = coalesce(${body.reason ?? null}, note)
-    WHERE id = ${settlement.id} RETURNING *`;
+    WHERE id = ${settlement.id} AND status IN ('claimed', 'disputed') RETURNING *`;
+  if (!row) throw conflict("settlement_terminal", "Cancelled or confirmed payments cannot be disputed");
   return ok(c, row);
 });
 
 expenseRoutes.post("/settlements/:id/cancel", async (c) => {
   const actor = c.get("actor");
   const settlement = await loadSettlement(c.req.param("id"));
-  if (settlement.from_user_id !== actor.id) {
-    throw forbidden("not_the_payer", "Only the person who sent it can take it back");
-  }
-  if (settlement.status === "confirmed") {
-    throw conflict("already_confirmed", "They have already confirmed this one");
-  }
-
-  const [row] = await sql`
-    UPDATE settlements SET status = 'cancelled' WHERE id = ${settlement.id} RETURNING *`;
-  return ok(c, row);
+  if (settlement.from_user_id !== actor.id) throw forbidden("not_the_payer", "Only the person who sent it can take it back");
+  const [row] = await sql`UPDATE settlements SET status = 'cancelled'
+    WHERE id = ${settlement.id} AND status IN ('claimed', 'disputed') RETURNING *`;
+  if (row) return ok(c, row);
+  const current = await loadSettlement(settlement.id as string);
+  if (current.status === "cancelled") return ok(c, current);
+  throw conflict("already_confirmed", "They have already confirmed this one");
 });
 
 /* ── the peer QR ──────────────────────────────────────────────────────────── */

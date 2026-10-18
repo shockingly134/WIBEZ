@@ -1,6 +1,6 @@
 # WIBEZ
 
-**A group chat that can actually book things.** Friend groups plan activities together; each group has its own AI host that turns the discussion into a structured booking request; requests land in a priority-ranked queue that a human admin reviews, quotes and books; the group gets an AI-generated e-receipt. Groups that need no booking just self-organise.
+**Group chat and activity planning for Singapore.** The beta includes groups/chat plus visible booking, payment and expense tools. AI planning, multiple-plan chat cards and generated receipts remain unfinished; preserve that distinction in UI copy and documentation.
 
 Read `docs/TEAM-HACKATHON-PLAN-CURRENT.md` for the current four-person execution plan, `docs/TEAM-DECISION-TREES.md` for proposed policies, `docs/PRODUCT.md` for product scope, and `docs/ARCHITECTURE.md` for the broader data model. `docs/PLAN-HACKATHON-NEBIUS.md` supplies provider/credit discovery; its dated build schedule is superseded. `docs/PLAN-GROUPS-INVITES-CHAT.md` supplies detailed group/auth/chat patterns.
 
@@ -27,12 +27,12 @@ apps/api      Hono — the ONLY thing that talks to Postgres
 packages/core Zod schemas, domain types, API client, priority.ts
 packages/db   Drizzle schema, migrations, seeds
 packages/ui   Design tokens and shared primitives
-packages/ai   The per-group AI host: prompts, tools, agent loop, evals
+packages/ai   AI host stub; prompts, tools, agent loop and evals remain to build
 ```
 
 ## The five surfaces
 
-1. **Groups** (home) — chat, the AI host, the live request card, members, invite link
+1. **Groups** (home) — chat, current request preview, members and invites; AI and multiple-plan cards remain planned
 2. **The request queue** — invisible to users; the admin console at `/admin` is where it's worked
 3. **Feed** — recap posts and joinable open events
 4. **Discover** — two doors: create a group and invite friends, or find new people (matchmaking, **v0.2** — do not build it)
@@ -46,8 +46,8 @@ packages/ai   The per-group AI host: prompts, tools, agent loop, evals
 4. **Only `apps/api` touches Postgres.**
 5. **Postgres owns the queue state machine.** Every `activity_requests` status change goes through the `transition_request()` plpgsql function; the `booking_request_status_guard` trigger rejects any other write. `apps/api/src/services/request-queue.ts` is a thin typed wrapper that calls it and maps `P0001`–`P0005` to API error codes — it holds no transition rules. Rule changes are migrations; transition tests need a live `DATABASE_URL`.
 6. **`packages/core/src/priority.ts` is pure and tested.** No DB access inside it.
-7. **The AI host never invents a fact**, never promises a booking before `bookings.status = 'confirmed'`, never pretends to be human, and writes every action to `host_actions` before dispatching it.
-8. **Receipts: the model writes prose, never numbers.** Every currency figure in generated copy must appear verbatim in the SQL-computed set or the receipt is rejected. Receipts are immutable once issued.
+7. **When implementing the planned AI host, use `/plan` or an explicit button.** Read disclosed recent relevant chat, let the requester choose create/update and an existing plan, and show an editable draft before publication. The host never invents a fact, never promises a booking before `bookings.status = 'confirmed'`, never pretends to be human, and writes every action to `host_actions` before dispatching it.
+8. **When implementing receipt generation: the model writes prose, never numbers.** Every currency figure in generated copy must appear verbatim in the SQL-computed set or the receipt is rejected. Receipts are immutable once issued.
 9. **Admin routes check `users.role = 'admin'` server-side** on every request and server action. Never rely on routing to hide the console.
 10. **No DOB or age gate in the invite-based beta.** Revisit age policy before enabling stranger matching.
 11. **Dev-only tooling** (the account switcher and emulator shortcuts) is gated on `__DEV__` **and** an env flag, with a test proving it cannot ship.
@@ -74,7 +74,7 @@ Day to day:
 pnpm dev --filter=api
 pnpm db:generate             # new Drizzle migration
 pnpm db:reset                # drop, migrate, seed — refuses a non-local database
-pnpm test                    # vitest, includes packages/ai evals
+pnpm test                    # vitest; packages/ai currently has no evaluations
 pnpm typecheck
 pnpm lint
 ```
@@ -95,7 +95,7 @@ diffs against reality rather than re-emitting the whole schema.
 - Files `kebab-case.ts`, components `PascalCase.tsx`. Named exports except Next pages and Expo routes.
 - API responses are `{ data }` or `{ error: { code, message } }`. Never bare values.
 - Tests required for: anything moving money, any queue transition, any authorisation check, `priority.ts`.
-- Feature-flag anything risky — the AI host has both global and per-group flags.
+- Preserve development-auth gates. When implementing AI, honor global/per-group feature controls; existing flags are not evidence of an implemented host.
 
 ## What NOT to build
 

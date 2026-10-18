@@ -66,6 +66,43 @@ describe("posting", () => {
 });
 
 describe("the feed", () => {
+  it("Explore includes joined history and host history, but excludes unrelated past events", async () => {
+    const past = await openEvent({ event_at: daysFromNow(-3) });
+    await sql`INSERT INTO event_interests (post_id, user_id, status)
+      VALUES (${past.body.data.id}, ${joiner}, 'joined')`;
+    const next = await openEvent();
+    const mine = (await get(joiner, "/feed?scope=explore")).body.data;
+    expect(mine.find((row: any) => row.id === past.body.data.id)?.viewer_joined).toBe(true);
+    expect(mine.map((row: any) => row.id)).toContain(next.body.data.id);
+    const strangers = (await get(other, "/feed?scope=explore")).body.data;
+    expect(strangers.map((row: any) => row.id)).not.toContain(past.body.data.id);
+    const hosted = (await get(host, "/feed?scope=explore")).body.data;
+    expect(hosted.find((row: any) => row.id === past.body.data.id)?.viewer_host).toBe(true);
+  });
+
+  it("Explore excludes full new events and respects private visibility and blocks", async () => {
+    const full = await openEvent({capacity:2});
+    await put(joiner, `/posts/${full.body.data.id}/interest`, {status:"joined"});
+    const privateEvent = await openEvent({group_id:groupId, visibility:"groups"});
+    const rows = (await get(other,"/feed?scope=explore")).body.data;
+    expect(rows.map((row:any) => row.id)).not.toContain(full.body.data.id);
+    expect(rows.map((row:any) => row.id)).not.toContain(privateEvent.body.data.id);
+    const joined = (await get(joiner,"/feed?scope=explore")).body.data;
+    expect(joined.map((row:any) => row.id)).toContain(full.body.data.id);
+    await post(joiner,"/blocks",{user_id:host});
+    const blockedRows = (await get(joiner,"/feed?scope=explore")).body.data;
+    expect(blockedRows.map((row:any) => row.id)).not.toContain(full.body.data.id);
+  });
+
+  it("paginates Explore without losing events with the same creation timestamp", async () => {
+    const first = await openEvent(); const second = await openEvent();
+    await sql`UPDATE posts SET created_at = '2090-01-01T00:00:00Z'
+      WHERE id IN (${first.body.data.id}, ${second.body.data.id})`;
+    const page = (await get(host,"/feed?scope=explore&limit=1")).body.data;
+    const next = (await get(host,`/feed?scope=explore&limit=1&before=${encodeURIComponent(page[0].created_at)}&before_id=${page[0].id}`)).body.data;
+    expect(new Set([page[0].id,next[0].id])).toEqual(new Set([first.body.data.id,second.body.data.id]));
+  });
+
   it("returns public posts newest first, with counts", async () => {
     const r = await recap();
     await post(joiner, `/posts/${r.body.data.id}/like`);
@@ -163,6 +200,28 @@ describe("likes and comments", () => {
 });
 
 describe("open events", () => {
+  it("feed and detail count joined guests only; interested people do not consume seats", async () => {
+    const event = await openEvent({ capacity: 3 });
+    const id = event.body.data.id;
+    expect((await put(joiner, `/posts/${id}/interest`, { status: "interested" })).status).toBe(200);
+    const feedBefore = (await get(host, "/feed?kind=open_event")).body.data.find((p: { id: string }) => p.id === id);
+    const detailBefore = (await get(host, `/posts/${id}`)).body.data;
+    expect(feedBefore.interest_count).toBe(0);
+    expect(detailBefore.interest_count).toBe(0);
+    expect(detailBefore.interests).toHaveLength(1);
+    expect(feedBefore.capacity - feedBefore.interest_count - 1).toBe(2);
+
+    expect((await put(other, `/posts/${id}/interest`, { status: "joined" })).status).toBe(200);
+    expect((await put(blocked, `/posts/${id}/interest`, { status: "joined" })).status).toBe(200);
+    const feedAfter = (await get(host, "/feed?kind=open_event")).body.data.find((p: { id: string }) => p.id === id);
+    const detailAfter = (await get(host, `/posts/${id}`)).body.data;
+    expect(feedAfter.interest_count).toBe(2);
+    expect(detailAfter.interest_count).toBe(feedAfter.interest_count);
+    expect(detailAfter.interests.filter((i: { status: string }) => i.status === "joined")).toHaveLength(2);
+    expect(feedAfter.capacity - feedAfter.interest_count - 1).toBe(0);
+    expect((await put(joiner, `/posts/${id}/interest`, { status: "joined" })).status).toBe(409);
+  });
+
   it("records interest and counts those who joined", async () => {
     const e = await openEvent();
     const r = await put(joiner, `/posts/${e.body.data.id}/interest`, { status: "joined" });

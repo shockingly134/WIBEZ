@@ -24,10 +24,6 @@ const SLOTS = [
 
 /** What each closed gate means, in the words the person needs to hear. */
 const BLOCKED_COPY: Record<string, { title: string; body: string; action?: string }> = {
-  under_age: {
-    title: "18 and over only",
-    body: "Matchmaking puts you in a room with people you've never met. That one isn't negotiable.",
-  },
   phone_not_verified: {
     title: "Verify your phone first",
     body: "The invite path doesn't need this, because those people already know you. Meeting strangers does.",

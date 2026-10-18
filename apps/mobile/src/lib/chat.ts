@@ -1,61 +1,69 @@
-import type { ChatMessage, ChatTransport } from "@wibez/core";
+import { mergeMessages, type ChatMessage, type ChatTransport } from "@wibez/core";
 import { api } from "./session";
 
-/**
- * Development chat transport.
- *
- * Firestore owns messages in production. This polls the API's development
- * store so the chat screen is real and usable now; swapping it for a Firestore
- * snapshot listener means replacing this object, not touching the screen.
- *
- * Polling is deliberately conservative — this is scaffolding, not something to
- * optimise. A snapshot listener replaces it, and then the interval is gone.
- */
+/** Authenticated PostgreSQL transport. Refreshes every 3 seconds after the previous
+ * request completes. Loaded history is revalidated too, so edits, deletes, blocks,
+ * reactions and pins propagate without losing earlier pages. */
 const POLL_MS = 3_000;
+const loaded = new Map<string, Set<string>>();
+const remember = (groupId: string, messages: ChatMessage[], subscription: Set<string> | undefined) => {
+  if (!subscription || loaded.get(groupId) !== subscription) return;
+  for (const message of messages) subscription.add(message.id);
+};
 
-export const devChat: ChatTransport = {
-  history: (groupId, opts = {}) => api.messages(groupId, opts),
-
+export const chat: ChatTransport = {
+  async history(groupId, opts = {}) {
+    const subscription = loaded.get(groupId);
+    const messages = await api.messages(groupId, opts);
+    remember(groupId, messages, subscription);
+    return messages;
+  },
   send: (groupId, body, opts) => api.sendMessage(groupId, body, opts ?? {}),
-
   react: (messageId, emoji) => api.react(messageId, emoji),
-
   edit: (messageId, body) => api.editMessage(messageId, body),
   remove: (messageId) => api.deleteMessage(messageId),
   pin: (messageId, pinned) => api.pinMessage(messageId, pinned),
   setTyping: async (groupId, typing) => { await api.setTyping(groupId, typing); },
   typing: (groupId) => api.typing(groupId),
-
-  subscribe(groupId, onChange) {
+  subscribe(groupId, onChange, onError) {
     let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let lastSignature = "";
-
+    const subscription = new Set<string>();
+    loaded.set(groupId, subscription);
     const tick = async () => {
-      if (stopped) return;
       try {
-        const messages = await api.messages(groupId, { limit: 80 });
-        // Only wake the screen when something actually changed.
-        const signature = `${messages.length}:${messages[messages.length - 1]?.id ?? ""}`;
-        if (signature !== lastSignature) {
-          lastSignature = signature;
-          onChange(messages);
+        const recent = await api.messages(groupId, { limit: 80 });
+        if (stopped) return;
+        const known = loaded.get(groupId) ?? new Set<string>();
+        const pages: ChatMessage[][] = [recent];
+        let page = recent;
+        // Fill a gap after reconnecting, even if more than 80 messages arrived.
+        while (known.size && page.length && !page.some(m => known.has(m.id))) {
+          page = await api.messages(groupId, { before: page[0]!.id, limit: 200 });
+          if (stopped) return;
+          pages.push(page);
         }
-      } catch {
-        // A dropped poll is not worth surfacing; the next one will catch up.
+        const included = new Set(pages.flat().map(m => m.id));
+        const previous = [...known].filter(id => !included.has(id));
+        for (let i = 0; i < previous.length; i += 200) {
+          pages.push(await api.messages(groupId, { ids: previous.slice(i, i + 200).join(",") }));
+          if (stopped) return;
+        }
+        const messages = mergeMessages(...pages);
+        remember(groupId, messages, subscription);
+        const signature = JSON.stringify(messages);
+        // Notify recovery even when content did not change.
+        if (signature !== lastSignature) { lastSignature = signature; onChange(messages); }
+      } catch (error) {
+        if (!stopped) { lastSignature = ""; onError?.(error instanceof Error ? error : new Error("Could not refresh chat")); }
+      } finally {
+        if (!stopped) timer = setTimeout(() => void tick(), POLL_MS);
       }
     };
-
     void tick();
-    const timer = setInterval(() => void tick(), POLL_MS);
-    return () => { stopped = true; clearInterval(timer); };
+    return () => { stopped = true; clearTimeout(timer); if (loaded.get(groupId) === subscription) loaded.delete(groupId); };
   },
 };
-
-/**
- * The Firestore transport lands here in Sprint 1. It has the same three methods
- * and `subscribe` becomes an `onSnapshot` listener, so nothing above this file
- * changes when it does.
- */
-export const chat: ChatTransport = devChat;
-
+export const devChat = chat;
 export type { ChatMessage };

@@ -12,7 +12,7 @@ const FULL_QUIZ = Object.fromEntries(QUIZ.map((q) => [q.id, 2]));
 let admin: string;
 const created: string[] = [];
 
-/** Someone who clears every gate: verified, of age, quiz done, in the pool. */
+/** Someone who clears every gate: verified, quiz done, in the pool. */
 async function eligible(over: Record<string, unknown> = {}) {
   const id = await makeUser();
   created.push(id);
@@ -174,7 +174,7 @@ describe("joining the pool", () => {
     created.push(u);
     const r = await get(u, "/matching/pool");
     expect(r.body.data.eligibility.phone_verified).toBe(false);
-    expect(r.body.data.eligibility.over_18).toBe(true);
+    expect(r.body.data.eligibility).not.toHaveProperty("over_18");
     expect(r.body.data.blocked_by).toBe("phone_not_verified");
   });
 

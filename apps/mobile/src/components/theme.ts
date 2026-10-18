@@ -25,7 +25,8 @@ type Palette = Record<
   | "brand" | "brandDeep" | "brandSoft"
   | "amber" | "amberSoft" | "green" | "greenSoft"
   | "red" | "redSoft" | "blue" | "blueSoft"
-  | "shadow",
+  | "shadow" | "violet" | "violetSoft" | "sun" | "onSun" | "warm" | "warmDeep"
+  | "walletStart" | "walletEnd" | "onWallet" | "walletMuted" | "qrInk",
   string
 >;
 
@@ -43,11 +44,11 @@ const light: Palette = {
   /** Secondary copy. Readable, not shouted. */
   muted:      "#6B6777",
   /** Timestamps, counts, the quiet layer. */
-  dim:        "#9A96A6",
+  dim:        "#716A7E",
   /** Anything sitting on the brand gradient. */
   onBrand:    "#FFFFFF",
 
-  brand:      "#FF3D6E",
+  brand:      "#D82F65",
   brandDeep:  "#D01B54",
   brandSoft:  "rgba(255,61,110,0.10)",
 
@@ -62,6 +63,8 @@ const light: Palette = {
 
   /** Elevation. One soft shadow, used on cards that lift off the floor. */
   shadow:     "#2A1B3D",
+  violet: "#713DD5", violetSoft: "#EEE6FC", sun: "#FFDA72", onSun: "#36220A", warm: "#AF3D1F", warmDeep: "#84250F",
+  walletStart: "#7636C8", walletEnd: "#5D2BA8", onWallet: "#FFFFFF", walletMuted: "#F1E7FF", qrInk: "#34303B",
 };
 
 const dark: Palette = {
@@ -72,10 +75,10 @@ const dark: Palette = {
 
   text:       "#FFFFFF",
   muted:      "#9A9AA5",
-  dim:        "#61616D",
+  dim:        "#9B94A9",
   onBrand:    "#FFFFFF",
 
-  brand:      "#FF4D6D",
+  brand:      "#DE356A",
   brandDeep:  "#C9184A",
   brandSoft:  "rgba(255,77,109,0.14)",
 
@@ -89,6 +92,8 @@ const dark: Palette = {
   blueSoft:   "rgba(76,194,255,0.14)",
 
   shadow:     "#000000",
+  violet: "#B58AFF", violetSoft: "#29203C", sun: "#FFDA72", onSun: "#36220A", warm: "#AF3D1F", warmDeep: "#84250F",
+  walletStart: "#7636C8", walletEnd: "#5D2BA8", onWallet: "#FFFFFF", walletMuted: "#F1E7FF", qrInk: "#34303B",
 };
 
 export const palettes = { light, dark } as const;
@@ -130,13 +135,13 @@ export const type = {
   display: { fontSize: 30, fontWeight: "800" as const, letterSpacing: -0.7 },
   title:   { fontSize: 22, fontWeight: "700" as const, letterSpacing: -0.4 },
   heading: { fontSize: 17, fontWeight: "700" as const, letterSpacing: -0.2 },
-  body:    { fontSize: 15, fontWeight: "400" as const, letterSpacing: -0.1 },
-  bodyMed: { fontSize: 15, fontWeight: "600" as const, letterSpacing: -0.1 },
-  small:   { fontSize: 13, fontWeight: "400" as const },
-  smallMed:{ fontSize: 13, fontWeight: "600" as const },
-  micro:   { fontSize: 11, fontWeight: "600" as const, letterSpacing: 0.3 },
+  body:    { fontSize: 16, fontWeight: "400" as const, letterSpacing: -0.1 },
+  bodyMed: { fontSize: 16, fontWeight: "600" as const, letterSpacing: -0.1 },
+  small:   { fontSize: 14, fontWeight: "400" as const },
+  smallMed:{ fontSize: 14, fontWeight: "600" as const },
+  micro:   { fontSize: 12, fontWeight: "600" as const, letterSpacing: 0.3 },
   /** Section labels. Uppercase at this size needs the extra tracking. */
-  label:   { fontSize: 11, fontWeight: "700" as const, letterSpacing: 1.1 },
+  label:   { fontSize: 12, fontWeight: "700" as const, letterSpacing: 1.1 },
 } as const;
 
 /**

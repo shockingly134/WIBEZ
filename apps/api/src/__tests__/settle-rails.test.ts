@@ -139,7 +139,9 @@ describe("deleting an account", () => {
     expect(blocked.status).toBe(403);
     expect(blocked.body.error.code).toBe("has_unsettled_balance");
 
-    await post(leaver, `/groups/${gid}/settlements`, { to_user_id: owner, amount_cents: 2_000 });
+    const claim = await post(leaver, `/groups/${gid}/settlements`, { to_user_id: owner, amount_cents: 2_000 });
+    expect((await del(leaver, "/me")).status).toBe(403);
+    await post(owner, `/settlements/${claim.body.data.id}/confirm`);
     expect((await del(leaver, "/me")).status).toBe(200);
   });
 });

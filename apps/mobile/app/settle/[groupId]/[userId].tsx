@@ -1,8 +1,9 @@
-import { useState } from "react";
-import { Alert, ScrollView, Text, View } from "react-native";
+import { useMemo, useRef, useState } from "react";
+import { ScrollView, Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import QRCode from "react-native-qrcode-svg";
+import { notify } from "@/lib/dialog";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { money } from "@/lib/format";
@@ -33,19 +34,27 @@ export default function SettleScreen() {
   );
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
+  // A short non-secret intent ID survives failed requests and repeated taps.
+  const intentKey = useMemo(() => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`, [groupId, userId, amountCents]);
+  const sending = useRef(false);
+  const intentMethod = useRef<"paynow" | "cash" | "other" | null>(null);
 
   async function markSent(method: "paynow" | "cash" | "other") {
+    if (sending.current || sent) return;
+    sending.current = true;
+    intentMethod.current ??= method;
     setBusy(true);
     try {
       await api.money.settle(groupId!, {
-        to_user_id: userId!, amount_cents: amountCents, method,
+        to_user_id: userId!, amount_cents: amountCents, method: intentMethod.current,
         // One key per attempt at this screen: two taps are one settlement.
-        idempotency_key: `${groupId}-${userId}-${amountCents}-${Date.now()}`,
+        idempotency_key: intentKey,
       });
       setSent(true);
     } catch (e) {
-      Alert.alert("Couldn't record that", e instanceof Error ? e.message : "Try again");
+      notify("Couldn't record that", e instanceof Error ? e.message : "Try again");
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   }
