@@ -4,6 +4,7 @@ import { text } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, conflict, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
+import { requireOwnedUploads } from "../services/social-media";
 import { blockedUserIds } from "../services/blocks";
 import { DEFAULT_INVITE_MAX_USES, DEFAULT_INVITE_TTL_DAYS, inviteToken } from "../services/groups";
 
@@ -74,6 +75,7 @@ feedRoutes.post("/posts", async (c) => {
     throw badRequest("invalid_body", parsed.error.issues.map((i) => i.message).join("; "));
   }
   const b = parsed.data;
+  await requireOwnedUploads(actor.id,b.media.map(m=>m.url));
 
   if (b.kind === "open_event" && (!b.event_at || !b.capacity)) {
     throw badRequest("event_needs_details", "An open event needs a date and a capacity");
@@ -127,9 +129,18 @@ feedRoutes.get("/feed", async (c) => {
     throw badRequest("invalid_cursor", "before must be an ISO 8601 timestamp");
   }
 
+  const beforeId = c.req.query("before_id");
+  if (beforeId !== undefined && (!before || !z.string().uuid().safeParse(beforeId).success)) {
+    throw badRequest("invalid_cursor", "before_id must be a UUID paired with before");
+  }
   const kind = c.req.query("kind");
   if (kind !== undefined && kind !== "recap" && kind !== "open_event") {
     throw badRequest("invalid_kind", "kind must be recap or open_event");
+  }
+
+  const scope = c.req.query("scope");
+  if (scope !== undefined && scope !== "explore") {
+    throw badRequest("invalid_scope", "scope must be explore");
   }
 
   const rows = await sql`
@@ -142,6 +153,9 @@ feedRoutes.get("/feed", async (c) => {
            (SELECT count(*)::int FROM post_comments cm
              WHERE cm.post_id = p.id AND cm.deleted_at IS NULL) AS comment_count,
            (SELECT count(*)::int FROM event_interests e WHERE e.post_id = p.id AND e.status = 'joined') AS interest_count,
+           EXISTS (SELECT 1 FROM event_interests e WHERE e.post_id = p.id
+                     AND e.user_id = ${actor.id} AND e.status = 'joined') AS viewer_joined,
+           (p.author_id = ${actor.id}) AS viewer_host,
            EXISTS (SELECT 1 FROM post_likes l
                     WHERE l.post_id = p.id AND l.user_id = ${actor.id}) AS liked_by_me,
            coalesce((SELECT json_agg(json_build_object('url', m.url, 'width', m.width,
@@ -152,12 +166,21 @@ feedRoutes.get("/feed", async (c) => {
     LEFT JOIN groups g ON g.id = p.group_id
     LEFT JOIN venues v ON v.id = p.venue_id
     WHERE p.deleted_at IS NULL
-      AND p.visibility = 'public'
+      AND (p.visibility = 'public' ${scope === "explore" ? sql`OR p.author_id = ${actor.id}
+        OR EXISTS (SELECT 1 FROM group_members gm WHERE gm.group_id = p.group_id
+                    AND gm.user_id = ${actor.id} AND gm.left_at IS NULL)` : sql``})
+      ${scope === "explore" ? sql`AND p.kind = 'open_event' AND (
+        p.author_id = ${actor.id}
+        OR EXISTS (SELECT 1 FROM event_interests e WHERE e.post_id = p.id
+                    AND e.user_id = ${actor.id} AND e.status = 'joined')
+        OR (p.event_at >= now() AND p.group_id IS NULL AND (p.capacity IS NULL OR
+          (SELECT count(*) FROM event_interests e WHERE e.post_id = p.id AND e.status = 'joined') + 1 < p.capacity))
+      )` : sql``}
       AND u.deleted_at IS NULL
       ${blocked.length > 0 ? sql`AND p.author_id <> ALL(${blocked}::uuid[])` : sql``}
       ${kind ? sql`AND p.kind = ${kind}::post_kind` : sql``}
-      ${before ? sql`AND p.created_at < ${before}` : sql``}
-    ORDER BY p.created_at DESC
+      ${before && beforeId ? sql`AND (p.created_at, p.id) < (${before}::timestamptz, ${beforeId}::uuid)` : before ? sql`AND p.created_at < ${before}` : sql``}
+    ORDER BY p.created_at DESC, p.id DESC
     LIMIT ${limit}`;
 
   return ok(c, rows);

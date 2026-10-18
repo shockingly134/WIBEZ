@@ -1,3 +1,4 @@
+import { useReducedMotion } from "@/lib/motion";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Stack, router, useRootNavigationState, useSegments, useGlobalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
@@ -54,6 +55,7 @@ function useAuthGate() {
 }
 
 function Navigation() {
+  const reduced = useReducedMotion();
   const { t, scheme } = useTheme();
   useAuthGate();
 
@@ -63,6 +65,7 @@ function Navigation() {
       <StatusBar style={scheme === "dark" ? "light" : "dark"} />
       <Stack
         screenOptions={{
+          animation: reduced ? "none" : "slide_from_right",
           headerStyle: { backgroundColor: t.bg },
           headerTitleStyle: { fontWeight: "700" },
           headerTintColor: t.text,
@@ -70,12 +73,17 @@ function Navigation() {
           headerShadowVisible: false,
         }}
       >
+        <Stack.Screen name="people" options={{title:"Your people"}} />
+        <Stack.Screen name="users/[id]" options={{title:"Profile"}} />
+        <Stack.Screen name="stories/new" options={{title:"Add story",presentation:"modal"}} />
+        <Stack.Screen name="stories/[id]" options={{title:"Story"}} />
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         {/* No header and no back: there is nowhere to go until you are in. */}
         <Stack.Screen name="sign-in" options={{ headerShown: false, gestureEnabled: false }} />
         <Stack.Screen name="join/[token]" options={{ title: "Join group" }} />
         <Stack.Screen name="groups/new" options={{ title: "New group", presentation: "modal" }} />
-        <Stack.Screen name="groups/[id]/index" options={{ title: "" }} />
+        <Stack.Screen name="groups/[id]/index" options={{ headerShown: false }} />
+        <Stack.Screen name="groups/[id]/details" options={{ title: "Group profile" }} />
         <Stack.Screen
           name="groups/[id]/chat"
           options={{ title: "", headerBackTitle: "Back" }}

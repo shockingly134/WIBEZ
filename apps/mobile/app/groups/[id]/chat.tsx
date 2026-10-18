@@ -2,12 +2,15 @@ import * as Crypto from "expo-crypto";
 import { useIsFocused } from "@react-navigation/native";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator, Alert, Animated, Easing, FlatList, KeyboardAvoidingView,
-  Modal, Platform, Pressable, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Animated, Easing, FlatList, KeyboardAvoidingView,
+  Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
+import { REQUEST_STATUS_COPY } from "@/lib/format";
+import { useReducedMotion } from "@/lib/motion";
 import { confirmAction } from "@/lib/dialog";
 import * as Haptics from "expo-haptics";
 import { REACTIONS, dayLabel, groupMessages, withinEditWindow, mergeMessages,
@@ -83,14 +86,16 @@ function MessageSheet({
   const styles = useStylesSheet();
   const pop = useRef(new Animated.Value(0)).current;
   const visible = message !== null;
+  const reduced = useReducedMotion();
 
   useEffect(() => {
+    if (reduced) { pop.setValue(visible ? 1 : 0); return; }
     Animated.timing(pop, {
       toValue: visible ? 1 : 0, duration: visible ? 200 : 120,
       easing: visible ? Easing.out(Easing.back(1.4)) : Easing.in(Easing.quad),
       useNativeDriver: true,
     }).start();
-  }, [visible, pop]);
+  }, [visible, pop, reduced]);
 
   const actions: { icon: keyof typeof Ionicons.glyphMap; label: string;
                    onPress: () => void; danger?: boolean }[] = [
@@ -104,7 +109,7 @@ function MessageSheet({
   ];
 
   return (
-    <Modal transparent visible={visible} animationType="fade" onRequestClose={onClose}>
+    <Modal transparent visible={visible} animationType={reduced ? "none" : "fade"} onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose}>
         <Animated.View style={[styles.sheet, {
           opacity: pop,
@@ -258,6 +263,8 @@ function Bubble({ row, mine, onLongPress, onToggleReaction }: {
 }
 
 export default function ChatScreen() {
+  const reduced = useReducedMotion();
+  const insets = useSafeAreaInsets();
   const { t } = useTheme();
   const styles = useStylesSheet();
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -265,6 +272,8 @@ export default function ChatScreen() {
   const sendIntent = useRef<{ body: string; reply: string | null; nonce: string } | null>(null);
   const group = useApi(() => api.getGroup(id!), [id]);
   const me = useApi(() => api.me(), []);
+  const plans = useApi(() => api.listRequests(id!), [id]);
+  const activePlans = (plans.data ?? []).filter(p => !["cancelled", "expired", "declined", "self_serve"].includes(p.status) && (p.status !== "booked" || p.preferred_windows.some(window => new Date(window.end).getTime() > Date.now())));
 
   const [messages, setMessages] = useState<ChatMessage[] | null>(null);
   const [pending, setPending] = useState<ChatMessage[]>([]);
@@ -480,13 +489,13 @@ export default function ChatScreen() {
 
   return (
     <Screen>
-      {/* The group is the title, and tapping it goes back to the group — the
-          convention every chat app already taught people. */}
+      {/* The profile header is the single entrance to members and group controls. */}
       <Stack.Screen
         options={{
           headerTitle: () => (
             <Pressable
-              onPress={() => router.push(`/groups/${id}`)}
+              onPress={() => router.push(`/groups/${id}/details`)}
+              accessibilityRole="button" accessibilityLabel="Open group profile and settings"
               style={styles.headerTitle}
             >
               <Avatar name={group.data?.name ?? "Group"} url={group.data?.avatar_url} size={32} />
@@ -495,13 +504,31 @@ export default function ChatScreen() {
                   {group.data?.name ?? ""}
                 </Text>
                 <Text style={styles.headerMeta}>
-                  {group.data?.member_count ?? 0} members
+                  {group.data?.member_count ?? 0} {group.data?.member_count === 1 ? "member" : "members"}
                 </Text>
               </View>
             </Pressable>
           ),
         }}
       />
+      <View style={styles.planStrip}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.planStripContent}>
+          {activePlans.map(plan => <Pressable key={plan.id} accessibilityRole="button"
+            accessibilityLabel={`Open plan ${plan.title}`} style={styles.planChip}
+            onPress={() => router.push(`/requests/${plan.id}`)}>
+            <Ionicons name="calendar-outline" size={16} color={t.violet} />
+            <Text style={styles.planChipTitle} numberOfLines={1}>{plan.title}</Text>
+            <Text style={styles.planChipStatus}>{REQUEST_STATUS_COPY[plan.status] ?? plan.status}</Text>
+            <Ionicons name="chevron-forward" size={14} color={t.dim} />
+          </Pressable>)}
+          {plans.error && <Pressable accessibilityRole="button" style={styles.planChip} onPress={plans.reload}><Text style={styles.planChipTitle}>Plans unavailable · Retry</Text></Pressable>}
+          {!group.data?.archived_at && <Pressable accessibilityRole="button" accessibilityLabel="Create another plan"
+            style={styles.planChip} onPress={() => router.push(`/groups/${id}/plan`)}>
+            <Ionicons name="add-circle-outline" size={18} color={t.violet} />
+            <Text style={styles.planChipTitle}>{activePlans.length ? "New plan" : "Plan something"}</Text>
+          </Pressable>}
+        </ScrollView>
+      </View>
       {pinned.length > 0 && (
         <Pressable
           style={styles.pinnedBar}
@@ -516,7 +543,7 @@ export default function ChatScreen() {
         </Pressable>
       )}
 
-      <Modal visible={pinPreview} transparent animationType="fade" onRequestClose={() => setPinPreview(false)}>
+      <Modal visible={pinPreview} transparent animationType={reduced ? "none" : "fade"} onRequestClose={() => setPinPreview(false)}>
         <View style={styles.backdrop}><View style={[styles.actions, { width: "90%", maxHeight: "75%", padding: space.lg }]}>
           <Text style={styles.headerName}>Pinned messages</Text>
           <FlatList data={pinned} keyExtractor={m => m.id} renderItem={({ item }) => <View style={{ paddingVertical: space.md }}><Text style={styles.author}>{item.author_name}</Text><Text style={styles.body}>{item.body}</Text></View>} />
@@ -542,13 +569,11 @@ export default function ChatScreen() {
           }}
           scrollEventThrottle={64}
           ListHeaderComponent={
-            <View style={styles.intro}>
+            <View style={[styles.intro, rows.length > 0 && { paddingBottom: 0, gap: 0 }]}>
               {loadingOlder && <ActivityIndicator color={t.dim} style={{ marginBottom: space.md }} />}
-              <Avatar name={group.data?.name ?? "Group"} size={56} />
-              <Text style={styles.introTitle}>{group.data?.name ?? ""}</Text>
-              <Text style={styles.introBody}>
-                Chat about what you want to do. Use the Plan button to create an activity request; messages alone do not submit one.
-              </Text>
+              {rows.length === 0 && <Avatar name={group.data?.name ?? "Group"} size={56} />}
+              {rows.length === 0 && <Text style={styles.introTitle}>{group.data?.name ?? ""}</Text>}
+
             </View>
           }
           ListEmptyComponent={
@@ -660,7 +685,7 @@ export default function ChatScreen() {
           </View>
         )}
 
-        {group.data?.archived_at ? <View style={styles.banner}><Text style={styles.body}>Archived group · chat is read-only. Existing debts can still be settled.</Text></View> : <View style={styles.composer}>
+        {group.data?.archived_at ? <View style={styles.banner}><Text style={styles.body}>Archived group · chat is read-only. Existing debts can still be settled.</Text></View> : <View style={[styles.composer, { paddingBottom: Math.max(insets.bottom, 12) }]}>
           <Pressable
             accessibilityRole="button" accessibilityLabel="Plan an activity"
             style={styles.plan}
@@ -699,9 +724,14 @@ export default function ChatScreen() {
 }
 
 const useStylesSheet = makeStyles((t) => ({
+  planStrip: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border },
+  planStripContent: { paddingHorizontal: 16, paddingVertical: 8, gap: 8 },
+  planChip: { minHeight: 44, maxWidth: 300, paddingHorizontal: 12, borderRadius: 14, backgroundColor: t.violetSoft, flexDirection: "row", alignItems: "center", gap: 7 },
+  planChipTitle: { ...type.smallMed, color: t.text, flexShrink: 1 },
+  planChipStatus: { ...type.micro, color: t.muted },
   headerTitle: { flexDirection: "row", alignItems: "center", gap: space.sm },
   headerName: { ...type.bodyMed, color: t.text, maxWidth: 190 },
-  headerMeta: { fontSize: 11, color: t.dim, marginTop: 1 },
+  headerMeta: { fontSize: 12, color: t.dim, marginTop: 1 },
 
   list: { paddingHorizontal: space.md, paddingVertical: space.lg, flexGrow: 1 },
 

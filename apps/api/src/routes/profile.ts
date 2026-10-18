@@ -121,7 +121,11 @@ profileRoutes.get("/me/export", async (c) => {
     SELECT kind, rail, amount_cents, status, created_at FROM payments
     WHERE user_id = ${actor.id}`;
 
+  const follows = await sql`SELECT follower_id,followed_id,created_at FROM user_follows WHERE follower_id=${actor.id} OR followed_id=${actor.id}`;
+  const connections = await sql`SELECT * FROM user_connections WHERE requester_id=${actor.id} OR recipient_id=${actor.id}`;
+  const stories = await sql`SELECT id,image_url,caption,created_at,expires_at,deleted_at FROM user_stories WHERE author_id=${actor.id}`;
   return ok(c, {
+    follows, connections, stories,
     exported_at: new Date().toISOString(),
     user, profile, groups, requests, attendance, payments,
   });
@@ -269,6 +273,10 @@ profileRoutes.delete("/me", async (c) => {
     await tx`UPDATE group_members SET left_at = NOW()
              WHERE user_id = ${actor.id} AND left_at IS NULL`;
     await tx`DELETE FROM match_pool WHERE user_id = ${actor.id}`;
+    await tx`UPDATE user_stories SET deleted_at=NOW() WHERE author_id=${actor.id} AND deleted_at IS NULL`;
+    await tx`DELETE FROM social_images WHERE owner_id=${actor.id}`;
+    await tx`DELETE FROM user_follows WHERE follower_id=${actor.id} OR followed_id=${actor.id}`;
+    await tx`DELETE FROM user_connections WHERE requester_id=${actor.id} OR recipient_id=${actor.id}`;
   });
 
   return ok(c, { deleted: true, attendance_retained: true });

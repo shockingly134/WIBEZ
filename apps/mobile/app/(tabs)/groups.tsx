@@ -48,12 +48,12 @@ function RingedAvatar({ group, unread }: { group: GroupSummary; unread: boolean 
       <LinearGradient
         // Unread rings in the brand colour; read ones stay quiet, so the ring
         // carries information rather than decorating every row identically.
-        colors={unread ? [t.brand, t.brandDeep] : [t.surfaceAlt, t.border]}
+        colors={unread ? [t.violet, t.brand] : [t.violetSoft, t.border]}
         start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
         style={styles.ring}
       >
         <View style={styles.ringInner}>
-          <Avatar name={group.name} url={group.avatar_url} size={48} />
+          <Avatar name={group.name} url={group.avatar_url} size={54} />
         </View>
       </LinearGradient>
 
@@ -105,7 +105,7 @@ function GroupRow({ group, index }: { group: GroupSummary; index: number }) {
 
   return (
     <FadeIn delay={Math.min(index, 6) * 40}>
-      <Touchable onPress={() => router.push(`/groups/${group.id}`)}>
+      <Touchable onPress={() => router.push(`/groups/${group.id}/chat`)}>
         <View style={styles.row}>
           <RingedAvatar group={group} unread={unread} />
 
@@ -190,7 +190,6 @@ export default function GroupsScreen() {
     });
   }, [all, query, filter]);
 
-  const totalUnread = all.reduce((n, g) => n + g.unread_count, 0);
 
   if (loading && !data) return <Screen><ListSkeleton rows={5} /></Screen>;
   if (error) return <Screen><ErrorNotice message={error} onRetry={reload} /></Screen>;
@@ -206,7 +205,7 @@ export default function GroupsScreen() {
           <RefreshControl refreshing={loading} onRefresh={reload} tintColor={t.dim} />
         }
         ListHeaderComponent={
-          all.length > 0 ? (
+          (
             <View style={styles.headerBlock}>
               <View style={styles.header}>
                 <View style={styles.titleRow}>
@@ -220,7 +219,7 @@ export default function GroupsScreen() {
                   </Touchable>
                   <Touchable accessibilityLabel="Create a group" onPress={() => router.push("/groups/new")} style={styles.action}>
                     <Ionicons name="create-outline" size={19} color={t.text} />
-                    {totalUnread > 0 && <View style={styles.actionDot} />}
+
                   </Touchable>
                 </View>
               </View>
@@ -230,13 +229,14 @@ export default function GroupsScreen() {
                 <TextInput
                   value={query}
                   onChangeText={setQuery}
+                  accessibilityLabel="Search chats"
                   placeholder="Search chats…"
                   placeholderTextColor={t.dim}
                   style={styles.searchInput}
                   returnKeyType="search"
                 />
                 {query.length > 0 && (
-                  <Pressable onPress={() => setQuery("")} hitSlop={8}>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Clear chat search" onPress={() => setQuery("")} hitSlop={12}>
                     <Ionicons name="close-circle" size={16} color={t.dim} />
                   </Pressable>
                 )}
@@ -252,7 +252,7 @@ export default function GroupsScreen() {
                   const active = filter === item.id;
                   const count = counts[item.id];
                   return (
-                    <Touchable onPress={() => setFilter(item.id)} haptic="light">
+                    <Touchable selected={active} onPress={() => setFilter(item.id)} haptic="light">
                       <View style={[styles.filter, active && styles.filterOn]}>
                         <Text style={[styles.filterText, active && styles.filterTextOn]}>
                           {item.label}
@@ -274,7 +274,7 @@ export default function GroupsScreen() {
                 }}
               />
             </View>
-          ) : null
+          )
         }
         renderItem={({ item, index }) => <GroupRow group={item} index={index} />}
         ItemSeparatorComponent={() => <View style={styles.separator} />}
@@ -322,7 +322,7 @@ const useStylesSheet = makeStyles((t) => ({
   title: { ...type.display, color: t.text },
   actions: { flexDirection: "row", gap: space.sm },
   action: {
-    width: 38, height: 38, borderRadius: 19, backgroundColor: t.surfaceAlt,
+    width: 48, height: 48, borderRadius: 24, backgroundColor: t.surfaceAlt,
     alignItems: "center", justifyContent: "center",
   },
   actionDot: {
@@ -333,19 +333,19 @@ const useStylesSheet = makeStyles((t) => ({
   searchBox: {
     flexDirection: "row", alignItems: "center", gap: space.sm,
     backgroundColor: t.surfaceAlt, borderRadius: radius.pill,
-    paddingHorizontal: space.md, paddingVertical: 11,
+    paddingHorizontal: space.md, paddingVertical: 14,
   },
   searchInput: { flex: 1, ...type.body, color: t.text, padding: 0 },
 
   filterRow: { gap: space.xs, paddingRight: space.lg },
   filter: {
     flexDirection: "row", alignItems: "center", gap: 6,
-    paddingHorizontal: space.md, paddingVertical: 7,
+    paddingHorizontal: 16, paddingVertical: 12,
     borderRadius: radius.pill, borderWidth: 1, borderColor: t.border,
   },
-  filterOn: { borderColor: t.brand, backgroundColor: t.brandSoft },
+  filterOn: { borderColor: t.violet, backgroundColor: t.violetSoft },
   filterText: { ...type.smallMed, color: t.muted },
-  filterTextOn: { color: t.brand },
+  filterTextOn: { color: t.violet },
   filterCount: {
     minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5,
     backgroundColor: t.surfaceAlt, alignItems: "center", justifyContent: "center",
@@ -361,11 +361,11 @@ const useStylesSheet = makeStyles((t) => ({
   separator: { height: 1, backgroundColor: t.border, marginLeft: 68 },
 
   ring: {
-    width: 56, height: 56, borderRadius: 28,
+    width: 64, height: 64, borderRadius: 32,
     alignItems: "center", justifyContent: "center",
   },
   ringInner: {
-    width: 50, height: 50, borderRadius: 25, backgroundColor: t.bg,
+    width: 58, height: 58, borderRadius: 29, backgroundColor: t.bg,
     alignItems: "center", justifyContent: "center",
   },
   kindDot: {
@@ -376,7 +376,7 @@ const useStylesSheet = makeStyles((t) => ({
   },
 
   rowTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm },
-  groupName: { ...type.heading, color: t.text, flex: 1 },
+  groupName: { ...type.heading, fontSize: 18, color: t.text, flex: 1 },
   when: { ...type.micro, color: t.dim, letterSpacing: 0 },
   whenUnread: { color: t.brand },
   rowBottom: { flexDirection: "row", alignItems: "center", gap: space.sm },
@@ -384,7 +384,7 @@ const useStylesSheet = makeStyles((t) => ({
   previewUnread: { color: t.text, fontWeight: "600" },
   badge: {
     minWidth: 21, height: 21, borderRadius: 11, paddingHorizontal: 6,
-    backgroundColor: t.brand, alignItems: "center", justifyContent: "center",
+    backgroundColor: t.brandDeep, alignItems: "center", justifyContent: "center",
   },
   badgeText: { ...type.micro, color: t.onBrand, letterSpacing: 0 },
 
@@ -402,7 +402,7 @@ const useStylesSheet = makeStyles((t) => ({
 
   fab: { position: "absolute", right: space.lg, bottom: space.lg },
   fabInner: {
-    width: 56, height: 56, borderRadius: 28,
+    width: 64, height: 64, borderRadius: 32,
     alignItems: "center", justifyContent: "center",
     shadowColor: t.brand, shadowOpacity: 0.35, shadowRadius: 14,
     shadowOffset: { width: 0, height: 6 }, elevation: 6,

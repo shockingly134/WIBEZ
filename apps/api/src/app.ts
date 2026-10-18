@@ -10,6 +10,7 @@ import { requestRoutes } from "./routes/requests";
 import { adminRoutes } from "./routes/admin";
 import { safetyRoutes } from "./routes/safety";
 import { profileRoutes } from "./routes/profile";
+import { socialRoutes, socialImageRoutes } from "./routes/social";
 import { feedRoutes } from "./routes/feed";
 import { chatRoutes } from "./routes/chat";
 import { searchRoutes } from "./routes/search";
@@ -48,6 +49,7 @@ export function createApp() {
   app.get("/health", (c) =>
     c.json({ data: { status: "ok", timestamp: new Date().toISOString() } }));
 
+  app.route("/", socialImageRoutes);
   app.route("/auth", authRoutes);
   app.route("/groups", groupRoutes);
   app.route("/invites", inviteRoutes);
@@ -55,6 +57,7 @@ export function createApp() {
   app.route("/", safetyRoutes);
   app.route("/", profileRoutes);
   app.route("/", feedRoutes);
+  app.route("/", socialRoutes);
   app.route("/", chatRoutes);
   app.route("/", searchRoutes);
   app.route("/", matchingRoutes);

@@ -36,7 +36,7 @@ export default function MembersScreen() {
   return <Screen>
     <FlatList data={members.data ?? []} keyExtractor={m => m.user_id}
       contentContainerStyle={{ padding: space.lg, gap: space.md }}
-      ListHeaderComponent={<Text style={styles.hint}>Blocking hides each other's content and prevents new invites. Existing shared groups and expense records remain.</Text>}
+      ListHeaderComponent={<Text style={styles.hint}>Blocking hides each other&apos;s content and prevents new invites. Existing shared groups and expense records remain.</Text>}
       renderItem={({ item }) => <View style={styles.row}>
         <Avatar name={item.display_name} url={item.avatar_url} size={44} />
         <View style={{ flex: 1 }}><Text style={styles.name}>{item.display_name}</Text><Text style={styles.hint}>{item.role}</Text></View>

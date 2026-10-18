@@ -66,6 +66,43 @@ describe("posting", () => {
 });
 
 describe("the feed", () => {
+  it("Explore includes joined history and host history, but excludes unrelated past events", async () => {
+    const past = await openEvent({ event_at: daysFromNow(-3) });
+    await sql`INSERT INTO event_interests (post_id, user_id, status)
+      VALUES (${past.body.data.id}, ${joiner}, 'joined')`;
+    const next = await openEvent();
+    const mine = (await get(joiner, "/feed?scope=explore")).body.data;
+    expect(mine.find((row: any) => row.id === past.body.data.id)?.viewer_joined).toBe(true);
+    expect(mine.map((row: any) => row.id)).toContain(next.body.data.id);
+    const strangers = (await get(other, "/feed?scope=explore")).body.data;
+    expect(strangers.map((row: any) => row.id)).not.toContain(past.body.data.id);
+    const hosted = (await get(host, "/feed?scope=explore")).body.data;
+    expect(hosted.find((row: any) => row.id === past.body.data.id)?.viewer_host).toBe(true);
+  });
+
+  it("Explore excludes full new events and respects private visibility and blocks", async () => {
+    const full = await openEvent({capacity:2});
+    await put(joiner, `/posts/${full.body.data.id}/interest`, {status:"joined"});
+    const privateEvent = await openEvent({group_id:groupId, visibility:"groups"});
+    const rows = (await get(other,"/feed?scope=explore")).body.data;
+    expect(rows.map((row:any) => row.id)).not.toContain(full.body.data.id);
+    expect(rows.map((row:any) => row.id)).not.toContain(privateEvent.body.data.id);
+    const joined = (await get(joiner,"/feed?scope=explore")).body.data;
+    expect(joined.map((row:any) => row.id)).toContain(full.body.data.id);
+    await post(joiner,"/blocks",{user_id:host});
+    const blockedRows = (await get(joiner,"/feed?scope=explore")).body.data;
+    expect(blockedRows.map((row:any) => row.id)).not.toContain(full.body.data.id);
+  });
+
+  it("paginates Explore without losing events with the same creation timestamp", async () => {
+    const first = await openEvent(); const second = await openEvent();
+    await sql`UPDATE posts SET created_at = '2090-01-01T00:00:00Z'
+      WHERE id IN (${first.body.data.id}, ${second.body.data.id})`;
+    const page = (await get(host,"/feed?scope=explore&limit=1")).body.data;
+    const next = (await get(host,`/feed?scope=explore&limit=1&before=${encodeURIComponent(page[0].created_at)}&before_id=${page[0].id}`)).body.data;
+    expect(new Set([page[0].id,next[0].id])).toEqual(new Set([first.body.data.id,second.body.data.id]));
+  });
+
   it("returns public posts newest first, with counts", async () => {
     const r = await recap();
     await post(joiner, `/posts/${r.body.data.id}/like`);

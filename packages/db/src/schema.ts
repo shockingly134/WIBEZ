@@ -789,3 +789,30 @@ export const loginAttempts = pgTable("login_attempts", {
   email_idx: index("login_attempts_email_idx").on(t.email, t.created_at),
   ip_idx: index("login_attempts_ip_idx").on(t.request_ip, t.created_at),
 }));
+
+// Social discovery. Follows are directional; mutual follows are displayed as friends.
+export const userFollows = pgTable("user_follows", {
+  followerId: uuid("follower_id").notNull().references(() => users.id, {onDelete:"cascade"}),
+  followedId: uuid("followed_id").notNull().references(() => users.id, {onDelete:"cascade"}),
+  createdAt: timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
+}, t => ({pk:primaryKey({columns:[t.followerId,t.followedId]}),followedIdx:index("user_follows_followed_idx").on(t.followedId)}));
+export const socialImages = pgTable("social_images", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ownerId: uuid("owner_id").notNull().references(() => users.id,{onDelete:"cascade"}),
+  mime: text("mime").notNull(), base64:text("base64").notNull(),
+  createdAt: timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
+});
+export const userStories = pgTable("user_stories", {
+  id:uuid("id").primaryKey().defaultRandom(),
+  authorId:uuid("author_id").notNull().references(() => users.id,{onDelete:"cascade"}),
+  imageUrl:text("image_url").notNull(),caption:text("caption").notNull().default(""),
+  createdAt:timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
+  expiresAt:timestamp("expires_at",{withTimezone:true}).notNull().default(sql`now() + interval '24 hours'`),
+  deletedAt:timestamp("deleted_at",{withTimezone:true}),
+});
+export const userConnections = pgTable("user_connections",{
+  requesterId:uuid("requester_id").notNull().references(()=>users.id,{onDelete:"cascade"}),
+  recipientId:uuid("recipient_id").notNull().references(()=>users.id,{onDelete:"cascade"}),
+  status:text("status").notNull().default("pending"),
+  createdAt:timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
+},t=>({pk:primaryKey({columns:[t.requesterId,t.recipientId]})}));
