@@ -74,6 +74,7 @@ Day to day:
 pnpm dev --filter=api
 pnpm db:generate             # new Drizzle migration
 pnpm db:reset                # drop, migrate, seed — refuses a non-local database
+pnpm db:verify               # read-only: journal, guard triggers, constraints, invariants
 pnpm test                    # vitest; packages/ai currently has no evaluations
 pnpm typecheck
 pnpm lint
@@ -88,7 +89,9 @@ neither the variable nor the file.
 policies and CHECK constraints are not expressible in the Drizzle schema, so
 `db:generate` cannot produce them and never will. It is still the right command
 for an ordinary column or table — `0011_drizzle_baseline` exists so that it
-diffs against reality rather than re-emitting the whole schema.
+diffs against reality rather than re-emitting the whole schema. Generate the
+next migration with a normal `generate`, then replace its SQL by hand; never
+`generate --custom`, which copies the stale snapshot (docs/runbooks/database.md).
 
 ## Conventions
 

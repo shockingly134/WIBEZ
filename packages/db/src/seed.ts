@@ -9,6 +9,11 @@
  * Requests are moved into place with `transition_request()`, never with a
  * direct UPDATE — seed data that could not have arisen legally is worse than
  * no seed data.
+ *
+ * Reproducible: every random choice comes from a generator seeded by
+ * `--seed=N` (default 1), so two runs with the same arguments produce the same
+ * names, groups, memberships and edge cases. Only timestamps move, because
+ * they are relative to now — a plan has to be in the future to be plannable.
  */
 
 import postgres from "postgres";
@@ -24,9 +29,10 @@ if (!DATABASE_URL) {
   process.exit(1);
 }
 
-const userCount = Number(
-  process.argv.find((a) => a.startsWith("--users="))?.split("=")[1] ?? 50,
-);
+const arg = (name: string, fallback: number) =>
+  Number(process.argv.find((a) => a.startsWith(`--${name}=`))?.split("=")[1] ?? fallback);
+const userCount = arg("users", 50);
+const seedValue = arg("seed", 1);
 
 const sql = postgres(DATABASE_URL);
 
@@ -77,23 +83,34 @@ const GROUP_NAMES = [
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
-const rand = <T>(a: readonly T[]): T => a[Math.floor(Math.random() * a.length)]!;
-const randInt = (lo: number, hi: number) => lo + Math.floor(Math.random() * (hi - lo + 1));
-const sample = <T>(a: readonly T[], n: number): T[] =>
-  [...a].sort(() => Math.random() - 0.5).slice(0, n);
+/** mulberry32: small, fast, and the same sequence for the same seed everywhere. */
+function seeded(seed: number) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}
+const random = seeded(seedValue);
+
+const rand = <T>(a: readonly T[]): T => a[Math.floor(random() * a.length)]!;
+const randInt = (lo: number, hi: number) => lo + Math.floor(random() * (hi - lo + 1));
+/** Fisher–Yates, so the sample does not depend on the engine's sort. */
+const sample = <T>(a: readonly T[], n: number): T[] => {
+  const copy = [...a];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j]!, copy[i]!];
+  }
+  return copy.slice(0, n);
+};
 const hoursFromNow = (h: number) => new Date(Date.now() + h * 3_600_000);
 const daysFromNow = (d: number) => hoursFromNow(d * 24);
 
-/** Every seeded user is over 18 — the age gate stays on in dev. */
-function adultDob(): string {
-  const age = randInt(19, 38);
-  const d = new Date();
-  d.setFullYear(d.getFullYear() - age);
-  d.setMonth(randInt(0, 11), randInt(1, 28));
-  return d.toISOString().slice(0, 10);
-}
-
-const token = () => Math.random().toString(36).slice(2, 12);
+const token = () => random().toString(36).slice(2, 12);
 
 /** The 13 queue statuses, and the actor scope each hop needs. */
 const PATHS: Record<string, ("member" | "admin" | "system")[]> = {
@@ -136,12 +153,19 @@ const REASONS: Record<string, string> = {
 // ── run ──────────────────────────────────────────────────────────────────────
 
 async function main() {
-  console.log(`Seeding ${userCount} users into ${DATABASE_URL!.replace(/:[^:@]*@/, ":***@")}`);
+  console.log(`Seeding ${userCount} users (seed ${seedValue}) into ${DATABASE_URL!.replace(/:[^:@]*@/, ":***@")}`);
 
   // Wipe in dependency order. Never touches the migration journal.
+  // Named explicitly even where CASCADE would reach them, so a reader can see
+  // what a seed wipes. Sign-in state goes too: the users it belonged to do.
   await sql`
     TRUNCATE
-      host_actions, attendance, wibez_scores, reports, blocks,
+      plan_evidence, host_runs, host_actions, attendance, wibez_scores, reports, blocks,
+      settlements, expense_shares, expenses, payout_proxies,
+      dev_message_reactions, dev_typing, dev_messages, thread_reads, request_nudges,
+      request_vote_history, plan_revisions,
+      sessions, auth_codes, auth_ticket_uses, login_attempts,
+      user_follows, user_connections, user_stories, social_images,
       match_results, match_runs, match_pool,
       event_interests, post_comments, post_likes, post_media, posts,
       payments, receipts, bookings, quotes,
@@ -167,7 +191,7 @@ async function main() {
     display_name: `${rand(GIVEN)} ${rand(FAMILY)}`,
     phone: `+6580${String(100000 + i).slice(-6)}`,
     email: `seed${i}@wibez.test`,
-    dob: adultDob(),
+    // No date of birth: the invite beta does not collect one (CLAUDE.md rule 10).
     role: i === 0 ? ("admin" as const) : ("member" as const),
   }));
   const users = await sql`INSERT INTO users ${sql(userRows)} RETURNING id, role`;
@@ -243,7 +267,7 @@ async function main() {
       INSERT INTO activity_requests ${sql({
         group_id: group.id,
         created_by: author,
-        source: Math.random() < 0.6 ? "host" : "manual",
+        source: random() < 0.6 ? "host" : "manual",
         activity_type: activity,
         title: `${activity} on ${startsIn > 0 ? "Saturday" : "last week"}`,
         description: "Someone floated it in the chat and it stuck.",
@@ -356,7 +380,7 @@ async function main() {
       // A believable spread: most people show up, a few do not.
       await sql`INSERT INTO attendance ${sql(
         memberIds.map((user_id) => {
-          const roll = Math.random();
+          const roll = random();
           return {
             user_id, request_id: past!.id,
             outcome: roll < 0.82 ? ("attended" as const)
@@ -469,6 +493,107 @@ async function main() {
     detail: "Seeded report so the triage queue and the held hard-rule are exercisable.",
     status: "open" as const,
   })}`;
+
+  // ── edge cases, so every state a screen has to handle has a subject ───────
+  // Drawn from the first three groups in order, so they are the same on every
+  // run with the same seed. CI seeds ten users, which still gives three groups
+  // of at least four.
+  const [g0, g1, g2] = groups as unknown as { id: string }[];
+  const m0 = membership.get(g0!.id)!;
+  const m1 = membership.get(g1!.id)!;
+  const inHours = (h: number) => [{ start: hoursFromNow(h), end: hoursFromNow(h + 2), preference: 0 }];
+
+  // Two overlapping plans in one chat (MULTIPLE-PLANS cases 1–3 and 8): their
+  // own organisers, opposite answers from the same person, and a material edit
+  // on A that superseded A's votes without touching B's.
+  const plan = async (creator: string, activity_type: string, title: string, hours: number) => {
+    const [row] = await sql`
+      INSERT INTO activity_requests ${sql({
+        group_id: g0!.id, created_by: creator, activity_type, title,
+        preferred_windows: inHours(hours), headcount_requested: 4, budget_per_head_cents: 1200,
+      })} RETURNING id`;
+    await sql`SELECT transition_request(${row!.id}::uuid, 'voting'::request_status, ${creator}::uuid)`;
+    return row!.id as string;
+  };
+  const planA = await plan(m0[0]!, "badminton", "Overlap A: badminton on Saturday", 24 * 5);
+  const planB = await plan(m0[1]!, "dining", "Overlap B: dinner on Friday", 24 * 4);
+  const vote = (request_id: string, user_id: string, v: "in" | "out" | "maybe") =>
+    sql`INSERT INTO request_votes ${sql({ request_id, user_id, vote: v, window_prefs: [0] })}`;
+  await vote(planA, m0[1]!, "in");
+  await vote(planA, m0[2]!, "in");
+  await vote(planB, m0[2]!, "out");
+  await vote(planB, m0[0]!, "maybe");
+  await sql`UPDATE activity_requests SET budget_per_head_cents = 1500 WHERE id = ${planA}`;
+  await vote(planA, m0[2]!, "in");
+  await sql`UPDATE activity_requests SET organiser_id = ${m0[2]!} WHERE id = ${planB}`;
+  await sql`
+    UPDATE activity_requests r SET headcount_confirmed = (
+      SELECT count(*)::int FROM request_votes v WHERE v.request_id = r.id AND v.vote = 'in')
+    WHERE r.id IN (${planA}, ${planB})`;
+
+  // Chat in every group, one message deleted the way the API deletes it.
+  for (const g of groups as unknown as { id: string }[]) {
+    const ids = membership.get(g.id)!;
+    const [thread] = await sql`SELECT id FROM threads WHERE group_id = ${g.id}`;
+    await sql`INSERT INTO dev_messages ${sql([
+      { thread_id: thread!.id, author_id: ids[0]!, body: "Who is free this weekend?",
+        created_at: hoursFromNow(-30) },
+      { thread_id: thread!.id, author_id: ids[1]!, body: "Saturday works for me.",
+        created_at: hoursFromNow(-29) },
+      { thread_id: thread!.id, author_id: ids[2]!, body: "Same, after lunch.",
+        created_at: hoursFromNow(-28) },
+    ])}`;
+  }
+  const [thread0] = await sql`SELECT id FROM threads WHERE group_id = ${g0!.id}`;
+  await sql`INSERT INTO dev_messages ${sql({
+    thread_id: thread0!.id, author_id: m0[1]!, body: "", deleted_at: hoursFromNow(-26),
+    created_at: hoursFromNow(-27),
+  })}`;
+
+  // Money: one shared expense, one settlement claimed and one confirmed, so the
+  // balance screen shows pending separately from settled.
+  await sql.begin(async (tx) => {
+    const [expense] = await tx`
+      INSERT INTO expenses ${tx({
+        group_id: g0!.id, paid_by: m0[0]!, created_by: m0[0]!, description: "Court booking",
+        total_cents: 3000, split_mode: "equal",
+      })} RETURNING id`;
+    await tx`INSERT INTO expense_shares ${tx(
+      [m0[0]!, m0[1]!, m0[2]!].map((user_id) => ({ expense_id: expense!.id, user_id, amount_cents: 1000 })),
+    )}`;
+  });
+  // Multi-row inserts take their columns from the first row, so every row
+  // names every column.
+  await sql`INSERT INTO settlements ${sql([
+    { group_id: g0!.id, from_user_id: m0[1]!, to_user_id: m0[0]!, amount_cents: 1000,
+      status: "claimed", reference: "SEED-CLAIMED", confirmed_at: null },
+    { group_id: g0!.id, from_user_id: m0[2]!, to_user_id: m0[0]!, amount_cents: 1000,
+      status: "confirmed", reference: "SEED-CONFIRMED", confirmed_at: hoursFromNow(-2) },
+  ])}`;
+
+  // Membership: one person removed by the owner and one who left (ADR06), and
+  // an invite in each dead state the join page explains.
+  const removedId = m1[m1.length - 1]!;
+  const leftId = m1[m1.length - 2]!;
+  await sql`UPDATE group_members SET left_at = NOW(), removed_at = NOW(), removed_by = ${m1[0]!}
+            WHERE group_id = ${g1!.id} AND user_id = ${removedId}`;
+  await sql`UPDATE group_members SET left_at = NOW()
+            WHERE group_id = ${g1!.id} AND user_id = ${leftId}`;
+  await sql`INSERT INTO group_invites ${sql([
+    { group_id: g1!.id, token: `seed-revoked-${seedValue}`, created_by: m1[0]!,
+      expires_at: daysFromNow(14), revoked_at: hoursFromNow(-1), max_uses: 20, use_count: 0 },
+    { group_id: g1!.id, token: `seed-expired-${seedValue}`, created_by: m1[0]!,
+      expires_at: hoursFromNow(-1), revoked_at: null, max_uses: 20, use_count: 0 },
+    { group_id: g1!.id, token: `seed-full-${seedValue}`, created_by: m1[0]!,
+      expires_at: daysFromNow(14), revoked_at: null, max_uses: 2, use_count: 2 },
+  ])}`;
+
+  // A blocked pair, and an archived group whose history is still readable.
+  await sql`INSERT INTO blocks ${sql({ blocker_id: members[2]!.id, blocked_id: members[3]!.id })}
+            ON CONFLICT DO NOTHING`;
+  await sql`UPDATE groups SET archived_at = NOW() - interval '3 days' WHERE id = ${g2!.id}`;
+  console.log("  edge cases       2 overlapping plans, removed + left members, 3 dead invites,");
+  console.log("                   chat with a deletion, pending + confirmed settlement, archived group");
 
   // Real scores, computed exactly the way the API computes them.
   const metered = await recomputeAllWibez(sql);

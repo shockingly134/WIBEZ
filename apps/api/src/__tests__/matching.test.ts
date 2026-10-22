@@ -293,6 +293,30 @@ describe("a run", () => {
     expect(n).toBe(0);
   });
 
+  // B30: the pool used to be read outside the run's transaction, so two
+  // overlapping runs could both see the same waiting people.
+  it("places nobody twice when runs overlap", async () => {
+    for (let i = 0; i < MIN_GROUP_SIZE * 2; i++) await eligible();
+    const runs = await Promise.all(
+      Array.from({ length: 4 }, () => post(admin, "/admin/matching/run", {})),
+    );
+    expect(runs.every((r) => r.status === 201)).toBe(true);
+
+    const placements = await sql`
+      SELECT user_id, count(*)::int AS n FROM match_results
+      WHERE group_id IS NOT NULL GROUP BY user_id`;
+    expect(placements.length).toBeGreaterThan(0);
+    expect(placements.every((p) => p.n === 1)).toBe(true);
+    const [{ groups }] = await sql`
+      SELECT count(DISTINCT gm.group_id)::int AS groups FROM group_members gm
+      JOIN groups g ON g.id = gm.group_id AND g.kind = 'matched'`;
+    const [{ memberships }] = await sql`
+      SELECT count(*)::int AS memberships FROM group_members gm
+      JOIN groups g ON g.id = gm.group_id AND g.kind = 'matched'`;
+    expect(memberships).toBe(placements.length);
+    expect(groups).toBeGreaterThan(0);
+  });
+
   it("is admin-only", async () => {
     const u = await eligible();
     expect((await post(u, "/admin/matching/run", {})).status).toBe(403);

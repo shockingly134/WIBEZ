@@ -301,7 +301,9 @@ groupRoutes.delete("/:id/members/:userId", async (c) => {
     if (target === actor.id) throw badRequest("use_leave", "Use Leave group to leave yourself");
     if (!member) throw notFound("not_in_group", "That person is not a current member");
     if (member.role === 'owner' || (role !== 'owner' && !(role === 'admin' && member.role === 'member'))) throw forbidden("group_admin_required", "Only the owner can remove admins; admins can remove members");
-    await tx`UPDATE group_members SET left_at = NOW(), role = 'member' WHERE group_id = ${id}::uuid AND user_id = ${target}::uuid`;
+    // Recorded as a removal, not a departure: invites made before now no longer admit them (ADR06).
+    await tx`UPDATE group_members SET left_at = NOW(), role = 'member', removed_at = NOW(), removed_by = ${actor.id}
+             WHERE group_id = ${id}::uuid AND user_id = ${target}::uuid`;
     await tx`UPDATE group_invites SET revoked_at = NOW() WHERE group_id = ${id}::uuid AND created_by = ${target}::uuid AND revoked_at IS NULL`;
   });
   return ok(c, { removed: target });

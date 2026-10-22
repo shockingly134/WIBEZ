@@ -48,11 +48,58 @@ describe("data export", () => {
   it("returns everything held about you, in one payload", async () => {
     const r = await get(me, "/me/export");
     expect(r.status).toBe(200);
-    for (const key of ["user", "profile", "groups", "requests", "attendance", "payments"]) {
+    for (const key of ["user", "profile", "groups", "plans", "attendance", "payments"]) {
       expect(r.body.data).toHaveProperty(key);
     }
     expect(r.body.data.user.dob).toBeTruthy();
     expect(r.body.data.exported_at).toBeTruthy();
+  });
+
+  // B21: the export used to stop at six sections and leave out everything the
+  // person had actually written.
+  it("includes what you wrote and agreed to, and no secrets", async () => {
+    const writer = await makeUser();
+    const other = await makeUser();
+    created.push(writer, other);
+    const g = await post(writer, "/groups", { name: "Export Group" });
+    const gid = g.body.data.id as string;
+    await post(other, `/invites/${g.body.data.invite.token}/accept`);
+    const otherEmail = `other-${Date.now()}@wibez.test`;
+    const otherPhone = `+659${String(Date.now()).slice(-7)}`;
+    await sql`UPDATE users SET email = ${otherEmail}, phone = ${otherPhone} WHERE id = ${other}`;
+
+    expect((await post(writer, `/groups/${gid}/messages`, { body: "My own words" })).status).toBe(201);
+    const plan = await post(writer, `/groups/${gid}/requests`, {
+      activity_type: "export-badminton", title: "Exported plan", headcount_requested: 2,
+      preferred_windows: [{ start: daysFromNow(5), end: daysFromNow(5.1), preference: 0 }],
+    });
+    await put(writer, `/requests/${plan.body.data.id}/vote`, { vote: "in" });
+    expect((await post(writer, `/groups/${gid}/expenses`, {
+      description: "Court", total_cents: 2_000, split: { mode: "equal", participants: [writer, other] },
+    })).status).toBe(201);
+    expect((await post(other, `/groups/${gid}/settlements`, { to_user_id: writer, amount_cents: 1_000 })).status)
+      .toBe(201);
+    expect((await post(writer, "/posts", { kind: "recap", caption: "Good night", group_id: gid })).status)
+      .toBe(201);
+
+    const r = await get(writer, "/me/export");
+    expect(r.status).toBe(200);
+    const d = r.body.data;
+    expect(d.messages.map((m: { body: string }) => m.body)).toContain("My own words");
+    expect(d.plans.map((p: { title: string }) => p.title)).toContain("Exported plan");
+    expect(d.votes).toEqual([expect.objectContaining({ title: "Exported plan", vote: "in", action: "cast" })]);
+    expect(d.expenses.map((e: { description: string }) => e.description)).toContain("Court");
+    expect(d.expense_shares).toHaveLength(1);
+    expect(d.settlements).toEqual([expect.objectContaining({ direction: "received", amount_cents: 1_000 })]);
+    expect(d.posts.map((p: { caption: string }) => p.caption)).toContain("Good night");
+    expect(d.retained_after_deletion.length).toBeGreaterThan(0);
+
+    const text = JSON.stringify(d);
+    for (const secret of ["password_hash", "token_hash", "code_hash", otherEmail, otherPhone]) {
+      expect(text).not.toContain(secret);
+    }
+    // cleanupUsers does not know about posts.
+    await sql`DELETE FROM posts WHERE author_id = ${writer}`;
   });
 
   it("needs an account", async () => {

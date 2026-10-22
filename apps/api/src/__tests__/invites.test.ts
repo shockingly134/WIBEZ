@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { sql } from "../db";
-import { cleanupUsers, get, makeUser, post } from "./helpers";
+import { cleanupUsers, del, get, makeUser, post } from "./helpers";
 
 let owner: string, joiner: string, other: string;
 const created: string[] = [];
@@ -174,5 +174,55 @@ describe("managing invites", () => {
     await post(owner, `/groups/${group.id}/invites/${inv!.id}/revoke`);
     expect((await post(owner, `/groups/${group.id}/invites/${inv!.id}/revoke`)).status)
       .toBe(404);
+  });
+});
+
+/**
+ * ADR06 — a removal is not a departure. Someone an owner or admin removed gets
+ * back in only through an invite created after the removal; someone who left
+ * on their own can use any live link. Rejoining clears the removal record.
+ */
+describe("rejoining after removal", () => {
+  async function removed() {
+    const { group, token } = await groupWithInvite();
+    await post(joiner, `/invites/${token}/accept`);
+    const r = await del(owner, `/groups/${group.id}/members/${joiner}`);
+    expect(r.status).toBe(200);
+    return { group, token };
+  }
+
+  it("records who removed them, distinctly from leaving", async () => {
+    const { group } = await removed();
+    const [row] = await sql`SELECT left_at, removed_at, removed_by FROM group_members
+                            WHERE group_id = ${group.id} AND user_id = ${joiner}`;
+    expect(row!.left_at).not.toBeNull();
+    expect(row!.removed_at).not.toBeNull();
+    expect(row!.removed_by).toBe(owner);
+  });
+
+  it("refuses the link that was live before the removal, without burning a use", async () => {
+    const { token } = await removed();
+    const before = await get(null, `/invites/${token}`);
+    const r = await post(joiner, `/invites/${token}/accept`);
+    expect(r.status).toBe(403);
+    expect(r.body.error.code).toBe("removed_member_needs_new_invite");
+    expect((await get(null, `/invites/${token}`)).body.data.uses_left).toBe(before.body.data.uses_left);
+  });
+
+  it("admits them through an invite made afterwards, and clears the removal", async () => {
+    const { group } = await removed();
+    const fresh = await post(owner, `/groups/${group.id}/invites`, {});
+    const r = await post(joiner, `/invites/${fresh.body.data.token}/accept`);
+    expect(r.status).toBe(201);
+    const [row] = await sql`SELECT left_at, removed_at, removed_by FROM group_members
+                            WHERE group_id = ${group.id} AND user_id = ${joiner}`;
+    expect(row).toEqual({ left_at: null, removed_at: null, removed_by: null });
+  });
+
+  it("does not apply to someone who left on their own", async () => {
+    const { group, token } = await groupWithInvite();
+    await post(joiner, `/invites/${token}/accept`);
+    await del(joiner, `/groups/${group.id}/members/me`);
+    expect((await post(joiner, `/invites/${token}/accept`)).status).toBe(201);
   });
 });

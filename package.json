@@ -16,6 +16,7 @@
     "db:generate": "turbo db:generate --filter=@wibez/db",
     "db:migrate": "turbo db:migrate --filter=@wibez/db",
     "db:seed": "turbo db:seed --filter=@wibez/db --",
+    "db:verify": "turbo db:verify --filter=@wibez/db",
     "db:reset": "turbo db:reset --filter=@wibez/db"
   },
   "devDependencies": {
