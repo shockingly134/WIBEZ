@@ -193,52 +193,61 @@ matchingRoutes.post("/admin/matching/run", requireAdmin, async (c) => {
   }).safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) throw badRequest("invalid_body", "dry_run and min_score are optional");
 
-  // Only people who still clear every gate. Eligibility can lapse while waiting:
-  // a report opened yesterday takes someone out of today's run.
-  const rows = await sql`
-    SELECT mp.user_id, mp.activity_types, mp.availability, mp.neighbourhood, mp.joined_at,
-           coalesce(p.traits, '{}') AS traits,
-           coalesce((
-             SELECT array_agg(x) FROM (
-               SELECT blocked_id AS x FROM blocks WHERE blocker_id = mp.user_id
-               UNION
-               SELECT blocker_id FROM blocks WHERE blocked_id = mp.user_id
-             ) b
-           ), '{}') AS blocked
-    FROM match_pool mp
-    JOIN users u ON u.id = mp.user_id AND u.deleted_at IS NULL
-    JOIN personality p ON p.user_id = mp.user_id
-    JOIN verifications v ON v.user_id = mp.user_id
-      AND v.kind = 'phone' AND v.status = 'verified'
-    WHERE mp.status = 'waiting'
-      AND NOT EXISTS (
-        SELECT 1 FROM reports r
-        WHERE r.reported_user_id = mp.user_id AND r.status IN ('open', 'investigating')
-      )
-    ORDER BY mp.joined_at`;
+  /**
+   * The pool is read inside the transaction that places people, under a lock
+   * that one run holds at a time (B30). Read outside it, two overlapping runs
+   * saw the same waiting people and could put one person in two groups. A dry
+   * run writes nothing, so it neither takes nor waits for the lock.
+   */
+  const run = async (tx: typeof sql) => {
+    if (!parsed.data.dry_run) {
+      await tx`SELECT pg_advisory_xact_lock(hashtext('wibez.match_run'))`;
+    }
 
-  const pool: Candidate[] = rows.map((r) => ({
-    user_id: r.user_id as string,
-    activity_types: (r.activity_types ?? []) as string[],
-    availability: (r.availability ?? []) as string[],
-    neighbourhood: r.neighbourhood as string | null,
-    traits: r.traits as Candidate["traits"],
-    blocked: (r.blocked ?? []) as string[],
-    joined_at: new Date(r.joined_at as string).toISOString(),
-  }));
+    // Only people who still clear every gate. Eligibility can lapse while waiting:
+    // a report opened yesterday takes someone out of today's run.
+    const rows = await tx`
+      SELECT mp.user_id, mp.activity_types, mp.availability, mp.neighbourhood, mp.joined_at,
+             coalesce(p.traits, '{}') AS traits,
+             coalesce((
+               SELECT array_agg(x) FROM (
+                 SELECT blocked_id AS x FROM blocks WHERE blocker_id = mp.user_id
+                 UNION
+                 SELECT blocker_id FROM blocks WHERE blocked_id = mp.user_id
+               ) b
+             ), '{}') AS blocked
+      FROM match_pool mp
+      JOIN users u ON u.id = mp.user_id AND u.deleted_at IS NULL
+      JOIN personality p ON p.user_id = mp.user_id
+      JOIN verifications v ON v.user_id = mp.user_id
+        AND v.kind = 'phone' AND v.status = 'verified'
+      WHERE mp.status = 'waiting'
+        AND NOT EXISTS (
+          SELECT 1 FROM reports r
+          WHERE r.reported_user_id = mp.user_id AND r.status IN ('open', 'investigating')
+        )
+      ORDER BY mp.joined_at
+      ${parsed.data.dry_run ? tx`` : tx`FOR UPDATE OF mp`}`;
 
-  const result = formGroups(pool, {
-    minSize: MIN_GROUP_SIZE,
-    maxSize: MAX_GROUP_SIZE,
-    minScore: parsed.data.min_score,
-  });
+    const pool: Candidate[] = rows.map((r) => ({
+      user_id: r.user_id as string,
+      activity_types: (r.activity_types ?? []) as string[],
+      availability: (r.availability ?? []) as string[],
+      neighbourhood: r.neighbourhood as string | null,
+      traits: r.traits as Candidate["traits"],
+      blocked: (r.blocked ?? []) as string[],
+      joined_at: new Date(r.joined_at as string).toISOString(),
+    }));
 
-  if (parsed.data.dry_run) {
-    return ok(c, { ...result, pool_size: pool.length, dry_run: true });
-  }
+    const result = formGroups(pool, {
+      minSize: MIN_GROUP_SIZE,
+      maxSize: MAX_GROUP_SIZE,
+      minScore: parsed.data.min_score,
+    });
 
-  const created = await sql.begin(async (tx) => {
-    const [run] = await tx`
+    if (parsed.data.dry_run) return { dry: true as const, result, pool };
+
+    const [matchRun] = await tx`
       INSERT INTO match_runs (pool_size, groups_formed, unmatched, note)
       VALUES (${pool.length}, ${result.groups.length}, ${result.unmatched.length},
               ${result.groups.length === 0
@@ -249,6 +258,16 @@ matchingRoutes.post("/admin/matching/run", requireAdmin, async (c) => {
     const groups: { id: string; name: string; members: number }[] = [];
 
     for (const formed of result.groups) {
+      // Claimed before anything is built on them: a person already placed is
+      // not 'waiting', and a short claim aborts the whole run.
+      const claimed = await tx`
+        UPDATE match_pool SET status = 'matched'
+        WHERE user_id = ANY(${formed.members}::uuid[]) AND status = 'waiting'
+        RETURNING user_id`;
+      if (claimed.length !== formed.members.length) {
+        throw conflict("match_pool_changed", "The pool changed during the run. Run it again.");
+      }
+
       const neighbourhood = pool.find((p) => p.user_id === formed.members[0])?.neighbourhood;
       const name = suggestGroupName(formed.shared_activities, neighbourhood);
 
@@ -272,22 +291,26 @@ matchingRoutes.post("/admin/matching/run", requireAdmin, async (c) => {
 
       await tx`INSERT INTO match_results ${tx(
         formed.members.map((user_id) => ({
-          run_id: run!.id, user_id, group_id: group!.id, score: String(formed.score),
+          run_id: matchRun!.id, user_id, group_id: group!.id, score: String(formed.score),
         })),
       )}`;
-      await tx`UPDATE match_pool SET status = 'matched'
-               WHERE user_id = ANY(${formed.members}::uuid[])`;
 
       groups.push({ id: group!.id, name: group!.name, members: formed.members.length });
     }
 
-    return { run_id: run!.id, groups };
-  });
+    return { dry: false as const, result, pool, run_id: matchRun!.id as string, groups };
+  };
 
+  const outcome = await sql.begin((tx) => run(tx as unknown as typeof sql));
+
+  if (outcome.dry) {
+    return ok(c, { ...outcome.result, pool_size: outcome.pool.length, dry_run: true });
+  }
   return ok(c, {
-    ...created,
-    pool_size: pool.length,
-    unmatched: result.unmatched.length,
+    run_id: outcome.run_id,
+    groups: outcome.groups,
+    pool_size: outcome.pool.length,
+    unmatched: outcome.result.unmatched.length,
   }, 201);
 });
 

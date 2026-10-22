@@ -100,34 +100,162 @@ profileRoutes.get("/users/:id", async (c) => {
 });
 
 /**
+ * What deleting the account keeps, and why — part of the export so the file
+ * answers "what happens to this" as well as "what do you have" (Q19).
+ */
+const RETAINED_AFTER_DELETION = [
+  "Attendance records stay, under 'Deleted user', because they are part of other members' Wibez meters.",
+  "Expenses, shares and confirmed settlements stay, because they are other members' balances.",
+  "Votes stay in each plan's history so other members can see how a plan was decided.",
+  "Messages you wrote stay in their group chats under 'Deleted user'.",
+] as const;
+
+/**
  * Data export. Required by the App Store's account-deletion rules, and the
- * honest answer to "what do you have on me".
+ * honest answer to "what do you have on me" (B21).
+ *
+ * Everything this account wrote or is recorded against, and nothing that is
+ * only somebody else's: other members appear by name where they are the other
+ * side of something you did, never with their contact details. Secrets are
+ * never exported — no password hash, session token or one-time code.
  */
 profileRoutes.get("/me/export", async (c) => {
   const actor = c.get("actor");
-  const [user] = await sql`
-    SELECT id, display_name, phone, email, dob, created_at FROM users WHERE id = ${actor.id}`;
-  const [profile] = await sql`SELECT * FROM profiles WHERE user_id = ${actor.id}`;
-  const groups = await sql`
-    SELECT g.name, gm.role, gm.joined_at, gm.left_at FROM group_members gm
-    JOIN groups g ON g.id = gm.group_id WHERE gm.user_id = ${actor.id}`;
-  const requests = await sql`
-    SELECT title, activity_type, status, created_at FROM activity_requests
-    WHERE created_by = ${actor.id}`;
-  const attendance = await sql`
-    SELECT r.title, a.outcome, a.recorded_at FROM attendance a
-    JOIN activity_requests r ON r.id = a.request_id WHERE a.user_id = ${actor.id}`;
-  const payments = await sql`
-    SELECT kind, rail, amount_cents, status, created_at FROM payments
-    WHERE user_id = ${actor.id}`;
+  const me = actor.id;
 
-  const follows = await sql`SELECT follower_id,followed_id,created_at FROM user_follows WHERE follower_id=${actor.id} OR followed_id=${actor.id}`;
-  const connections = await sql`SELECT * FROM user_connections WHERE requester_id=${actor.id} OR recipient_id=${actor.id}`;
-  const stories = await sql`SELECT id,image_url,caption,created_at,expires_at,deleted_at FROM user_stories WHERE author_id=${actor.id}`;
+  const [user] = await sql`
+    SELECT id, display_name, phone, email, dob, avatar_url, role, created_at,
+           password_hash IS NOT NULL AS has_password, password_changed_at
+    FROM users WHERE id = ${me}`;
+  const [profile] = await sql`SELECT * FROM profiles WHERE user_id = ${me}`;
+  const [wibez] = await sql`SELECT * FROM wibez_scores WHERE user_id = ${me}`;
+  const [personality] = await sql`
+    SELECT quiz_version, traits, answers, completed_at FROM personality WHERE user_id = ${me}`;
+  const [match_pool] = await sql`SELECT * FROM match_pool WHERE user_id = ${me}`;
+  const [payout_proxy] = await sql`
+    SELECT kind, value, display_name, shared_at, created_at, updated_at
+    FROM payout_proxies WHERE user_id = ${me}`;
+  const verifications = await sql`
+    SELECT kind, status, verified_at, created_at FROM verifications WHERE user_id = ${me}`;
+  const sessions = await sql`
+    SELECT user_agent, created_at, last_seen_at, expires_at, revoked_at
+    FROM sessions WHERE user_id = ${me} ORDER BY created_at`;
+
+  const groups = await sql`
+    SELECT g.id, g.name, gm.role, gm.joined_at, gm.left_at, gm.removed_at,
+           gm.notifications_muted
+    FROM group_members gm JOIN groups g ON g.id = gm.group_id
+    WHERE gm.user_id = ${me} ORDER BY gm.joined_at`;
+  const invites_created = await sql`
+    SELECT g.name AS group_name, i.created_at, i.expires_at, i.max_uses, i.use_count, i.revoked_at
+    FROM group_invites i JOIN groups g ON g.id = i.group_id
+    WHERE i.created_by = ${me} ORDER BY i.created_at`;
+  const messages = await sql`
+    SELECT g.name AS group_name, m.id, m.kind, m.body, m.attachment_url, m.reply_to,
+           m.created_at, m.edited_at, m.deleted_at, m.pinned_at
+    FROM dev_messages m JOIN threads t ON t.id = m.thread_id JOIN groups g ON g.id = t.group_id
+    WHERE m.author_id = ${me} ORDER BY m.created_at`;
+  const reactions = await sql`
+    SELECT r.message_id, r.emoji, r.created_at FROM dev_message_reactions r
+    WHERE r.user_id = ${me} ORDER BY r.created_at`;
+
+  const plans = await sql`
+    SELECT r.id, g.name AS group_name, r.title, r.activity_type, r.status, r.version,
+           r.created_by = ${me} AS created_by_me, r.organiser_id = ${me} AS organised_by_me,
+           r.created_at
+    FROM activity_requests r JOIN groups g ON g.id = r.group_id
+    WHERE r.created_by = ${me} OR r.organiser_id = ${me} ORDER BY r.created_at`;
+  const votes = await sql`
+    SELECT r.title, h.plan_version, h.vote, h.window_prefs, h.action, h.recorded_at
+    FROM request_vote_history h JOIN activity_requests r ON r.id = h.request_id
+    WHERE h.user_id = ${me} ORDER BY h.recorded_at`;
+  const nudges = await sql`
+    SELECT r.title, n.user_id = ${me} AS nudged_me, n.nudged_by = ${me} AS nudged_by_me, n.nudged_at
+    FROM request_nudges n JOIN activity_requests r ON r.id = n.request_id
+    WHERE n.user_id = ${me} OR n.nudged_by = ${me} ORDER BY n.nudged_at`;
+  const attendance = await sql`
+    SELECT r.title, a.outcome, a.method, a.recorded_at FROM attendance a
+    JOIN activity_requests r ON r.id = a.request_id WHERE a.user_id = ${me}
+    ORDER BY a.recorded_at`;
+
+  const payments = await sql`
+    SELECT r.title, p.kind, p.rail, p.amount_cents, p.status, p.reference,
+           p.created_at, p.captured_at, p.refunded_at, p.confirmed_at
+    FROM payments p JOIN activity_requests r ON r.id = p.request_id
+    WHERE p.user_id = ${me} ORDER BY p.created_at`;
+  const expenses = await sql`
+    SELECT g.name AS group_name, e.id, e.description, e.total_cents, e.split_mode,
+           e.collected_by, e.paid_by = ${me} AS paid_by_me, e.created_by = ${me} AS created_by_me,
+           e.spent_at, e.supersedes, e.voided_at
+    FROM expenses e JOIN groups g ON g.id = e.group_id
+    WHERE e.created_by = ${me} OR e.paid_by = ${me} ORDER BY e.spent_at`;
+  const expense_shares = await sql`
+    SELECT e.description, g.name AS group_name, s.amount_cents, e.voided_at
+    FROM expense_shares s JOIN expenses e ON e.id = s.expense_id JOIN groups g ON g.id = e.group_id
+    WHERE s.user_id = ${me} ORDER BY e.spent_at`;
+  const settlements = await sql`
+    SELECT g.name AS group_name,
+           CASE WHEN s.from_user_id = ${me} THEN 'paid' ELSE 'received' END AS direction,
+           other.display_name AS counterparty, s.amount_cents, s.status, s.method,
+           s.reference, s.note, s.claimed_at, s.confirmed_at, s.disputed_at
+    FROM settlements s JOIN groups g ON g.id = s.group_id
+    JOIN users other ON other.id = CASE WHEN s.from_user_id = ${me} THEN s.to_user_id ELSE s.from_user_id END
+    WHERE s.from_user_id = ${me} OR s.to_user_id = ${me} ORDER BY s.claimed_at`;
+
+  const posts = await sql`
+    SELECT id, kind, caption, activity_type, event_at, capacity, visibility, created_at, deleted_at
+    FROM posts WHERE author_id = ${me} ORDER BY created_at`;
+  const comments = await sql`
+    SELECT post_id, body, created_at, deleted_at FROM post_comments
+    WHERE user_id = ${me} ORDER BY created_at`;
+  const likes = await sql`SELECT post_id, created_at FROM post_likes WHERE user_id = ${me}`;
+  const event_interests = await sql`
+    SELECT post_id, status, created_at FROM event_interests WHERE user_id = ${me}`;
+
+  // Your reports and blocks, never reports about you: who reported whom is
+  // safety information about the reporter.
+  const reports_filed = await sql`
+    SELECT u.display_name AS reported, r.reason, r.detail, r.status, r.created_at, r.resolved_at
+    FROM reports r JOIN users u ON u.id = r.reported_user_id
+    WHERE r.reporter_id = ${me} ORDER BY r.created_at`;
+  const blocks = await sql`
+    SELECT u.display_name AS blocked, b.created_at FROM blocks b
+    JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id = ${me}`;
+
+  // Social: the other person by name and which way the relationship runs, as
+  // with settlements. Photos are included whole, because the public image route
+  // only serves photos attached to something public.
+  const follows = await sql`
+    SELECT CASE WHEN f.follower_id = ${me} THEN 'following' ELSE 'follower' END AS direction,
+           other.display_name AS person, f.created_at
+    FROM user_follows f
+    JOIN users other ON other.id = CASE WHEN f.follower_id = ${me} THEN f.followed_id ELSE f.follower_id END
+    WHERE f.follower_id = ${me} OR f.followed_id = ${me} ORDER BY f.created_at`;
+  const connections = await sql`
+    SELECT CASE WHEN c.requester_id = ${me} THEN 'sent' ELSE 'received' END AS direction,
+           other.display_name AS person, c.status, c.created_at
+    FROM user_connections c
+    JOIN users other ON other.id = CASE WHEN c.requester_id = ${me} THEN c.recipient_id ELSE c.requester_id END
+    WHERE c.requester_id = ${me} OR c.recipient_id = ${me} ORDER BY c.created_at`;
+  const stories = await sql`
+    SELECT id, image_url, caption, created_at, expires_at, deleted_at
+    FROM user_stories WHERE author_id = ${me} ORDER BY created_at`;
+  const photos = await sql`
+    SELECT id, mime, base64, created_at FROM social_images WHERE owner_id = ${me} ORDER BY created_at`;
+
   return ok(c, {
-    follows, connections, stories,
     exported_at: new Date().toISOString(),
-    user, profile, groups, requests, attendance, payments,
+    format: "wibez-export/2",
+    user, profile, wibez_score: wibez ?? null, verifications, sessions,
+    personality: personality ?? null, match_pool: match_pool ?? null,
+    payout_proxy: payout_proxy ?? null,
+    groups, invites_created, messages, reactions,
+    plans, votes, nudges, attendance,
+    payments, expenses, expense_shares, settlements,
+    posts, comments, likes, event_interests,
+    follows, connections, stories, photos,
+    reports_filed, blocks,
+    retained_after_deletion: RETAINED_AFTER_DELETION,
   });
 });
 

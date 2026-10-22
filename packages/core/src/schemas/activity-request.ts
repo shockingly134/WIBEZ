@@ -47,6 +47,11 @@ export const ActivityRequestSchema = z.object({
   first_touched_at:      z.string().datetime({ offset: true }).nullable(),
   resolved_at:           z.string().datetime({ offset: true }).nullable(),
   updated_at:            z.string().datetime({ offset: true }),
+  /** Finalises this plan; independent of group ownership. */
+  organiser_id:          z.string().uuid(),
+  /** Material version. Votes are about one version; the database bumps it. */
+  version:               z.number().int().positive(),
+  client_intent_id:      z.string().uuid().nullable(),
 });
 
 /** What a client may send. Everything else is server-owned. */
@@ -66,6 +71,12 @@ export const CreateActivityRequestSchema = ActivityRequestSchema.pick({
   venue_preference:      true,
   notes:                 true,
   needs_booking:         true,
+}).extend({
+  /**
+   * Generated once per "create plan" intent and resent on retry. A retry with
+   * the same id returns the plan it already made instead of a second one.
+   */
+  client_intent_id:      z.string().uuid().optional(),
 });
 
 /**
@@ -76,10 +87,15 @@ export const CreateActivityRequestSchema = ActivityRequestSchema.pick({
  * `needs_booking` is editable on purpose: a group realising it can organise
  * something itself is the whole point of the `self_serve` branch, and the only
  * honest way to say so is to change the request.
+ *
+ * `expected_version` is the version the client was looking at. When sent, an
+ * edit made against a plan that has since changed is a 409, not an overwrite.
  */
 export const UpdateActivityRequestSchema = CreateActivityRequestSchema
+  .omit({ client_intent_id: true })
   .partial()
-  .refine((b) => Object.keys(b).length > 0, {
+  .extend({ expected_version: z.number().int().positive().optional() })
+  .refine((b) => Object.keys(b).some((k) => k !== "expected_version"), {
     message: "Nothing to update",
   });
 
@@ -91,6 +107,7 @@ export const RequestVoteSchema = z.object({
   vote:         VoteSchema,
   window_prefs: z.array(z.number().int().nonnegative()),
   voted_at:     z.string().datetime({ offset: true }),
+  plan_version: z.number().int().positive(),
 });
 
 export type ActivityRequest       = z.infer<typeof ActivityRequestSchema>;

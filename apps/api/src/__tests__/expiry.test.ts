@@ -39,13 +39,26 @@ async function quotedRequest() {
 const statusOf = async (id: string) =>
   (await sql`SELECT status FROM activity_requests WHERE id = ${id}`)[0]!.status;
 
+/**
+ * request-routes.test.ts ticks the same cron from another worker; the loser
+ * of the advisory lock gets a skipped tick. Retry until this tick really ran.
+ */
+async function tick() {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const r = await post(admin, "/admin/cron/tick");
+    if (!r.body.data?.skipped) return r;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("The cron lock never came free");
+}
+
 describe("expiring an unanswered quote", () => {
   it("releases the seat and expires the request", async () => {
     const id = await quotedRequest();
     await sql`UPDATE quotes SET expires_at = NOW() - interval '1 hour'
               WHERE request_id = ${id}`;
 
-    const r = await post(admin, "/admin/cron/tick");
+    const r = await tick();
     expect(r.body.data.quotes_expired).toBeGreaterThan(0);
     expect(await statusOf(id)).toBe("expired");
 
@@ -55,7 +68,7 @@ describe("expiring an unanswered quote", () => {
 
   it("leaves a live quote alone", async () => {
     const id = await quotedRequest();
-    await post(admin, "/admin/cron/tick");
+    await tick();
     expect(await statusOf(id)).toBe("quoted");
   });
 
@@ -64,7 +77,7 @@ describe("expiring an unanswered quote", () => {
     await post(owner, `/requests/${id}/accept-quote`);
     await sql`UPDATE quotes SET expires_at = NOW() - interval '1 hour'
               WHERE request_id = ${id}`;
-    await post(admin, "/admin/cron/tick");
+    await tick();
     expect(await statusOf(id)).toBe("accepted");
   });
 });
@@ -86,14 +99,14 @@ describe("expiring a request whose window has passed", () => {
       ${JSON.stringify([{ start: "2020-01-01T00:00:00+08:00", end: "2020-01-01T02:00:00+08:00" }])}::jsonb
       WHERE id = ${id}`;
 
-    const tick = await post(admin, "/admin/cron/tick");
-    expect(tick.body.data.windows_expired).toBeGreaterThan(0);
+    const ran = await tick();
+    expect(ran.body.data.windows_expired).toBeGreaterThan(0);
     expect(await statusOf(id)).toBe("expired");
   });
 
   it("leaves a future window alone", async () => {
     const id = await quotedRequest();
-    await post(admin, "/admin/cron/tick");
+    await tick();
     expect(await statusOf(id)).toBe("quoted");
   });
 
@@ -103,7 +116,7 @@ describe("expiring a request whose window has passed", () => {
 
   it("still rescores what is left", async () => {
     await quotedRequest();
-    const r = await post(admin, "/admin/cron/tick");
+    const r = await tick();
     expect(r.body.data.recomputed).toBeGreaterThan(0);
   });
 });

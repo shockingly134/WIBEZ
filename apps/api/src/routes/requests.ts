@@ -142,19 +142,32 @@ requestRoutes.post("/groups/:groupId/requests", async (c) => {
   }
   const b = parsed.data;
 
+  // A retried intent lands on activity_requests_intent_key and returns the plan
+  // the first attempt made. A request without an intent id always creates.
   const [req] = await sql`
     INSERT INTO activity_requests
       (group_id, created_by, source, activity_type, title, description,
        preferred_windows, headcount_requested, budget_per_head_cents,
-       venue_preference, notes, needs_booking)
+       venue_preference, notes, needs_booking, client_intent_id)
     VALUES (${groupId}::uuid, ${actor.id}, 'manual', ${b.activity_type}, ${b.title},
             ${b.description ?? null}, ${JSON.stringify(b.preferred_windows)},
             ${b.headcount_requested}, ${b.budget_per_head_cents ?? null},
-            ${b.venue_preference ?? null}, ${b.notes ?? null}, ${b.needs_booking ?? true})
+            ${b.venue_preference ?? null}, ${b.notes ?? null}, ${b.needs_booking ?? true},
+            ${b.client_intent_id ?? null})
+    ON CONFLICT (group_id, created_by, client_intent_id) WHERE client_intent_id IS NOT NULL
+    DO NOTHING
     RETURNING *`;
 
-  await recomputePriority(req!.id as string);
-  return ok(c, await loadRequest(req!.id as string), 201);
+  if (!req) {
+    const [existing] = await sql`
+      SELECT id FROM activity_requests
+      WHERE group_id = ${groupId}::uuid AND created_by = ${actor.id}
+        AND client_intent_id = ${b.client_intent_id!}::uuid`;
+    return ok(c, await loadRequest(existing!.id as string), 200);
+  }
+
+  await recomputePriority(req.id as string);
+  return ok(c, await loadRequest(req.id as string), 201);
 });
 
 requestRoutes.get("/groups/:groupId/requests", async (c) => {
@@ -232,26 +245,19 @@ requestRoutes.patch("/requests/:id", async (c) => {
   if (b.preferred_windows !== undefined) {
     patch.preferred_windows = JSON.stringify(b.preferred_windows);
   }
+  // Writing the version asserts it; the database rejects a stale one (P0015).
+  if (b.expected_version !== undefined)      patch.version = b.expected_version;
 
+  /**
+   * A change to the time, price, place, activity or booking need is material:
+   * the database bumps the plan's version and supersedes every vote cast on
+   * the old one (migration 0016), so nobody is counted in for an evening they
+   * did not see. That is also why window preferences never need trimming here.
+   */
   await sql`
     UPDATE activity_requests
     SET ${sql(patch)}, updated_at = NOW()
     WHERE id = ${req.id}`;
-
-  /**
-   * Shortening the window list orphans the preferences that pointed past the
-   * end of it. Those indexes would keep being counted into the tallies for
-   * windows that no longer exist, so they are dropped here rather than left to
-   * be filtered by every reader forever.
-   */
-  if (b.preferred_windows !== undefined) {
-    await sql`
-      UPDATE request_votes SET window_prefs = coalesce((
-        SELECT jsonb_agg(p) FROM jsonb_array_elements(window_prefs) AS p
-        WHERE (p)::int < ${b.preferred_windows.length}
-      ), '[]'::jsonb)
-      WHERE request_id = ${req.id}`;
-  }
 
   const priority = await recomputePriority(req.id as string);
   return ok(c, { request: await loadRequest(req.id as string), priority });
@@ -272,6 +278,8 @@ async function castVote(c: Context) {
   const parsed = z.object({
     vote: z.enum(["in", "out", "maybe"]),
     window_prefs: z.array(z.number().int().nonnegative()).default([]),
+    /** The version the voter saw. Omitted means "whatever is current". */
+    plan_version: z.number().int().positive().optional(),
   }).safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) throw badRequest("invalid_body", "vote must be in, out or maybe");
 
@@ -289,13 +297,15 @@ async function castVote(c: Context) {
     throw badRequest("unknown_window", `No window at index ${stray.join(", ")}`);
   }
 
+  // plan_version is stamped by the database when omitted, and checked when
+  // sent; EXCLUDED carries whichever it was into the re-vote.
   await sql`
-    INSERT INTO request_votes (request_id, user_id, vote, window_prefs)
+    INSERT INTO request_votes (request_id, user_id, vote, window_prefs, plan_version)
     VALUES (${req.id}, ${actor.id}, ${parsed.data.vote},
-            ${JSON.stringify(parsed.data.window_prefs)})
+            ${JSON.stringify(parsed.data.window_prefs)}, ${parsed.data.plan_version ?? null})
     ON CONFLICT (request_id, user_id)
     DO UPDATE SET vote = EXCLUDED.vote, window_prefs = EXCLUDED.window_prefs,
-                  voted_at = NOW()`;
+                  plan_version = EXCLUDED.plan_version, voted_at = NOW()`;
 
   await syncHeadcount(req.id as string);
   const priority = await recomputePriority(req.id as string);

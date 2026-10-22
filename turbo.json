@@ -48,6 +48,9 @@
     "db:seed": {
       "cache": false
     },
+    "db:verify": {
+      "cache": false
+    },
     "db:reset": {
       "cache": false,
       "persistent": false

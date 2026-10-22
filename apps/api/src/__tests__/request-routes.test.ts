@@ -160,7 +160,10 @@ describe("PATCH /requests/:id", () => {
     expect((await patch(owner, `/requests/${req.id}`, {})).status).toBe(400);
   });
 
-  it("drops window preferences that the edit orphaned", async () => {
+  // A changed time is a material edit (migration 0016): the votes cast on the
+  // old windows are superseded rather than trimmed and kept, because a yes to
+  // Saturday is not a yes to Sunday.
+  it("asks for fresh votes when the windows change", async () => {
     const req = await newRequest({
       preferred_windows: [...window(7), ...window(9)],
     });
@@ -169,7 +172,9 @@ describe("PATCH /requests/:id", () => {
     await patch(owner, `/requests/${req.id}`, { preferred_windows: window(7) });
 
     const r = await get(owner, `/requests/${req.id}`);
-    expect(r.body.data.votes[0].window_prefs).toEqual([0]);
+    expect(r.body.data.version).toBe(2);
+    expect(r.body.data.votes).toEqual([]);
+    expect(r.body.data.headcount_confirmed).toBe(0);
     expect(r.body.data.window_tallies).toHaveLength(1);
   });
 });
@@ -207,6 +212,20 @@ describe("GET /admin/queue", () => {
   });
 });
 
+/**
+ * expiry.test.ts ticks the same cron from another worker, and the advisory
+ * lock turns the loser of that race into a skipped tick. Wait for the lock
+ * rather than read someone else's tick as a failure of this one.
+ */
+async function tickWhenFree() {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const tick = await cronTick();
+    if (!tick.skipped) return tick;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error("The cron lock never came free");
+}
+
 describe("the 15-minute cron", () => {
   it("moves an aged request's score and leaves closed ones alone", async () => {
     const aged = await newRequest();
@@ -229,7 +248,7 @@ describe("the 15-minute cron", () => {
       UPDATE activity_requests SET queued_at = now() - interval '48 hours'
       WHERE id = ${aged.id}::uuid`;
 
-    const tick = await cronTick();
+    const tick = await tickWhenFree();
     expect(tick.skipped).toBe(false);
     expect(tick.recomputed).toBeGreaterThan(0);
 
@@ -251,11 +270,11 @@ describe("the 15-minute cron", () => {
     await voteIn([owner, m2, m3, m4], req.id);
     await post(owner, `/requests/${req.id}/submit`);
 
-    await cronTick();
+    await tickWhenFree();
     const first = await sql`
       SELECT priority_score::float8 AS score FROM activity_requests
       WHERE id = ${req.id}::uuid`;
-    await cronTick();
+    await tickWhenFree();
     const second = await sql`
       SELECT priority_score::float8 AS score FROM activity_requests
       WHERE id = ${req.id}::uuid`;

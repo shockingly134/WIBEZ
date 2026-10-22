@@ -1,6 +1,6 @@
 import {
   pgTable, pgEnum, uuid, varchar, text, boolean, integer, smallint,
-  numeric, jsonb, timestamp, date, doublePrecision,
+  numeric, jsonb, timestamp, date, doublePrecision, bigint,
   primaryKey, uniqueIndex, index, unique, foreignKey,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
@@ -90,6 +90,12 @@ export const attendanceMethodEnum = pgEnum("attendance_method", ["admin", "self"
 export const reportStatusEnum = pgEnum("report_status", [
   "open", "investigating", "resolved", "dismissed",
 ]);
+
+/** A host run's life — migration 0017. Everything after `running` is terminal. */
+export const hostRunStatusEnum = pgEnum("host_run_status", [
+  "queued", "running", "clarifying", "succeeded", "failed", "stale", "cancelled",
+]);
+export const hostRunModeEnum = pgEnum("host_run_mode", ["create", "update"]);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // IDENTITY
@@ -251,6 +257,11 @@ export const groupMembers = pgTable("group_members", {
   notifications_muted: boolean("notifications_muted").notNull().default(false),
   joined_at:           timestamp("joined_at", { withTimezone: true }).notNull().defaultNow(),
   left_at:             timestamp("left_at", { withTimezone: true }),
+  /** Set when an owner or admin removed them, as distinct from leaving. A
+   *  removed member rejoins only through an invite made after the removal
+   *  (ADR06); clearing these is part of rejoining. */
+  removed_at:          timestamp("removed_at", { withTimezone: true }),
+  removed_by:          uuid("removed_by").references(() => users.id),
 }, (t) => ({
   pk:           primaryKey({ columns: [t.group_id, t.user_id] }),
   user_idx:     index("group_members_user_idx").on(t.user_id),
@@ -318,8 +329,19 @@ export const activityRequests = pgTable("activity_requests", {
   first_touched_at:      timestamp("first_touched_at", { withTimezone: true }),
   resolved_at:           timestamp("resolved_at", { withTimezone: true }),
   updated_at:            timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  /** Who finalises this plan. Starts as the creator and transfers independently
+   *  of group ownership; the database fills it and requires an active member. */
+  organiser_id:          uuid("organiser_id").notNull().references(() => users.id),
+  /** Material version — see migration 0016. The database bumps it; a caller
+   *  that writes it is asserting the version it read, not choosing a new one. */
+  version:               integer("version").notNull().default(1),
+  /** One create intent is one plan, however many times the client retries. */
+  client_intent_id:      uuid("client_intent_id"),
 }, (t) => ({
   id_group_unique: unique("activity_requests_id_group_unique").on(t.id, t.group_id),
+  intent_key:   uniqueIndex("activity_requests_intent_key").on(t.group_id, t.created_by, t.client_intent_id)
+                  .where(sql`${t.client_intent_id} IS NOT NULL`),
+  organiser_idx: index("activity_requests_organiser_idx").on(t.organiser_id),
   group_idx:    index("activity_requests_group_idx").on(t.group_id),
   /** the console's main read: open requests, highest score first */
   queue_idx:    index("activity_requests_queue_idx").on(t.status, t.priority_score),
@@ -332,9 +354,45 @@ export const requestVotes = pgTable("request_votes", {
   vote:         voteEnum("vote").notNull(),
   window_prefs: jsonb("window_prefs").notNull().default([]),
   voted_at:     timestamp("voted_at", { withTimezone: true }).notNull().defaultNow(),
+  /** The plan version this vote is about. Stamped by the database; a vote on a
+   *  superseded version is moved to `request_vote_history`, never counted. */
+  plan_version: integer("plan_version").notNull(),
 }, (t) => ({
   pk:          primaryKey({ columns: [t.request_id, t.user_id] }),
   request_idx: index("request_votes_request_idx").on(t.request_id),
+}));
+
+/**
+ * What a plan said at each material version. Written by the database when a
+ * plan is created and whenever a material edit bumps `version`; never updated.
+ */
+export const planRevisions = pgTable("plan_revisions", {
+  request_id: uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
+  version:    integer("version").notNull(),
+  snapshot:   jsonb("snapshot").notNull(),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.request_id, t.version] }),
+}));
+
+/**
+ * Every vote ever cast, changed, withdrawn or superseded — append-only.
+ *
+ * `request_votes` is the current answer; this is how it got there. No foreign
+ * key to users, for the reason attendance has none: it outlives the voter.
+ */
+export const requestVoteHistory = pgTable("request_vote_history", {
+  id:           uuid("id").primaryKey().defaultRandom(),
+  request_id:   uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
+  user_id:      uuid("user_id").notNull(),
+  plan_version: integer("plan_version").notNull(),
+  vote:         voteEnum("vote").notNull(),
+  window_prefs: jsonb("window_prefs").notNull().default([]),
+  /** cast · changed · withdrawn · superseded */
+  action:       varchar("action", { length: 12 }).notNull(),
+  recorded_at:  timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  request_idx: index("request_vote_history_request_idx").on(t.request_id, t.recorded_at),
 }));
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -356,6 +414,8 @@ export const quotes = pgTable("quotes", {
   status:             quoteStatusEnum("status").notNull().default("sent"),
   created_at:         timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
+  /** Target of bookings' composite key, so a booking cannot cite another plan's quote. */
+  id_request_unique: unique("quotes_id_request_unique").on(t.id, t.request_id),
   request_idx: index("quotes_request_idx").on(t.request_id),
   expiry_idx:  index("quotes_expiry_idx").on(t.status, t.expires_at),
 }));
@@ -373,6 +433,8 @@ export const bookings = pgTable("bookings", {
   status:           bookingStatusEnum("status").notNull().default("pending"),
   created_at:       timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
+  id_quote_unique: unique("bookings_id_quote_unique").on(t.id, t.quote_id),
+  quote_request_fk: foreignKey({ name: "bookings_quote_request_fk", columns: [t.quote_id, t.request_id], foreignColumns: [quotes.id, quotes.request_id] }),
   request_idx: index("bookings_request_idx").on(t.request_id),
 }));
 
@@ -390,6 +452,7 @@ export const receipts = pgTable("receipts", {
   issued_at:   timestamp("issued_at", { withTimezone: true }).notNull().defaultNow(),
   recipients:  jsonb("recipients").notNull().default([]),
 }, (t) => ({
+  booking_quote_fk: foreignKey({ name: "receipts_booking_quote_fk", columns: [t.booking_id, t.quote_id], foreignColumns: [bookings.id, bookings.quote_id] }),
   receipt_no_key: uniqueIndex("receipts_receipt_no_key").on(t.receipt_no),
   booking_idx:    index("receipts_booking_idx").on(t.booking_id),
 }));
@@ -700,6 +763,8 @@ export const hostActions = pgTable("host_actions", {
   id:            uuid("id").primaryKey().defaultRandom(),
   group_id:      uuid("group_id").notNull().references(() => groups.id, { onDelete: "cascade" }),
   request_id:    uuid("request_id").references(() => activityRequests.id, { onDelete: "set null" }),
+  /** The run this action belongs to. Null for actions logged before 0017. */
+  run_id:        uuid("run_id").references(() => hostRuns.id, { onDelete: "set null" }),
   tool:          varchar("tool", { length: 50 }).notNull(),
   input:         jsonb("input").notNull().default({}),
   output:        jsonb("output"),
@@ -709,6 +774,88 @@ export const hostActions = pgTable("host_actions", {
   created_at:    timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   group_idx: index("host_actions_group_idx").on(t.group_id, t.created_at),
+  run_idx:   index("host_actions_run_idx").on(t.run_id),
+}));
+
+/**
+ * One explicit `/plan` or AI-button request, from trigger to published result.
+ *
+ * `idempotency_key` is the trigger's stable identity, so a retried trigger finds
+ * the run it already made. Workers claim runs with a lease; an expired lease is
+ * reclaimed until `max_attempts`, then the run fails. `claim_host_run()` and
+ * `finish_host_run()` in migration 0017 are the only intended writers of
+ * `status`, and finishing re-checks membership and the plan version.
+ */
+export const hostRuns = pgTable("host_runs", {
+  id:                 uuid("id").primaryKey().defaultRandom(),
+  group_id:           uuid("group_id").notNull().references(() => groups.id, { onDelete: "cascade" }),
+  /** The plan being updated, or — for a create — the plan the run produced. */
+  request_id:         uuid("request_id"),
+  mode:               hostRunModeEnum("mode").notNull(),
+  requested_by:       uuid("requested_by").notNull().references(() => users.id),
+  trigger_message_id: uuid("trigger_message_id").references(() => devMessages.id, { onDelete: "set null" }),
+  idempotency_key:    varchar("idempotency_key", { length: 64 }).notNull(),
+  /** The plan version the run read. A different version at finish is stale. */
+  input_version:      integer("input_version"),
+  /** Context is read up to here and no further, so a retry reads the same chat. */
+  context_cutoff:     timestamp("context_cutoff", { withTimezone: true }).notNull().defaultNow(),
+  status:             hostRunStatusEnum("status").notNull().default("queued"),
+  attempts:           integer("attempts").notNull().default(0),
+  max_attempts:       integer("max_attempts").notNull().default(3),
+  lease_owner:        varchar("lease_owner", { length: 100 }),
+  lease_expires_at:   timestamp("lease_expires_at", { withTimezone: true }),
+  model:              varchar("model", { length: 100 }),
+  /** The validated draft or clarification. Never raw model output. */
+  result:             jsonb("result"),
+  error_code:         varchar("error_code", { length: 50 }),
+  error_message:      text("error_message"),
+  input_tokens:       integer("input_tokens"),
+  output_tokens:      integer("output_tokens"),
+  /** Provider cost in millionths of a US dollar — integer, like every amount. */
+  cost_microusd:      bigint("cost_microusd", { mode: "number" }),
+  created_at:         timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  started_at:         timestamp("started_at", { withTimezone: true }),
+  finished_at:        timestamp("finished_at", { withTimezone: true }),
+  updated_at:         timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  idempotency_key: uniqueIndex("host_runs_idempotency_key").on(t.group_id, t.idempotency_key),
+  id_group_unique: unique("host_runs_id_group_unique").on(t.id, t.group_id),
+  request_group_fk: foreignKey({ name: "host_runs_request_group_fk", columns: [t.request_id, t.group_id], foreignColumns: [activityRequests.id, activityRequests.group_id] }).onDelete("cascade"),
+  claim_idx:   index("host_runs_claim_idx").on(t.status, t.lease_expires_at, t.created_at),
+  group_idx:   index("host_runs_group_idx").on(t.group_id, t.created_at),
+  request_idx: index("host_runs_request_idx").on(t.request_id),
+}));
+
+/**
+ * A factual claim behind a suggestion, and what supports it.
+ *
+ * Append-only: evidence records what was checked and when. A claim with no
+ * source is `unknown`, never quietly `supported`, and live availability is
+ * never `supported` at all — nothing in this build can verify a booking.
+ */
+export const planEvidence = pgTable("plan_evidence", {
+  id:           uuid("id").primaryKey().defaultRandom(),
+  group_id:     uuid("group_id").notNull(),
+  run_id:       uuid("run_id").notNull(),
+  request_id:   uuid("request_id"),
+  plan_version: integer("plan_version"),
+  /** venue · price · opening_hours · availability · location · other */
+  claim_kind:   varchar("claim_kind", { length: 20 }).notNull(),
+  claim:        text("claim").notNull(),
+  /** supported · unknown · unsupported */
+  support:      varchar("support", { length: 12 }).notNull(),
+  source_url:   text("source_url"),
+  source_title: varchar("source_title", { length: 300 }),
+  excerpt:      varchar("excerpt", { length: 1000 }),
+  retrieved_at: timestamp("retrieved_at", { withTimezone: true }),
+  /** Integer cents, price claims only. */
+  amount_cents: integer("amount_cents"),
+  created_at:   timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  run_group_fk: foreignKey({ name: "plan_evidence_run_group_fk", columns: [t.run_id, t.group_id], foreignColumns: [hostRuns.id, hostRuns.group_id] }).onDelete("cascade"),
+  request_group_fk: foreignKey({ name: "plan_evidence_request_group_fk", columns: [t.request_id, t.group_id], foreignColumns: [activityRequests.id, activityRequests.group_id] }).onDelete("cascade"),
+  run_idx:     index("plan_evidence_run_idx").on(t.run_id),
+  request_idx: index("plan_evidence_request_idx").on(t.request_id, t.plan_version),
 }));
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -257,9 +257,11 @@ export function createClient(opts: ClientOptions) {
     getRequest: (id: string) =>
       request<ActivityRequest & { votes: unknown[]; quote: unknown; booking: unknown }>(
         "GET", `/requests/${id}`),
-    vote: (id: string, vote: Vote, windowPrefs: number[] = []) =>
+    /** `planVersion` is the version on screen; a stale one is a 409, not a vote. */
+    vote: (id: string, vote: Vote, windowPrefs: number[] = [], planVersion?: number) =>
       request<{ request: ActivityRequest }>(
-        "PUT", `/requests/${id}/vote`, { vote, window_prefs: windowPrefs }),
+        "PUT", `/requests/${id}/vote`,
+        { vote, window_prefs: windowPrefs, ...(planVersion ? { plan_version: planVersion } : {}) }),
     submitRequest: (id: string) =>
       request<{ request: ActivityRequest; priority: unknown }>("POST", `/requests/${id}/submit`),
     cancelRequest: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/cancel`),
