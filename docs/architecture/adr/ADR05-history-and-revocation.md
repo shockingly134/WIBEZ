@@ -13,7 +13,7 @@ Who can read a group's chat history? How fast does removal take effect? What mus
 - **Postgres is the only authority.** Every chat route checks active membership (`left_at IS NULL`) on every request. Platform admins are not implicitly members (B47).
 - **Revocation is immediate on the next request.** Once membership ends, the very next poll, send, edit, reaction or history page is refused. There is no mirror to lag.
 - **New members see full history.** Joining gives access to the group's whole chat, which matches how friend groups use group chats today. Deleted messages are tombstoned for everyone, and blocked authors are filtered per viewer.
-- **The host follows the same rule as a reader.** A host run reads only messages up to its `context_cutoff`, only in its own group, and only while its requester is an active member. Publication rechecks membership: a run whose requester left is `cancelled` (migration 0016). Context must also exclude deleted messages and messages from authors blocked by the requester (Satwik / Naresh, when the host is built).
+- **The host follows the same rule as a reader.** A host run reads only messages up to its `context_cutoff`, only in its own group, and only while its requester is an active member. Publication rechecks membership: a run whose requester left is `cancelled` (migration 0017). Context must also exclude deleted messages and messages from authors blocked by the requester (Satwik / Naresh, when the host is built).
 - **Archived groups stay readable to members and accept no new chat** (database guard P0014).
 
 ## Limits stated plainly

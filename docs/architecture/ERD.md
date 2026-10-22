@@ -1,6 +1,6 @@
 # WIBEZ data model: ERD and invariants
 
-Owner: Goks (data correctness). Reviewer: Naresh. Source of truth: `packages/db/src/schema.ts` and the hand-written migrations in `packages/db/migrations/`. This page describes the core planning journey (groups, chat, plans, votes, host runs) plus the money tables a plan can own. It covers the state after migration 0017.
+Owner: Goks (data correctness). Reviewer: Naresh. Source of truth: `packages/db/src/schema.ts` and the hand-written migrations in `packages/db/migrations/`. This page describes the core planning journey (groups, chat, plans, votes, host runs) plus the money tables a plan can own. It covers the state after migration 0018.
 
 ## Entities
 
@@ -39,18 +39,18 @@ A **plan is an `activity_requests` row** (ADR08). There is no separate planning 
 | # | Invariant | Enforced by | Test |
 |---|---|---|---|
 | 1 | A group has at most one active owner | DB `group_members_one_owner` | `groups-chat-regressions.test.ts` |
-| 2 | A removed member is recorded as removed, not merely gone; removal says who did it | DB `group_members_removed_*` checks (0017) | `invites.test.ts` › rejoining after removal |
+| 2 | A removed member is recorded as removed, not merely gone; removal says who did it | DB `group_members_removed_*` checks (0018) | `invites.test.ts` › rejoining after removal |
 | 3 | A removed member rejoins only through an invite created after the removal | API `invites.ts`, under the group lock (ADR06) | same |
 | 4 | Invite capacity and expiry are rechecked inside the acceptance transaction; the last slot admits one person | API `invites.ts` with `FOR UPDATE` | `invites.test.ts`, `groups-chat-regressions.test.ts` |
 | 5 | Every plan has an organiser, and the organiser is an active member when assigned | DB `plan_before_insert/update` (P0017) | `plan-identity.test.ts` › the organiser |
-| 6 | Status changes only through `transition_request()` | DB guard trigger; for the app role also column privileges (0017) | `status-guard.test.ts`, `app-role.test.ts` |
+| 6 | Status changes only through `transition_request()` | DB guard trigger; for the app role also column privileges (0018) | `status-guard.test.ts`, `app-role.test.ts` |
 | 7 | A material edit (time, price, place, activity, booking need) bumps `version` and supersedes every current vote | DB `plan_before_update` + `plan_record_revision` | `plan-identity.test.ts` › the material version |
 | 8 | Writing `version` is a compare-and-set; a stale writer gets P0015, never a silent overwrite | DB `plan_before_update` | `plan-identity.test.ts`, `plan-versions.test.ts` |
 | 9 | A vote is about one version of one plan and comes from an active member | DB `vote_before_write` (P0015, P0016), `FOR SHARE` against concurrent edits | `plan-identity.test.ts` › votes (incl. two race tests) |
 | 10 | Vote history and plan revisions are append-only and written only by triggers | DB triggers (SECURITY DEFINER) + P0018; app role has SELECT only | `plan-identity.test.ts`, `app-role.test.ts` |
 | 11 | One create intent is one plan; distinct intents are distinct plans | DB `activity_requests_intent_key` | `plan-identity.test.ts`, `plan-versions.test.ts` (8 racing retries) |
-| 12 | A booking's quote belongs to the booking's plan; a receipt's booking and quote agree | DB composite FKs (0015) | `plan-identity.test.ts` › money stays with its plan |
-| 13 | An expense's plan is in the expense's group | DB `expenses_request_group_fk` (validated in 0015) | `critical-integrity.test.ts` |
+| 12 | A booking's quote belongs to the booking's plan; a receipt's booking and quote agree | DB composite FKs (0016) | `plan-identity.test.ts` › money stays with its plan |
+| 13 | An expense's plan is in the expense's group | DB `expenses_request_group_fk` (validated in 0016) | `critical-integrity.test.ts` |
 | 14 | A WIBEZ-collected share's payment is that member's payment for that plan | DB `guard_share_payment` (P0019) | `plan-identity.test.ts` |
 | 15 | Expense shares sum to the total exactly | DB deferred constraint trigger (0009) | `expense-invariant.test.ts` |
 | 16 | Confirmed and cancelled settlements are terminal | DB `settlement_transition_guard` (0012) | `critical-integrity.test.ts` |
@@ -88,4 +88,4 @@ A **plan is an `activity_requests` row** (ADR08). There is no separate planning 
 - **A departing member's votes stay counted.** Leaving or being removed does not withdraw current votes. Whether it should is part of the open late-withdrawal ADR (see ADR08).
 - **No electorate snapshot.** Who could vote on a version is derivable from `group_members.joined_at/left_at`, but nothing is snapshotted when voting opens (ADR09 is Shan's).
 - **Organiser departure is not handled.** An organiser who leaves keeps `organiser_id`. Reassignment policy is open (ADR08).
-- **Historical rows** can leave a composite FK `NOT VALID`. Migration 0015 validates each one only where existing rows are clean, warns otherwise, and `pnpm db:verify` reports anything still unvalidated.
+- **Historical rows** can leave a composite FK `NOT VALID`. Migration 0016 validates each one only where existing rows are clean, warns otherwise, and `pnpm db:verify` reports anything still unvalidated.

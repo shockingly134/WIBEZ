@@ -160,7 +160,7 @@ describe("PATCH /requests/:id", () => {
     expect((await patch(owner, `/requests/${req.id}`, {})).status).toBe(400);
   });
 
-  // A changed time is a material edit (migration 0015): the votes cast on the
+  // A changed time is a material edit (migration 0016): the votes cast on the
   // old windows are superseded rather than trimmed and kept, because a yes to
   // Saturday is not a yes to Sunday.
   it("asks for fresh votes when the windows change", async () => {

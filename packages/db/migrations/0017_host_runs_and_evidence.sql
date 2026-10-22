@@ -1,4 +1,4 @@
--- 0016_host_runs_and_evidence.sql
+-- 0017_host_runs_and_evidence.sql
 --
 -- Storage for the planned AI host (TEAM-HACKATHON-PLAN-CURRENT WP4,
 -- TEAM-DECISION-TREES §6 and §7). The host itself is not built yet; this is
@@ -22,8 +22,8 @@
 -- Error codes:
 --   P0020 this worker does not hold the run's lease
 --   P0021 illegal change to a host run
---   P0016 (from 0015) requester is not an active member
---   P0018 (from 0015) evidence is append-only
+--   P0016 (from 0016) requester is not an active member
+--   P0018 (from 0016) evidence is append-only
 
 CREATE TYPE host_run_mode AS ENUM ('create', 'update');
 --> statement-breakpoint

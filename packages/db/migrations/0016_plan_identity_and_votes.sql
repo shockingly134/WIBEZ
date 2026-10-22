@@ -1,4 +1,4 @@
--- 0015_plan_identity_and_votes.sql
+-- 0016_plan_identity_and_votes.sql
 --
 -- Several plans in one group chat (docs/audit-main-app/MULTIPLE-PLANS.md,
 -- docs/architecture/adr/ADR08-plan-versions.md).
@@ -26,7 +26,7 @@
 --   * a receipt's booking and quote agree
 --   * a WIBEZ-collected share's payment is that member's payment for that plan
 --
--- The snapshot beside this file also records migrations 0012-0014, which were
+-- The snapshot beside this file also records migrations 0012-0015, which were
 -- hand-written without one; until now `db:generate` re-emitted all of them.
 --
 -- Error codes, mapped to API errors in apps/api/src/app.ts:

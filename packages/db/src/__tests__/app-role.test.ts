@@ -4,7 +4,7 @@ import postgres from "postgres";
 import { APP_ROLE as APP, NO_GRANTS_ROLE as NOBODY, ROLE_PASSWORD as PASSWORD } from "./global-setup";
 
 /**
- * The least-privilege application role — migration 0017, grant_app_role().
+ * The least-privilege application role — migration 0018, grant_app_role().
  *
  * The other suites connect as the owner, which can do anything, so they prove
  * the rules hold for code that follows them. These connect as the role the API

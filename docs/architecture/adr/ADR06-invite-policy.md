@@ -23,7 +23,7 @@ Removal and leaving both only set `left_at`. Acceptance reactivated any former m
 
 ## Decision
 
-- **Record removals.** `group_members.removed_at` and `removed_by` are set when an owner or admin removes someone. They are distinct from a voluntary `left_at`, and a removal always records who did it (migration 0017 checks).
+- **Record removals.** `group_members.removed_at` and `removed_by` are set when an owner or admin removes someone. They are distinct from a voluntary `left_at`, and a removal always records who did it (migration 0018 checks).
 - **Re-invitation must be deliberate.** A removed member is admitted only by an invite **created after** their removal; the comparison is done in SQL at microsecond precision. A pre-removal link returns 403 `removed_member_needs_new_invite` and does not consume a use. Rejoining clears the removal record.
 - **Voluntary leavers are unaffected.** Someone who left can rejoin through any valid link.
 

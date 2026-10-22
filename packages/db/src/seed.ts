@@ -165,6 +165,7 @@ async function main() {
       dev_message_reactions, dev_typing, dev_messages, thread_reads, request_nudges,
       request_vote_history, plan_revisions,
       sessions, auth_codes, auth_ticket_uses, login_attempts,
+      user_follows, user_connections, user_stories, social_images,
       match_results, match_runs, match_pool,
       event_interests, post_comments, post_likes, post_media, posts,
       payments, receipts, bookings, quotes,

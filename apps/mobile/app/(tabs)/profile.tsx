@@ -1,7 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import {
-  Animated, Easing, RefreshControl, ScrollView, StyleSheet, Text, View,
-} from "react-native";
+import { useState } from "react";
+import { Image, RefreshControl, ScrollView, Text, View } from "react-native";
 import { router } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
@@ -9,245 +7,410 @@ import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { sgDate } from "@/lib/format";
 import {
-  Avatar, Card, ErrorNotice, FadeIn, Loading, Pill, Screen, SectionLabel, Touchable,
+  Avatar,
+  Button,
+  ErrorNotice,
+  Loading,
+  Screen,
+  Touchable,
 } from "@/components/ui";
-import { avatarGradient, makeStyles, radius, space, type, useTheme } from "@/components/theme";
-
-const BAND_COPY: Record<string, string> = {
-  excellent: "You turn up. Groups you're in get served first.",
-  good:      "Solid. Keep showing up and this climbs.",
-  fair:      "A few misses. Turning up a couple of times pulls this back.",
-  poor:      "Missed a lot. Requests from your groups wait longer.",
-};
-
-const BAND_TONE: Record<string, "good" | "neutral" | "warn" | "bad"> = {
-  excellent: "good", good: "neutral", fair: "warn", poor: "bad",
-};
-
-const OUTCOME = {
-  attended: { tone: "good" as const, icon: "checkmark-circle" as const, label: "went" },
-  excused:  { tone: "warn" as const, icon: "remove-circle" as const, label: "excused" },
-  no_show:  { tone: "bad" as const,  icon: "close-circle" as const, label: "missed" },
-};
-
-/**
- * Counts from zero to `value` once, when the number first arrives.
- *
- * Deliberately quick and front-loaded. The meter is the number people screenshot
- * and compare, and a slow count means a glance — or a screenshot — can catch a
- * number that is simply wrong. A strong out-ease puts it within a point or two
- * of the real value inside about 200ms, so the motion reads as the number
- * landing rather than as the number being computed.
- */
-function useCountUp(value: number, duration = 550) {
-  const [shown, setShown] = useState(0);
-  const anim = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    anim.setValue(0);
-    const sub = anim.addListener(({ value: v }) => setShown(Math.round(v * value)));
-    Animated.timing(anim, {
-      toValue: 1, duration, useNativeDriver: false, easing: Easing.out(Easing.exp),
-    }).start();
-    return () => anim.removeListener(sub);
-  }, [value, duration, anim]);
-
-  return { shown, progress: anim };
-}
-
-function Stat({ value, label }: { value: number | string; label: string }) {
-  const styles = useStylesSheet();
-  return (
-    <View style={styles.stat}>
-      <Text style={styles.statValue}>{value}</Text>
-      <Text style={styles.statLabel}>{label}</Text>
-    </View>
-  );
-}
-
-/** The meter, animated on arrival: the digits count and the bar fills together. */
-function Meter({ score }: { score: number }) {
-  const { t } = useTheme();
-  const styles = useStylesSheet();
-  const { shown, progress } = useCountUp(score);
-  return (
-    <>
-      <View style={styles.meterRow}>
-        <Text style={styles.score}>{shown}</Text>
-        <Text style={styles.scoreMax}>/ 100</Text>
-      </View>
-      <View style={styles.barTrack}>
-        <Animated.View style={[styles.barFill, {
-          width: progress.interpolate({
-            inputRange: [0, 1], outputRange: ["0%", `${score}%`],
-          }),
-        }]}>
-          <LinearGradient
-            colors={[t.brand, t.brandDeep]}
-            start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
-            style={StyleSheet.absoluteFill}
-          />
-        </Animated.View>
-      </View>
-    </>
-  );
-}
-
+import { CreateMenu, PersonCard, WibezMeter } from "@/components/social";
+import { makeStyles, type, useTheme } from "@/components/theme";
 export default function ProfileScreen() {
   const { t } = useTheme();
-  const styles = useStylesSheet();
-  const { data, error, loading, reload } = useApi(() => api.myProfile());
-
-  if (loading && !data) return <Screen><Loading /></Screen>;
-  if (error) return <Screen><ErrorNotice message={error} onRetry={reload} /></Screen>;
-
-  const p = data!;
-
+  const s = styles();
+  const [tab, setTab] = useState<"moments" | "history">("moments");
+  const profile = useApi(() => api.myProfile()),
+    social = useApi(async () => api.socialProfile((await api.me()).id)),
+    suggestions = useApi(() => api.people()),
+    connections = useApi(() => api.connections());
+  const reload = () => {
+    void profile.reload();
+    void social.reload();
+    void suggestions.reload();
+    void connections.reload();
+  };
+  if (profile.loading && !profile.data)
+    return (
+      <Screen>
+        <Loading />
+      </Screen>
+    );
+  if (profile.error)
+    return (
+      <Screen>
+        <ErrorNotice message={profile.error} onRetry={profile.reload} />
+      </Screen>
+    );
+  const p = profile.data!;
   return (
     <Screen>
+      <WibezMeter score={p.wibez_score} band={p.wibez_band} />
       <ScrollView
-        contentContainerStyle={{ paddingBottom: space.xxl }}
+        contentContainerStyle={s.content}
         refreshControl={
-          <RefreshControl refreshing={loading} onRefresh={reload} tintColor={t.dim} />
+          <RefreshControl
+            refreshing={profile.loading}
+            onRefresh={reload}
+            tintColor={t.violet}
+          />
         }
       >
-        <LinearGradient
-          colors={[`${avatarGradient(p.display_name)[0]}26`, t.bg]}
-          style={styles.hero}
-        >
-          <View style={styles.heroTop}>
-            <View style={{ flex: 1 }} />
-            <Touchable onPress={() => router.push("/profile/edit")} style={styles.settings}>
-              <Ionicons name="create-outline" size={19} color={t.text} />
+        <LinearGradient colors={[t.violetSoft, t.bg]} style={s.hero}>
+          <View style={s.heroTop}>
+            <Touchable
+              accessibilityLabel="Profile settings"
+              onPress={() => router.push("/profile/settings")}
+              style={s.icon}
+            >
+              <Ionicons name="options-outline" size={23} color={t.text} />
             </Touchable>
-            <Touchable onPress={() => router.push("/profile/settings")} style={styles.settings}>
-              <Ionicons name="options-outline" size={19} color={t.text} />
-            </Touchable>
+            <CreateMenu />
           </View>
-
-          <Avatar name={p.display_name} url={p.avatar_url} size={84} />
-          <Text style={styles.name}>{p.display_name}</Text>
-          {p.neighbourhood ? <Text style={styles.sub}>{p.neighbourhood}</Text> : null}
-          {p.bio ? <Text style={styles.bio}>{p.bio}</Text> : null}
-        </LinearGradient>
-
-        <View style={{ paddingHorizontal: space.lg, gap: space.lg }}>
-          {/* The meter is the one number that means anything here, so it gets
-              the room. The bar is the read; the digits are the detail. */}
-          <Card style={{ gap: space.md }}>
-            <View style={styles.meterHead}>
-              <SectionLabel>Wibez meter</SectionLabel>
-              <Pill label={p.wibez_band} tone={BAND_TONE[p.wibez_band] ?? "neutral"} />
-            </View>
-
-            <Meter score={p.wibez_score} />
-
-            <Text style={styles.blurb}>{BAND_COPY[p.wibez_band] ?? ""}</Text>
-
-            {p.current_streak > 0 && (
-              <View style={styles.streak}>
-                <Text style={styles.streakEmoji}>🔥</Text>
-                <Text style={styles.streakText}>
-                  {p.current_streak} in a row
-                  {p.best_streak > p.current_streak && (
-                    <Text style={styles.streakBest}>  ·  best {p.best_streak}</Text>
-                  )}
-                </Text>
-              </View>
-            )}
-
-            <View style={styles.stats}>
-              <Stat value={p.attended_count} label="turned up" />
-              <View style={styles.statDivider} />
-              <Stat value={p.no_show_count} label="missed" />
-              <View style={styles.statDivider} />
-              <Stat value={p.best_streak} label="best run" />
-            </View>
-          </Card>
-
-          {p.interests.length > 0 && (
-            <View style={{ gap: space.sm }}>
-              <SectionLabel>Into</SectionLabel>
-              <View style={styles.chips}>
-                {p.interests.map((i) => <Pill key={i} label={i} />)}
-              </View>
-            </View>
+          <View style={s.avatarRing}>
+            <Avatar name={p.display_name} url={p.avatar_url} size={94} />
+          </View>
+          <Text style={s.title}>{p.display_name}</Text>
+          <Text style={s.body}>
+            {p.neighbourhood ?? "Singapore"} · Here for good company
+          </Text>
+          {!!p.bio && (
+            <Text style={[s.body, { textAlign: "center" }]}>{p.bio}</Text>
           )}
-
-          <View style={{ gap: space.sm }}>
-            <SectionLabel>What you&apos;ve been to</SectionLabel>
-            {p.history.length === 0 ? (
-              <Text style={styles.quiet}>
-                Nothing yet. Your meter starts at {p.wibez_score} and moves once you go
-                to something.
-              </Text>
-            ) : (
-              p.history.slice(0, 20).map((h, i) => {
-                const o = OUTCOME[h.outcome as keyof typeof OUTCOME] ?? OUTCOME.attended;
-                return (
-                  <FadeIn key={`${h.id}-${h.recorded_at}`} delay={Math.min(i, 6) * 40}>
-                    <Card style={styles.historyRow}>
+          <View style={s.stats}>
+            <View style={s.stat}>
+              <Text style={s.number}>{social.data?.post_count ?? "—"}</Text>
+              <Text style={s.meta}>Moments</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Touchable
+                accessibilityLabel="View your followers"
+                onPress={() => router.push("/people?mode=followers")}
+                style={s.stat}
+              >
+                <Text style={s.number}>{social.data?.followers ?? "—"}</Text>
+                <Text style={s.meta}>Followers</Text>
+              </Touchable>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Touchable
+                accessibilityLabel="View people you follow"
+                onPress={() => router.push("/people?mode=following")}
+                style={s.stat}
+              >
+                <Text style={s.number}>
+                  {social.data?.following_count ?? "—"}
+                </Text>
+                <Text style={s.meta}>Following</Text>
+              </Touchable>
+            </View>
+          </View>
+          <View style={s.actions}>
+            <Button
+              full={false}
+              label="Edit profile"
+              variant="secondary"
+              onPress={() => router.push("/profile/edit")}
+            />
+            <Button
+              full={false}
+              label="Add friends"
+              onPress={() => router.push("/people")}
+            />
+          </View>
+        </LinearGradient>
+        {social.error && (
+          <ErrorNotice message={social.error} onRetry={social.reload} />
+        )}
+        {!!connections.data?.some(
+          (c) => c.status === "pending" && c.incoming,
+        ) && (
+          <Touchable
+            onPress={() => router.push("/people?mode=requests")}
+            style={s.notice}
+          >
+            <Ionicons name="person-add-outline" size={24} color={t.violet} />
+            <Text style={s.name}>
+              {
+                connections.data.filter(
+                  (c) => c.status === "pending" && c.incoming,
+                ).length
+              }{" "}
+              connection requests
+            </Text>
+            <Ionicons name="chevron-forward" size={20} color={t.violet} />
+          </Touchable>
+        )}
+        <View style={s.stats}>
+          {[
+            [p.attended_count, "Turned up"],
+            [p.current_streak, "Current streak"],
+            [p.best_streak, "Best streak"],
+          ].map(([count, label]) => (
+            <View key={label} style={s.stat}>
+              <Text style={s.number}>{count}</Text>
+              <Text style={s.meta}>{label}</Text>
+            </View>
+          ))}
+        </View>
+        <Touchable
+          accessibilityLabel="Open your wallet"
+          onPress={() => router.push("/wallet")}
+          style={s.notice}
+        >
+          <Ionicons name="wallet-outline" size={25} color={t.violet} />
+          <View style={{ flex: 1 }}>
+            <Text style={s.name}>Your wallet</Text>
+            <Text style={s.meta}>Group balances, PayNow QR & activity</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={t.violet} />
+        </Touchable>
+        {!!p.interests.length && (
+          <View style={s.wrap}>
+            {p.interests.map((interest) => (
+              <View key={interest} style={s.chip}>
+                <Text style={s.chipText}>{interest}</Text>
+              </View>
+            ))}
+          </View>
+        )}
+        <View style={s.tabs}>
+          {(["moments", "history"] as const).map((value) => (
+            <View key={value} style={{ flex: 1 }}>
+              <Touchable
+                selected={tab === value}
+                accessibilityRole="tab"
+                onPress={() => setTab(value)}
+                style={[
+                  s.tab,
+                  tab === value && { borderBottomColor: t.violet },
+                ]}
+              >
+                <Ionicons
+                  name={
+                    value === "moments" ? "grid-outline" : "calendar-outline"
+                  }
+                  size={20}
+                  color={tab === value ? t.violet : t.muted}
+                />
+                <Text
+                  style={[
+                    s.name,
+                    { color: tab === value ? t.violet : t.muted },
+                  ]}
+                >
+                  {value === "moments" ? "Moments" : "Been there"}
+                </Text>
+              </Touchable>
+            </View>
+          ))}
+        </View>
+        {tab === "moments" ? (
+          <View style={s.wrap}>
+            {(social.data?.posts ?? []).map((post) => (
+              <View key={post.id} style={{ width: "48%" }}>
+                <Touchable
+                  accessibilityLabel={`View ${post.caption ?? "your moment"}`}
+                  onPress={() => router.push(`/feed/${post.id}`)}
+                  style={s.tile}
+                >
+                  {post.image_url ? (
+                    <Image
+                      source={{ uri: post.image_url }}
+                      style={s.tileImage}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <LinearGradient
+                      colors={[t.violet, t.warmDeep]}
+                      style={s.tileImage}
+                    >
                       <Ionicons
-                        name={o.icon} size={20}
-                        color={{ good: t.green, warn: t.amber, bad: t.red }[o.tone]}
+                        name="images-outline"
+                        size={38}
+                        color="rgba(255,255,255,0.5)"
                       />
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.historyTitle} numberOfLines={1}>{h.title}</Text>
-                        <Text style={styles.historyMeta}>
-                          {h.group_name} · {sgDate(h.recorded_at)}
-                        </Text>
-                      </View>
-                    </Card>
-                  </FadeIn>
-                );
-              })
+                    </LinearGradient>
+                  )}
+                  <Text numberOfLines={2} style={s.tileCaption}>
+                    {post.caption ?? "A good time"}
+                  </Text>
+                </Touchable>
+              </View>
+            ))}
+            {!social.loading && !social.data?.posts.length && (
+              <View style={{ gap: 15, paddingVertical: 15 }}>
+                <Text style={s.body}>Your photos and memories live here.</Text>
+                <Button
+                  label="Share your first moment"
+                  onPress={() => router.push("/feed/new")}
+                />
+              </View>
             )}
           </View>
-        </View>
+        ) : (
+          <View style={{ gap: 12 }}>
+            {p.history.map((h) => (
+              <View key={`${h.id}-${h.recorded_at}`} style={s.history}>
+                <Ionicons
+                  name={
+                    h.outcome === "attended"
+                      ? "checkmark-circle-outline"
+                      : "calendar-outline"
+                  }
+                  size={24}
+                  color={t.violet}
+                />
+                <View style={{ flex: 1, gap: 3 }}>
+                  <Text style={s.name}>{h.title}</Text>
+                  <Text style={s.meta}>
+                    {h.group_name} · {sgDate(h.recorded_at)} ·{" "}
+                    {h.outcome.replace("_", " ")}
+                  </Text>
+                </View>
+              </View>
+            ))}
+            {!p.history.length && (
+              <Text style={s.body}>
+                Your activity history starts when you go to an event.
+              </Text>
+            )}
+          </View>
+        )}
+        {(suggestions.data ?? []).length > 0 && (
+          <View style={{ gap: 14 }}>
+            <View style={s.row}>
+              <Text style={s.section}>Find your kind of people</Text>
+              <Touchable onPress={() => router.push("/people")} style={s.icon}>
+                <Ionicons name="arrow-forward" size={22} color={t.violet} />
+              </Touchable>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 12 }}
+            >
+              {suggestions.data!.slice(0, 5).map((person) => (
+                <PersonCard key={person.id} person={person} onChange={reload} />
+              ))}
+            </ScrollView>
+          </View>
+        )}
       </ScrollView>
     </Screen>
   );
 }
-
-const useStylesSheet = makeStyles((t) => ({
-  hero: { alignItems: "center", paddingBottom: space.xl },
-  heroTop: { flexDirection: "row", alignSelf: "stretch", gap: space.sm,
-             paddingHorizontal: space.lg, paddingTop: space.md, marginBottom: space.sm },
-  settings: {
-    width: 38, height: 38, borderRadius: 19, backgroundColor: t.surface,
-    alignItems: "center", justifyContent: "center",
+const styles = makeStyles((t) => ({
+  content: {
+    padding: 20,
+    paddingBottom: 32,
+    gap: 22,
+    maxWidth: 700,
+    width: "100%",
+    alignSelf: "center",
   },
-  name: { ...type.display, color: t.text, marginTop: space.md },
-  sub: { ...type.small, color: t.dim, marginTop: 4 },
-  bio: { ...type.small, color: t.muted, marginTop: space.md, textAlign: "center",
-         paddingHorizontal: space.xxl, lineHeight: 20 },
-
-  meterHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  meterRow: { flexDirection: "row", alignItems: "baseline", gap: 6 },
-  score: { fontSize: 46, fontWeight: "800", color: t.text, letterSpacing: -1.5, lineHeight: 50 },
-  scoreMax: { ...type.small, color: t.dim },
-  barTrack: { height: 7, borderRadius: 999, backgroundColor: t.surfaceAlt, overflow: "hidden" },
-  barFill: { height: "100%", borderRadius: 999 },
-  blurb: { ...type.small, color: t.muted, lineHeight: 19 },
-
-  streak: {
-    flexDirection: "row", alignItems: "center", gap: 7,
-    backgroundColor: t.amberSoft, borderRadius: radius.pill,
-    paddingHorizontal: 11, paddingVertical: 7, alignSelf: "flex-start",
+  hero: {
+    borderRadius: 30,
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingBottom: 22,
   },
-  streakEmoji: { fontSize: 15 },
-  streakText: { ...type.smallMed, color: t.amber },
-  streakBest: { ...type.small, color: t.amber, opacity: 0.75 },
-
-  stats: { flexDirection: "row", alignItems: "center", marginTop: space.xs },
-  stat: { flex: 1, alignItems: "center", gap: 2 },
-  statValue: { ...type.title, color: t.text },
-  statLabel: { ...type.micro, color: t.dim },
-  statDivider: { width: StyleSheet.hairlineWidth, height: 26, backgroundColor: t.border },
-
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
-  quiet: { ...type.small, color: t.dim, lineHeight: 20 },
-  historyRow: { flexDirection: "row", alignItems: "center", gap: space.md, padding: space.md },
-  historyTitle: { ...type.small, color: t.text },
-  historyMeta: { ...type.micro, color: t.dim, marginTop: 2 },
+  heroTop: {
+    alignSelf: "stretch",
+    flexDirection: "row",
+    justifyContent: "space-between",
+    paddingTop: 14,
+  },
+  icon: {
+    height: 44,
+    width: 44,
+    borderRadius: 22,
+    backgroundColor: t.surface,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarRing: {
+    padding: 5,
+    borderRadius: 60,
+    borderWidth: 2,
+    borderColor: t.violet,
+  },
+  title: { ...type.display, color: t.text, fontSize: 29, textAlign: "center" },
+  body: { ...type.small, color: t.muted, lineHeight: 21 },
+  meta: { ...type.micro, color: t.muted, letterSpacing: 0 },
+  stats: {
+    flexDirection: "row",
+    alignSelf: "stretch",
+    paddingVertical: 10,
+    backgroundColor: t.surface,
+    borderRadius: 22,
+  },
+  stat: {
+    flex: 1,
+    minHeight: 52,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+  },
+  number: { ...type.title, color: t.text },
+  actions: {
+    flexDirection: "row",
+    gap: 12,
+    flexWrap: "wrap",
+    justifyContent: "center",
+  },
+  notice: {
+    flexDirection: "row",
+    gap: 12,
+    alignItems: "center",
+    padding: 18,
+    borderRadius: 24,
+    backgroundColor: t.violetSoft,
+  },
+  name: { ...type.bodyMed, color: t.text },
+  wrap: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
+  chip: {
+    backgroundColor: t.surface,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 22,
+  },
+  chipText: { ...type.small, color: t.muted },
+  tabs: { flexDirection: "row", borderBottomWidth: 1, borderColor: t.border },
+  tab: {
+    flex: 1,
+    flexDirection: "row",
+    gap: 8,
+    minHeight: 52,
+    alignItems: "center",
+    justifyContent: "center",
+    borderBottomWidth: 2,
+    borderBottomColor: "transparent",
+  },
+  tile: { width: "100%", gap: 8, marginBottom: 8 },
+  tileImage: {
+    width: "100%",
+    aspectRatio: 0.82,
+    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: t.surfaceAlt,
+  },
+  tileCaption: { ...type.smallMed, color: t.text },
+  history: {
+    padding: 16,
+    borderRadius: 22,
+    backgroundColor: t.surface,
+    flexDirection: "row",
+    gap: 12,
+    alignItems: "center",
+  },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  section: { ...type.title, color: t.text, fontSize: 20 },
 }));

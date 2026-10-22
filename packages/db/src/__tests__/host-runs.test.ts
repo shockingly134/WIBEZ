@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import postgres from "postgres";
 
 /**
- * Host run storage — migration 0016, TEAM-DECISION-TREES §6 and §7.
+ * Host run storage — migration 0017, TEAM-DECISION-TREES §6 and §7.
  *
  * The host is not built yet, so these are the guarantees its worker will lean
  * on: one trigger is one run, two workers never hold one run, a crashed worker's

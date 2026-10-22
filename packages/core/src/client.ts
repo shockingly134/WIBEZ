@@ -112,9 +112,14 @@ export type FeedPost = {
   group_name: string | null; venue_name: string | null; neighbourhood: string | null;
   like_count: number; comment_count: number; interest_count: number;
   liked_by_me: boolean;
+  viewer_joined?: boolean; viewer_host?: boolean;
   media: { url: string; width: number | null; height: number | null }[];
 };
 
+export type SocialPerson = {id:string;display_name:string;avatar_url:string|null;bio:string|null;neighbourhood:string|null;following:boolean;follows_you:boolean;shared_groups:number};
+export type Connection = {id:string;display_name:string;avatar_url:string|null;requester_id:string;recipient_id:string;status:"pending"|"accepted";incoming:boolean};
+export type Story = {id:string;author_id:string;display_name:string;avatar_url:string|null;image_url:string;caption:string;created_at:string;expires_at:string};
+export type SocialProfile = {post_count:number;followers:number;following_count:number;following:boolean;follows_you:boolean;posts:{id:string;caption:string|null;image_url:string|null;created_at:string}[]};
 export type MyProfile = {
   id: string; display_name: string; avatar_url: string | null; role: UserRole;
   bio: string | null; neighbourhood: string | null;
@@ -304,8 +309,20 @@ export function createClient(opts: ClientOptions) {
     unblock: (userId: string) => request<{ unblocked: string }>("DELETE", `/blocks/${userId}`),
     listBlocks: () => request<{ user_id: string; display_name: string }[]>("GET", "/blocks"),
 
+    connections: () => request<Connection[]>("GET","/social/connections"),
+    requestConnection: (id:string) => request<{requested:true}>("PUT",`/social/connections/${id}`),
+    acceptConnection: (id:string) => request<{accepted:true}>("POST",`/social/connections/${id}/accept`),
+    removeConnection: (id:string) => request<{removed:true}>("DELETE",`/social/connections/${id}`),
+    people: (mode: "suggested"|"followers"|"following"="suggested",q="") => request<SocialPerson[]>("GET",`/social/people?mode=${mode}&q=${encodeURIComponent(q)}`),
+    socialProfile: (id:string) => request<SocialProfile>("GET",`/social/profile/${id}`),
+    follow: (id:string) => request<{following:boolean}>("PUT",`/social/follow/${id}`),
+    unfollow: (id:string) => request<{following:boolean}>("DELETE",`/social/follow/${id}`),
+    stories: () => request<Story[]>("GET","/social/stories"),
+    createStory: (image_url:string,caption:string) => request<Story>("POST","/social/stories",{image_url,caption}),
+    deleteStory: (id:string) => request<{deleted:true}>("DELETE",`/social/stories/${id}`),
+    uploadPhoto: (mime:string,base64:string) => request<{url:string}>("POST","/social/images",{mime,base64}),
     // ── feed ──────────────────────────────────────────────────────────────
-    feed: (params: { kind?: "recap" | "open_event"; limit?: number; before?: string } = {}) => {
+    feed: (params: { kind?: "recap" | "open_event"; limit?: number; before?: string; before_id?: string; scope?: "explore" } = {}) => {
       const q = new URLSearchParams();
       for (const [k, v] of Object.entries(params)) {
         if (v !== undefined) q.set(k, String(v));

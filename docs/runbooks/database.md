@@ -32,9 +32,9 @@ Migrations 0001 onward are hand-written SQL, because triggers, functions and con
 4. Run `pnpm --filter @wibez/db db:generate` again: it must say **"No schema changes"**. If it emits SQL, the schema and snapshot disagree; fix that before merging.
 5. Prove it: a fresh database, then `pnpm db:migrate && pnpm db:verify`. If the migration backfills, also apply it on top of a seeded copy of the previous version.
 
-Do not use `drizzle-kit generate --custom` for this. It copies the previous snapshot, which is how 0012–0014 drifted; 0015 repaired that.
+Do not use `drizzle-kit generate --custom` for this. It copies the previous snapshot, which is how 0012–0015 drifted; the 0016 snapshot repaired that.
 
-Migrations run in one transaction. A migration that cannot apply to existing data must not discard records to make itself fit. Add the constraint `NOT VALID`, validate it only when the data is clean (0015 shows the pattern), and let `db:verify` report what is still unvalidated.
+Migrations run in one transaction. A migration that cannot apply to existing data must not discard records to make itself fit. Add the constraint `NOT VALID`, validate it only when the data is clean (0016 shows the pattern), and let `db:verify` report what is still unvalidated.
 
 ## Verify
 
@@ -84,7 +84,7 @@ Then compare row counts for the tables you care about against the source, and re
 | Symptom | Likely cause | Do |
 |---|---|---|
 | `db:verify` says a trigger is disabled | Someone ran `ALTER TABLE … DISABLE TRIGGER` as the owner | Re-enable it; find who connected as the owner. The app role cannot do this. |
-| Migration 0015 warned a constraint was left `NOT VALID` | Historical rows link money to the wrong plan | List them with the constraint's join; correct them through a new revision, never by deleting money rows; then `ALTER TABLE … VALIDATE CONSTRAINT …`. |
+| Migration 0016 warned a constraint was left `NOT VALID` | Historical rows link money to the wrong plan | List them with the constraint's join; correct them through a new revision, never by deleting money rows; then `ALTER TABLE … VALIDATE CONSTRAINT …`. |
 | API returns 409 `stale_plan_version` often | Two people editing one plan | Expected behaviour; the client reloads. If it happens without concurrent edits, check that the client sends the version it last read. |
 | A host run is stuck `running` | Worker crashed | Nothing: the lease expires and `claim_host_run()` reclaims it until `max_attempts`, then marks it `failed`. |
 | `db:generate` emits SQL nobody wrote | Schema and snapshot disagree | Fix as in step 4 of Migrations before anything else merges. |

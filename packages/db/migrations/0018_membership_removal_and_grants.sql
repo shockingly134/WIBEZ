@@ -1,4 +1,4 @@
--- 0017_membership_removal_and_grants.sql
+-- 0018_membership_removal_and_grants.sql
 --
 -- 1. Removal is not leaving (ADR06).
 --

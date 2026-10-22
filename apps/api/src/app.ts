@@ -10,6 +10,7 @@ import { requestRoutes } from "./routes/requests";
 import { adminRoutes } from "./routes/admin";
 import { safetyRoutes } from "./routes/safety";
 import { profileRoutes } from "./routes/profile";
+import { socialRoutes, socialImageRoutes } from "./routes/social";
 import { feedRoutes } from "./routes/feed";
 import { chatRoutes } from "./routes/chat";
 import { searchRoutes } from "./routes/search";
@@ -48,6 +49,7 @@ export function createApp() {
   app.get("/health", (c) =>
     c.json({ data: { status: "ok", timestamp: new Date().toISOString() } }));
 
+  app.route("/", socialImageRoutes);
   app.route("/auth", authRoutes);
   app.route("/groups", groupRoutes);
   app.route("/invites", inviteRoutes);
@@ -55,6 +57,7 @@ export function createApp() {
   app.route("/", safetyRoutes);
   app.route("/", profileRoutes);
   app.route("/", feedRoutes);
+  app.route("/", socialRoutes);
   app.route("/", chatRoutes);
   app.route("/", searchRoutes);
   app.route("/", matchingRoutes);
@@ -74,7 +77,7 @@ export function createApp() {
      */
     const code = (err as { code?: string })?.code;
     if (code === "P0014") return fail(c, new HttpError(403, "group_archived", "This group is archived and read-only"));
-    // Plan identity and money association — migration 0015.
+    // Plan identity and money association — migration 0016.
     if (code === "P0015") return fail(c, new HttpError(409, "stale_plan_version", "This plan has changed since you loaded it. Reload it and try again."));
     if (code === "P0016") return fail(c, new HttpError(403, "not_a_member", "Only members of the group can vote on its plans"));
     if (code === "P0017") return fail(c, new HttpError(400, "organiser_not_member", "A plan's organiser has to be a current member of the group"));

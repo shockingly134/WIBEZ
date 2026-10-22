@@ -222,6 +222,27 @@ profileRoutes.get("/me/export", async (c) => {
     SELECT u.display_name AS blocked, b.created_at FROM blocks b
     JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id = ${me}`;
 
+  // Social: the other person by name and which way the relationship runs, as
+  // with settlements. Photos are included whole, because the public image route
+  // only serves photos attached to something public.
+  const follows = await sql`
+    SELECT CASE WHEN f.follower_id = ${me} THEN 'following' ELSE 'follower' END AS direction,
+           other.display_name AS person, f.created_at
+    FROM user_follows f
+    JOIN users other ON other.id = CASE WHEN f.follower_id = ${me} THEN f.followed_id ELSE f.follower_id END
+    WHERE f.follower_id = ${me} OR f.followed_id = ${me} ORDER BY f.created_at`;
+  const connections = await sql`
+    SELECT CASE WHEN c.requester_id = ${me} THEN 'sent' ELSE 'received' END AS direction,
+           other.display_name AS person, c.status, c.created_at
+    FROM user_connections c
+    JOIN users other ON other.id = CASE WHEN c.requester_id = ${me} THEN c.recipient_id ELSE c.requester_id END
+    WHERE c.requester_id = ${me} OR c.recipient_id = ${me} ORDER BY c.created_at`;
+  const stories = await sql`
+    SELECT id, image_url, caption, created_at, expires_at, deleted_at
+    FROM user_stories WHERE author_id = ${me} ORDER BY created_at`;
+  const photos = await sql`
+    SELECT id, mime, base64, created_at FROM social_images WHERE owner_id = ${me} ORDER BY created_at`;
+
   return ok(c, {
     exported_at: new Date().toISOString(),
     format: "wibez-export/2",
@@ -232,6 +253,7 @@ profileRoutes.get("/me/export", async (c) => {
     plans, votes, nudges, attendance,
     payments, expenses, expense_shares, settlements,
     posts, comments, likes, event_interests,
+    follows, connections, stories, photos,
     reports_filed, blocks,
     retained_after_deletion: RETAINED_AFTER_DELETION,
   });
@@ -379,6 +401,10 @@ profileRoutes.delete("/me", async (c) => {
     await tx`UPDATE group_members SET left_at = NOW()
              WHERE user_id = ${actor.id} AND left_at IS NULL`;
     await tx`DELETE FROM match_pool WHERE user_id = ${actor.id}`;
+    await tx`UPDATE user_stories SET deleted_at=NOW() WHERE author_id=${actor.id} AND deleted_at IS NULL`;
+    await tx`DELETE FROM social_images WHERE owner_id=${actor.id}`;
+    await tx`DELETE FROM user_follows WHERE follower_id=${actor.id} OR followed_id=${actor.id}`;
+    await tx`DELETE FROM user_connections WHERE requester_id=${actor.id} OR recipient_id=${actor.id}`;
   });
 
   return ok(c, { deleted: true, attendance_retained: true });

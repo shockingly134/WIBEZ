@@ -104,6 +104,8 @@ safetyRoutes.post("/blocks", async (c) => {
   await sql`
     INSERT INTO blocks (blocker_id, blocked_id) VALUES (${actor.id}, ${parsed.data.user_id})
     ON CONFLICT DO NOTHING`;
+  await sql`DELETE FROM user_follows WHERE (follower_id=${actor.id} AND followed_id=${parsed.data.user_id}) OR (follower_id=${parsed.data.user_id} AND followed_id=${actor.id})`;
+  await sql`DELETE FROM user_connections WHERE (requester_id=${actor.id} AND recipient_id=${parsed.data.user_id}) OR (requester_id=${parsed.data.user_id} AND recipient_id=${actor.id})`;
   return ok(c, { blocked: parsed.data.user_id }, 201);
 });
 

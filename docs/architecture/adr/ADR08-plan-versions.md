@@ -1,6 +1,6 @@
 # ADR08 — Plan identity, versions, material edits and concurrency
 
-**Status:** proposed. Implemented in migration 0015; awaiting Naresh (API) and Shan (labels) review.
+**Status:** proposed. Implemented in migration 0016; awaiting Naresh (API) and Shan (labels) review.
 **Owner:** Goks. **Consulted:** Naresh, Shan, Satwik.
 **Stories:** MULTIPLE-PLANS cases 1–8; TEAM-DECISION-TREES §8; Q16, Q20, Q21.
 
@@ -29,7 +29,7 @@ A group's single chat can hold several plans at once. What is a plan, which edit
 
 - Clients that ignore `version` keep working, but get no stale-write protection. The mobile edit and vote screens should start sending `expected_version` / `plan_version` (Shan / Naresh).
 - `PATCH` no longer trims window preferences after a time change, because those votes are superseded. The old test was replaced with the approved behaviour.
-- An AI update run records the version it read; publishing to a changed plan marks the run `stale` (migration 0016).
+- An AI update run records the version it read; publishing to a changed plan marks the run `stale` (migration 0017).
 
 ## Still open, deliberately not decided here
 

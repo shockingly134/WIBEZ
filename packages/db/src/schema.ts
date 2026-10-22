@@ -91,7 +91,7 @@ export const reportStatusEnum = pgEnum("report_status", [
   "open", "investigating", "resolved", "dismissed",
 ]);
 
-/** A host run's life — migration 0016. Everything after `running` is terminal. */
+/** A host run's life — migration 0017. Everything after `running` is terminal. */
 export const hostRunStatusEnum = pgEnum("host_run_status", [
   "queued", "running", "clarifying", "succeeded", "failed", "stale", "cancelled",
 ]);
@@ -332,7 +332,7 @@ export const activityRequests = pgTable("activity_requests", {
   /** Who finalises this plan. Starts as the creator and transfers independently
    *  of group ownership; the database fills it and requires an active member. */
   organiser_id:          uuid("organiser_id").notNull().references(() => users.id),
-  /** Material version — see migration 0015. The database bumps it; a caller
+  /** Material version — see migration 0016. The database bumps it; a caller
    *  that writes it is asserting the version it read, not choosing a new one. */
   version:               integer("version").notNull().default(1),
   /** One create intent is one plan, however many times the client retries. */
@@ -763,7 +763,7 @@ export const hostActions = pgTable("host_actions", {
   id:            uuid("id").primaryKey().defaultRandom(),
   group_id:      uuid("group_id").notNull().references(() => groups.id, { onDelete: "cascade" }),
   request_id:    uuid("request_id").references(() => activityRequests.id, { onDelete: "set null" }),
-  /** The run this action belongs to. Null for actions logged before 0016. */
+  /** The run this action belongs to. Null for actions logged before 0017. */
   run_id:        uuid("run_id").references(() => hostRuns.id, { onDelete: "set null" }),
   tool:          varchar("tool", { length: 50 }).notNull(),
   input:         jsonb("input").notNull().default({}),
@@ -783,7 +783,7 @@ export const hostActions = pgTable("host_actions", {
  * `idempotency_key` is the trigger's stable identity, so a retried trigger finds
  * the run it already made. Workers claim runs with a lease; an expired lease is
  * reclaimed until `max_attempts`, then the run fails. `claim_host_run()` and
- * `finish_host_run()` in migration 0016 are the only intended writers of
+ * `finish_host_run()` in migration 0017 are the only intended writers of
  * `status`, and finishing re-checks membership and the plan version.
  */
 export const hostRuns = pgTable("host_runs", {
@@ -936,3 +936,30 @@ export const loginAttempts = pgTable("login_attempts", {
   email_idx: index("login_attempts_email_idx").on(t.email, t.created_at),
   ip_idx: index("login_attempts_ip_idx").on(t.request_ip, t.created_at),
 }));
+
+// Social discovery. Follows are directional; mutual follows are displayed as friends.
+export const userFollows = pgTable("user_follows", {
+  followerId: uuid("follower_id").notNull().references(() => users.id, {onDelete:"cascade"}),
+  followedId: uuid("followed_id").notNull().references(() => users.id, {onDelete:"cascade"}),
+  createdAt: timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
+}, t => ({pk:primaryKey({columns:[t.followerId,t.followedId]}),followedIdx:index("user_follows_followed_idx").on(t.followedId)}));
+export const socialImages = pgTable("social_images", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ownerId: uuid("owner_id").notNull().references(() => users.id,{onDelete:"cascade"}),
+  mime: text("mime").notNull(), base64:text("base64").notNull(),
+  createdAt: timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
+});
+export const userStories = pgTable("user_stories", {
+  id:uuid("id").primaryKey().defaultRandom(),
+  authorId:uuid("author_id").notNull().references(() => users.id,{onDelete:"cascade"}),
+  imageUrl:text("image_url").notNull(),caption:text("caption").notNull().default(""),
+  createdAt:timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
+  expiresAt:timestamp("expires_at",{withTimezone:true}).notNull().default(sql`now() + interval '24 hours'`),
+  deletedAt:timestamp("deleted_at",{withTimezone:true}),
+});
+export const userConnections = pgTable("user_connections",{
+  requesterId:uuid("requester_id").notNull().references(()=>users.id,{onDelete:"cascade"}),
+  recipientId:uuid("recipient_id").notNull().references(()=>users.id,{onDelete:"cascade"}),
+  status:text("status").notNull().default("pending"),
+  createdAt:timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
+},t=>({pk:primaryKey({columns:[t.requesterId,t.recipientId]})}));

@@ -251,7 +251,7 @@ requestRoutes.patch("/requests/:id", async (c) => {
   /**
    * A change to the time, price, place, activity or booking need is material:
    * the database bumps the plan's version and supersedes every vote cast on
-   * the old one (migration 0015), so nobody is counted in for an evening they
+   * the old one (migration 0016), so nobody is counted in for an evening they
    * did not see. That is also why window preferences never need trimming here.
    */
   await sql`

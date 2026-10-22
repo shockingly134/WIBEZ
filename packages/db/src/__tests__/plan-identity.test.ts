@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import postgres from "postgres";
 
 /**
- * Plan identity — migration 0015, ADR08.
+ * Plan identity — migration 0016, ADR08.
  *
  * Several plans share one group chat, so each one has to carry its own
  * organiser, its own material version and votes that are about that version
