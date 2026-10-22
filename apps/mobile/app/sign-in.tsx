@@ -23,7 +23,7 @@ export default function SignInScreen() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [devUsers, setDevUsers] = useState<{ id: string; display_name: string; role: string }[]>([]);
+  const [devUsers, setDevUsers] = useState<{ id: string; display_name: string; role: string; local_admin: boolean }[]>([]);
   useEffect(() => {
     if (DEV_AUTH_ENABLED) void api.devUsers().then(setDevUsers).catch(() => undefined);
   }, []);
@@ -35,7 +35,9 @@ export default function SignInScreen() {
     if (busy) return;
     setBusy(true); setError(null); setMessage(null);
     try { await action(); }
-    catch (e) { setError(e instanceof Error ? e.message : "Could not complete this step. Try again."); }
+    catch (e) { setError(DEV_AUTH_ENABLED && e instanceof TypeError
+      ? "Cannot reach the local API. Run ./dev from the WIBEZ folder, wait for WIBEZ ready, then try again."
+      : e instanceof Error ? e.message : "Could not complete this step. Try again."); }
     finally { setBusy(false); }
   }
   async function finish(token: string) {
@@ -68,6 +70,17 @@ export default function SignInScreen() {
           : step === "sent" ? `Open the verification link sent to ${email.trim()}. Finish in your browser, then sign in here.`
           : purpose === "recovery" ? "Verify your email in the browser to reset your password."
           : "Verify your email in the browser, then choose your name and password."}</Text>
+        {step === "login" && DEV_AUTH_ENABLED && devUsers.some(u => u.local_admin) && (
+          <Card tone="amber">
+            <Text style={styles.sub}>Local testing · open the app without an email verification step.</Text>
+            <Button label="Continue as local test admin" disabled={busy}
+              onPress={() => void run(async () => {
+                const admin = devUsers.find(u => u.local_admin)!;
+                await setDevUser(admin.id);
+                router.replace(destination as Href);
+              })} />
+          </Card>
+        )}
         {(step === "login" || step === "email") && <>
           <Text style={styles.label}>Email</Text>
           <TextInput accessibilityLabel="Email" style={styles.input} value={email} onChangeText={setEmail}

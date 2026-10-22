@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createClient, devAuthAllowed, type WibezClient } from "@wibez/core";
+import { readStoredSession, writeStoredSession, clearStoredSession } from "./session-storage";
 
 const BASE_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:3001";
 
@@ -17,7 +18,6 @@ export const DEV_AUTH_ENABLED = devAuthAllowed({
 });
 
 const DEV_USER_KEY = "wibez.dev_user_id";
-const SESSION_KEY = "wibez.session_token";
 
 let devUserId: string | null = process.env.EXPO_PUBLIC_DEV_USER_ID ?? null;
 let firebaseToken: string | null = null;
@@ -26,7 +26,7 @@ let sessionTokenValue: string | null = null;
 export async function loadSession(): Promise<void> {
   // The real session first: an email-OTP token outranks the dev switcher, so a
   // signed-in build behaves like production even with the flag left on.
-  sessionTokenValue = await AsyncStorage.getItem(SESSION_KEY).catch(() => null);
+  sessionTokenValue = await readStoredSession().catch(() => null);
 
   if (!DEV_AUTH_ENABLED) return;
   const stored = await AsyncStorage.getItem(DEV_USER_KEY).catch(() => null);
@@ -35,9 +35,9 @@ export async function loadSession(): Promise<void> {
 
 /** Stored after a code is verified, and cleared on sign-out. */
 export async function setSessionToken(token: string | null): Promise<void> {
+  if (token) await writeStoredSession(token);
+  else await clearStoredSession();
   sessionTokenValue = token;
-  if (token) await AsyncStorage.setItem(SESSION_KEY, token);
-  else await AsyncStorage.removeItem(SESSION_KEY);
   announce();
 }
 
@@ -78,7 +78,7 @@ export async function setDevUser(id: string | null): Promise<void> {
    */
   if (id && sessionTokenValue) {
     sessionTokenValue = null;
-    await AsyncStorage.removeItem(SESSION_KEY).catch(() => {});
+    await clearStoredSession().catch(() => {});
   }
   announce();
 }
@@ -112,7 +112,7 @@ export const api: WibezClient = createClient({
     // produced "No account for this identity" on every screen with a Try again
     // button that could never work, and no road back to sign-in.
     devUserId = null;
-    void AsyncStorage.removeItem(SESSION_KEY).catch(() => {});
+    void clearStoredSession().catch(() => {});
     void AsyncStorage.removeItem(DEV_USER_KEY).catch(() => {});
     announce();
   },
@@ -123,7 +123,10 @@ export const isSignedIn = () =>
 
 /** Signs out here and revokes the token server-side — a deleted token is not enough. */
 export async function signOut(): Promise<void> {
+  const removePush = import("./push-notifications").then(module => module.removePushRegistration()).catch(() => {});
+  await Promise.race([removePush, new Promise<void>(resolve => setTimeout(resolve, 3000))]);
   if (sessionTokenValue) await api.logout().catch(() => {});
+  firebaseToken = null;
   await setSessionToken(null);
   await setDevUser(null);
 }

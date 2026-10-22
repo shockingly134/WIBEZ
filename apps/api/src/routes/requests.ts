@@ -46,6 +46,13 @@ async function loadRequest(id: string) {
   return row;
 }
 
+/** A plan has an organiser independent of the group's owner. */
+async function requireOrganiser(request: Record<string, unknown>, actor: { id: string; role: string }) {
+  await requireMember(request.group_id as string, actor as Parameters<typeof requireMember>[1]);
+  if ((request.organiser_id ?? request.created_by) !== actor.id)
+    throw forbidden("plan_organiser_required", "Only this plan's organiser can change or finalise it");
+}
+
 /** Statuses where the group can still change its mind about who is coming. */
 const VOTABLE = new Set(["draft", "voting", "queued", "info_needed"]);
 
@@ -205,7 +212,7 @@ const EDITABLE = new Set(["draft", "voting"]);
 requestRoutes.patch("/requests/:id", async (c) => {
   const actor = c.get("actor");
   const req = await loadRequest(c.req.param("id"));
-  await requireMember(req.group_id as string, actor);
+  await requireOrganiser(req, actor);
 
   if (!EDITABLE.has(req.status as string)) {
     throw conflict(
@@ -316,7 +323,7 @@ requestRoutes.post("/requests/:id/votes", castVote);
 requestRoutes.post("/requests/:id/submit", async (c) => {
   const actor = c.get("actor");
   const req = await loadRequest(c.req.param("id"));
-  await requireMember(req.group_id as string, actor);
+  await requireOrganiser(req, actor);
 
   await syncHeadcount(req.id as string);
   await assertFirstMeetIsSafe(req.group_id as string, await loadRequest(req.id as string));
@@ -345,70 +352,52 @@ requestRoutes.post("/requests/:id/submit", async (c) => {
   return ok(c, { request: row, priority });
 });
 
-/**
- * Just decide it.
- *
- * The plans that actually happen skip negotiation: one person decides and the
- * plan exists, whether or not everyone weighed in. A group chat is structurally
- * bad at reaching a decision, and WIBEZ's own vote gate — half the group must
- * opt in before anything queues — is the same trap with a progress bar on it.
- *
- * So the group's owner or an admin can set it. Everyone active is counted in
- * unless they had already said otherwise, and it goes straight to the queue.
- * Opting out afterwards is one tap and is the honest place for that decision:
- * people drop out of plans they can see, not plans they were asked to imagine.
- */
+/** Finalisation never creates votes or treats silence as consent. */
 requestRoutes.post("/requests/:id/decide", async (c) => {
   const actor = c.get("actor");
   const req = await loadRequest(c.req.param("id"));
-  const role = await membershipOf(req.group_id as string, actor.id);
-  if (role !== "owner" && role !== "admin") {
-    throw forbidden(
-      "group_admin_required",
-      "Only the group's owner or an admin can decide for everyone",
-    );
-  }
-  if (!["draft", "voting"].includes(req.status as string)) {
-    throw badRequest("already_decided", `This request is already ${req.status}`);
-  }
-
-  const members = await sql`
-    SELECT user_id FROM group_members
-    WHERE group_id = ${req.group_id} AND left_at IS NULL`;
-
-  // Everyone who has not actively said no is in. An existing 'out' is respected:
-  // deciding for the group is not the same as overruling someone.
-  await sql`
-    INSERT INTO request_votes (request_id, user_id, vote, window_prefs)
-    SELECT ${req.id}::uuid, m.user_id, 'in', '[0]'::jsonb
-    FROM unnest(${members.map((m) => m.user_id as string)}::uuid[]) AS m(user_id)
-    ON CONFLICT (request_id, user_id) DO NOTHING`;
-
+  await requireOrganiser(req, actor);
+  const parsed = z.object({ window_index: z.number().int().nonnegative().default(0) }).strict().safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) throw badRequest("invalid_window", "Choose a plan time option");
   await syncHeadcount(req.id as string);
-  await sql`
-    UPDATE activity_requests
-    SET decided_by = ${actor.id}, decided_at = NOW(),
-        headcount_requested = greatest(headcount_requested, headcount_confirmed)
-    WHERE id = ${req.id}`;
-
   await assertFirstMeetIsSafe(req.group_id as string, await loadRequest(req.id as string));
-
   const priority = await recomputePriority(req.id as string);
-
-  // Deciding bypasses the vote gate. It does not bypass the honest refusals:
-  // too_late, an unresolved report and an expired quote are still the console's
-  // call, and self_serve still means the queue never sees it.
   const rule = priority?.override?.rule;
-  if (rule && rule !== "insufficient_commitment" && rule !== "self_serve") {
-    throw forbidden(`request_${rule}`, priority!.override!.reason);
-  }
+  if (rule && rule !== "insufficient_commitment" && rule !== "self_serve") throw forbidden(`request_${rule}`, priority!.override!.reason);
+  try {
+    const row = await sql.begin(async tx => {
+      const [current] = await tx`SELECT * FROM activity_requests WHERE id=${req.id}::uuid FOR UPDATE`;
+      if (!current || !["draft", "voting"].includes(current.status as string)) throw conflict("already_decided", "This plan has already been finalised");
+      if ((current.organiser_id ?? current.created_by) !== actor.id) throw forbidden("plan_organiser_required", "Plan organiser has changed. Refresh and try again");
+      const windows = current.preferred_windows as unknown[];
+      if (!windows[parsed.data.window_index]) throw badRequest("invalid_window", "Choose one of this plan's time options");
+      const [count] = await tx`SELECT count(*)::int AS n FROM request_votes v JOIN group_members m ON m.group_id=${req.group_id} AND m.user_id=v.user_id AND m.left_at IS NULL WHERE v.request_id=${req.id} AND v.vote='in'`;
+      if (!count?.n) throw badRequest("no_attendees", "At least one member must explicitly vote yes before finalising");
+      await tx`UPDATE activity_requests SET decided_by=${actor.id},decided_at=now(),headcount_confirmed=${count.n},preferred_windows=${JSON.stringify([windows[parsed.data.window_index]])}::jsonb WHERE id=${req.id}`;
+      const [updated] = await tx`SELECT * FROM transition_request(${req.id}::uuid,${rule === "self_serve" ? "self_serve" : "queued"}::request_status,${actor.id}::uuid,NULL)`;
+      return updated;
+    });
+    return ok(c, { request: row, decided_by: actor.id });
+  } catch (e) { throw toQueueError(e); }
+});
 
-  const target = rule === "self_serve" ? "self_serve" : "queued";
-  const row = req.status === target
-    ? await loadRequest(req.id as string)
-    : await transitionRequest(req.id as string, target, { actorId: actor.id });
-
-  return ok(c, { request: row, decided_by: actor.id });
+requestRoutes.post("/requests/:id/organiser", async (c) => {
+  const actor = c.get("actor");
+  const req = await loadRequest(c.req.param("id"));
+  await requireGroupWritable(req.group_id as string, actor);
+  await requireOrganiser(req, actor);
+  const parsed = z.object({ user_id: z.string().uuid() }).strict().safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) throw badRequest("invalid_organiser", "Choose a group member");
+  await sql.begin(async tx => {
+    const [current] = await tx`SELECT coalesce(organiser_id,created_by) AS organiser FROM activity_requests WHERE id=${req.id} FOR UPDATE`;
+    if (current?.organiser !== actor.id) throw conflict("organiser_changed", "The plan organiser has changed");
+    const [member] = await tx`SELECT user_id FROM group_members WHERE group_id=${req.group_id} AND user_id=${parsed.data.user_id} AND left_at IS NULL FOR UPDATE`;
+    if (!member) throw badRequest("member_required", "Choose an active member of this group");
+    if (parsed.data.user_id === actor.id) return;
+    await tx`INSERT INTO plan_organiser_transfers(request_id,actor_id,previous_id,next_id) VALUES(${req.id},${actor.id},${actor.id},${parsed.data.user_id})`;
+    await tx`UPDATE activity_requests SET organiser_id=${parsed.data.user_id},updated_at=now() WHERE id=${req.id}`;
+  });
+  return ok(c, await loadRequest(req.id as string));
 });
 
 /**

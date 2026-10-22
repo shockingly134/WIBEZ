@@ -11,6 +11,7 @@ web-build/
 
 # Turbo
 .turbo/
+.local/
 
 # Environment
 .env
@@ -36,3 +37,6 @@ apps/mobile/dist/
 *.mobileprovision
 *.orig.*
 .claude/launch.json
+
+# Separate production verification output; development keeps its own .next.
+**/.next-production/

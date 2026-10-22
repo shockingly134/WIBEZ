@@ -3,7 +3,7 @@
     "name": "WIBEZ",
     "slug": "wibez",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "scheme": "wibez",
@@ -18,7 +18,7 @@
       }
     },
     "ios": {
-      "supportsTablet": false,
+      "supportsTablet": true,
       "bundleIdentifier": "com.wibez.app",
       "icon": {
         "light": "./assets/icon.png",
@@ -34,7 +34,7 @@
     },
     "web": {
       "bundler": "metro",
-      "output": "static",
+      "output": "single",
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
@@ -45,7 +45,22 @@
         {
           "photosPermission": "Choose photos to share in Wibez posts and stories.",
           "cameraPermission": false,
-          "microphonePermission": false
+          "microphonePermission": "Allow WIBEZ to transcribe your voice into a draft message."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#4CC2FF",
+          "defaultChannel": "wibez"
+        }
+      ],
+      "expo-secure-store",
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Allow WIBEZ to transcribe your voice into a draft message.",
+          "speechRecognitionPermission": "Allow your speech service to transcribe audio. It may process audio online."
         }
       ]
     ],

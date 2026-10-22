@@ -5,7 +5,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useState } from "react";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
-import { REQUEST_STATUS_COPY, money, sgDate } from "@/lib/format";
+import { REQUEST_STATUS_COPY, money, sgTime as sgDate } from "@/lib/format";
 import {
   Avatar, Button, Card, ErrorNotice, Loading, Pill, Screen, SectionLabel, Touchable,
 } from "@/components/ui";
@@ -33,8 +33,10 @@ export default function RequestScreen() {
   const pending = useApi(() => api.pendingVoters(id!), [id]);
   const [nudged, setNudged] = useState<Set<string>>(new Set());
   const me = useApi(() => api.me(), []);
-  const group = useApi(
-    () => data ? api.getGroup(data.group_id) : Promise.resolve(null), [data?.group_id]);
+  const members = useApi(() => data ? api.listMembers(data.group_id) : Promise.resolve([]), [data?.group_id]);
+  const [selectedWindow, setSelectedWindow] = useState(0);
+  const [handover, setHandover] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
 
   if (loading && !data) return <Screen><Loading /></Screen>;
   if (error) return <Screen><ErrorNotice message={error} onRetry={reload} /></Screen>;
@@ -62,37 +64,19 @@ export default function RequestScreen() {
     }
   }
 
-  async function send() {
-    try {
-      const res = await api.submitRequest(id!);
-      await reload();
-      if (res.request.status === "self_serve") {
-        Alert.alert("All yours",
-          "Nothing to book here — settle a time between you and go. This one stays free.");
-      } else if (res.request.status === "voting") {
-        Alert.alert("Not enough of you yet",
-          "Fewer than half the group has said they're in. Chase them and try again.");
-      }
-    } catch (e) {
-      // The honest refusals — too_late and an unresolved report — arrive here.
-      Alert.alert("Not this one", e instanceof Error ? e.message : "Try again");
-    }
-  }
-
-  const canDecide = group.data?.my_role === "owner" || group.data?.my_role === "admin";
+  const canDecide = (r.organiser_id ?? r.created_by) === me.data?.id;
   const waitingOnOthers = (pending.data ?? []).filter((p) => p.user_id !== me.data?.id);
 
   async function decide() {
     Alert.alert(
-      "Set it for everyone?",
-      "Everyone who hasn't said no is counted in, and it goes straight in the queue. "
-        + "Anyone can still drop out.",
+      "Finalise this plan?",
+      "Only people who explicitly voted yes count as attendees. This confirms your selected time.",
       [
         { text: "Not yet", style: "cancel" },
         {
-          text: "Set it", onPress: async () => {
+          text: "Finalise", onPress: async () => {
             try {
-              await api.decideRequest(id!);
+              await api.decideRequest(id!, selectedWindow);
               await reload();
               await pending.reload();
             } catch (e) {
@@ -300,7 +284,7 @@ export default function RequestScreen() {
             ))}
             {canDecide && (
               <Text style={styles.decideHint}>
-                Or stop waiting — set it for everyone below.
+                Only explicit yes votes count. You can finalise after choosing a time below.
               </Text>
             )}
           </Card>
@@ -310,10 +294,11 @@ export default function RequestScreen() {
           <Card style={{ gap: space.sm }}>
             <SectionLabel>When</SectionLabel>
             {r.preferred_windows.map((w, i) => (
-              <View key={i} style={styles.window}>
+              <Touchable key={i} accessibilityLabel={`Choose ${sgDate(w.start)}`} selected={selectedWindow === i} disabled={!canSubmit || !canDecide} onPress={() => setSelectedWindow(i)} style={[styles.window, selectedWindow === i && { backgroundColor: t.blueSoft }]}>
                 <Text style={styles.windowRank}>{i + 1}</Text>
-                <Text style={styles.windowText}>{sgDate(w.start)}</Text>
-              </View>
+                <Text style={styles.windowText}>{sgDate(w.start)} – {sgDate(w.end)}</Text>
+                {canSubmit && canDecide && <Ionicons name={selectedWindow === i ? "radio-button-on" : "radio-button-off"} size={22} color={t.blue} />}
+              </Touchable>
             ))}
           </Card>
         )}
@@ -326,15 +311,17 @@ export default function RequestScreen() {
               icon={<Ionicons name="repeat" size={17} color={t.onBrand} />}
             />
           )}
-          {canSubmit && <Button label="Send it" onPress={send} />}
+
           {canSubmit && canDecide && (
             <Button
-              label="Just set it for everyone"
+              label="Finalise with yes voters"
               variant="secondary"
               onPress={decide}
               icon={<Ionicons name="flash" size={16} color={t.text} />}
             />
           )}
+          {canDecide && <Button label="Transfer plan organiser" variant="secondary" disabled={actionBusy} onPress={() => setHandover(!handover)} />}
+          {canDecide && handover && <Card style={{ gap: 12 }}><Text style={{ color: t.muted }}>Choose the member who will manage this plan. Group ownership stays as it is.</Text>{(members.data ?? []).filter(member => member.user_id !== me.data?.id).map(member => <Button key={member.user_id} label={member.display_name} variant="secondary" disabled={actionBusy} onPress={async () => { setActionBusy(true); try { await api.transferPlanOrganiser(id!, member.user_id); setHandover(false); await reload(); } catch (e) { Alert.alert("Could not transfer", e instanceof Error ? e.message : "Try again"); } finally { setActionBusy(false); } }} />)}</Card>}
           <Button label="Back to the group" variant="ghost"
                   onPress={() => router.push(`/groups/${r.group_id}`)} />
         </View>
@@ -382,7 +369,7 @@ const useStylesSheet = makeStyles((t) => ({
     backgroundColor: t.brandSoft, borderRadius: radius.pill,
     paddingHorizontal: 10, paddingVertical: 5,
   },
-  nudgeText: { ...type.micro, color: t.brand },
+  nudgeText: { ...type.micro, color: t.brandText },
   decideHint: { ...type.micro, color: t.dim, letterSpacing: 0, lineHeight: 16 },
 
   voteRow: { flexDirection: "row", gap: space.sm, marginTop: space.xs },
@@ -393,7 +380,7 @@ const useStylesSheet = makeStyles((t) => ({
   voteText: { ...type.smallMed, color: t.text },
 
   window: { flexDirection: "row", alignItems: "center", gap: space.md },
-  windowRank: { ...type.micro, color: t.brand, width: 14 },
+  windowRank: { ...type.micro, color: t.brandText, width: 14 },
   windowText: { ...type.small, color: t.text },
 
   declineLabel: { ...type.micro, color: t.red },

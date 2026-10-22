@@ -2,6 +2,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import { cert, getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getCookie } from "hono/cookie";
+import { LOCAL_ADMIN_UID } from "@wibez/core";
 import { sql } from "../db";
 import { env, devAuthAllowed, firebaseConfigured } from "../env";
 import { forbidden, unauthorized } from "../http";
@@ -94,6 +95,8 @@ export const requireAuth: MiddlewareHandler = async (c, next) => {
   }
 
   if (!row) throw unauthorized("No account for this identity");
+  if (row.firebase_uid === LOCAL_ADMIN_UID && !devAuthAllowed())
+    throw unauthorized("Local test accounts are disabled");
 
   c.set("actor", row as unknown as Actor);
   await next();

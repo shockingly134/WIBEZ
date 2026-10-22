@@ -102,6 +102,7 @@ export const users = pgTable("users", {
   firebase_uid: varchar("firebase_uid", { length: 128 }),
   phone:        varchar("phone", { length: 20 }),
   email:        varchar("email", { length: 320 }),
+  email_verified_at: timestamp("email_verified_at", { withTimezone: true }),
   display_name: varchar("display_name", { length: 60 }).notNull(),
   avatar_url:   text("avatar_url"),
   dob:          date("dob"),
@@ -291,6 +292,7 @@ export const activityRequests = pgTable("activity_requests", {
   id:                    uuid("id").primaryKey().defaultRandom(),
   group_id:              uuid("group_id").notNull().references(() => groups.id, { onDelete: "cascade" }),
   created_by:            uuid("created_by").notNull().references(() => users.id),
+  organiser_id:          uuid("organiser_id").references(() => users.id),
   source:                requestSourceEnum("source").notNull().default("manual"),
   activity_type:         varchar("activity_type", { length: 50 }).notNull(),
   title:                 varchar("title", { length: 140 }).notNull(),
@@ -498,6 +500,7 @@ export const settlements = pgTable("settlements", {
   from_user_id:    uuid("from_user_id").notNull().references(() => users.id),
   to_user_id:      uuid("to_user_id").notNull().references(() => users.id),
   amount_cents:    integer("amount_cents").notNull(),
+  foreign_payment: jsonb("foreign_payment").$type<import("@wibez/core").SettlementForeignPayment | null>(),
   status:          settlementStatusEnum("status").notNull().default("claimed"),
   method:          varchar("method", { length: 20 }).notNull().default("paynow"),
   /** What the payer's bank shows. WIBEZ never sees this money. */
@@ -816,3 +819,9 @@ export const userConnections = pgTable("user_connections",{
   status:text("status").notNull().default("pending"),
   createdAt:timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
 },t=>({pk:primaryKey({columns:[t.requesterId,t.recipientId]})}));
+
+export * from "./assistant-schema";
+
+export * from "./wallet-schema";
+
+export * from "./notifications-schema";

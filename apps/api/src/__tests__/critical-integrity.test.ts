@@ -1,4 +1,4 @@
-import { beforeAll, afterAll, describe, it, expect } from "vitest";
+import { beforeAll, afterAll, describe, it, expect, vi } from "vitest";
 import { sql } from "../db";
 import { expireStaleQuotes } from "../services/expiry";
 import { toExpenseError } from "../services/expenses";
@@ -80,6 +80,10 @@ describe("critical integrity regressions",()=>{
   expect(result[0].status).toBe(200); expect((await sql`SELECT status FROM activity_requests WHERE id=${id}`)[0]!.status).toBe("accepted");
  });
  it("returns a safe message for unexpected database errors",()=>{
-  expect(toExpenseError(new Error("postgres credentials secret" )).message).not.toContain("secret");
+  const log=vi.spyOn(console,"error").mockImplementation(()=>{});
+  try {
+   expect(toExpenseError(new Error("postgres credentials secret" )).message).not.toContain("secret");
+   expect(log).toHaveBeenCalledWith("Expense write failed",{code:"unhandled"});
+  } finally { log.mockRestore(); }
  });
 });

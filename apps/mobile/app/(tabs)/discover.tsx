@@ -1,800 +1,162 @@
-import { useMemo, useState, type ComponentProps } from "react";
-import {
-  ActivityIndicator,
-  RefreshControl,
-  Image,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
-import { router } from "expo-router";
-import { LinearGradient } from "expo-linear-gradient";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Animated, KeyboardAvoidingView, Modal, Platform, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
+import { router, type Href } from "expo-router";
+import { useIsFocused } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
-import {
-  eventDay,
-  eventMatch,
-  exploreEvents,
-  type ExploreFilter,
-} from "@/lib/explore";
-import { api } from "@/lib/session";
+import * as Speech from "expo-speech";
+import * as Crypto from "expo-crypto";
+import type { AssistantConversation, AssistantThread } from "@wibez/core";
+import { api, onSessionChange } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
-import { sgDate } from "@/lib/format";
-import {
-  Avatar,
-  Button,
-  Card,
-  ErrorNotice,
-  FadeIn,
-  Screen,
-  Touchable,
-} from "@/components/ui";
-import { makeStyles, type, useTheme } from "@/components/theme";
+import { assistantReferencePath } from "@/lib/assistant-links";
+import { useDictation } from "@/lib/use-dictation";
+import { useReducedMotion } from "@/lib/motion";
+import { AssistantOrb, type AssistantState } from "@/components/assistant-orb";
+import { ElectricBackground } from "@/components/electric-background";
+import { AssistantActionReview } from "@/components/assistant-action";
+import { useAssistantStyles } from "@/components/assistant-design";
+import { Button, ErrorNotice, FadeIn, Touchable } from "@/components/ui";
+import { useTheme } from "@/components/theme";
+const prompts = [
+  { icon: "sunny-outline", title: "My day", text: "What plans do I have coming up?" },
+  { icon: "chatbubbles-outline", title: "Catch up", text: "Summarise recent planning in my selected chats. Point out decisions still needed." },
+  { icon: "sparkles-outline", title: "Make a plan", text: "Suggest a Singapore activity for my selected group. Draft a proposal for me to review." },
+  { icon: "wallet-outline", title: "Balances", text: "Show my group balances and pending payments." },
+] as const;
+const empty: AssistantThread = { messages: [], actions: [], generating: false, generation_error: null };
 
-const categories = ["All", "Sports", "Food", "Outdoors", "Creative"];
-const types: Record<string, string[]> = {
-  Sports: [
-    "badminton",
-    "bowling",
-    "futsal",
-    "bouldering",
-    "football",
-    "tennis",
-    "basketball",
-  ],
-  Food: ["dining", "food", "coffee"],
-  Outdoors: ["hiking", "cycling", "running", "kayaking"],
-  Creative: [
-    "photography",
-    "music",
-    "karaoke",
-    "art",
-    "films",
-    "board games",
-    "gaming",
-  ],
-};
-export default function DiscoverScreen() {
-  const { t } = useTheme();
-  const s = useStyles();
-  const me = useApi(() => api.myProfile());
-  const groups = useApi(() => api.listGroups());
-  const events = useApi(async () => {
-    const collected: Awaited<ReturnType<typeof api.feed>> = [];
-    let before: string | undefined;
-    let beforeId: string | undefined;
-    // Read every page so joined history is not lost behind a latest-post limit.
-    while (true) {
-      const page = await api.feed({
-        scope: "explore",
-        limit: 100,
-        before,
-        before_id: beforeId,
-      });
-      const seen = new Set(collected.map((event) => event.id));
-      collected.push(...page.filter((event) => !seen.has(event.id)));
-      if (page.length < 100) break;
-      const next = page[page.length - 1]?.created_at;
-      const nextId = page[page.length - 1]?.id;
-      if (!next || (next === before && nextId === beforeId)) break;
-      before = next;
-      beforeId = nextId;
-    }
-    return collected;
-  });
-  const community = useApi(() => api.feed({ kind: "open_event", limit: 30 }));
-  const [query, setQuery] = useState("");
-  const [day, setDay] = useState<string | null>(null);
-  const [category, setCategory] = useState("All");
-  const [filter, setFilter] = useState<ExploreFilter>("all");
-  const [showFilters, setShowFilters] = useState(false);
-  const [week, setWeek] = useState(0);
-  const today = eventDay(new Date());
-  const days = useMemo(
-    () =>
-      Array.from(
-        { length: 7 },
-        (_, i) =>
-          new Date(
-            new Date(`${today}T12:00:00+08:00`).getTime() +
-              (i + week * 7) * 86400000,
-          ),
-      ),
-    [today, week],
-  );
-  const visible = exploreEvents(events.data ?? [], {
-    filter,
-    day,
-    activities: category === "All" ? undefined : types[category],
-    profile: me.data,
-    query,
-  });
-  const pastCommunity =
-    filter === "all" && visible.length === 0
-      ? exploreEvents(
-          (community.data ?? []).filter(
-            (event) =>
-              eventMatch(event).completed &&
-              !event.viewer_joined &&
-              !event.viewer_host,
-          ),
-          {
-            filter: "all",
-            day,
-            activities: category === "All" ? undefined : types[category],
-            query,
-            includeCommunityPast: true,
-          },
-        )
-      : [];
-  const cards = visible.length ? visible : pastCommunity;
-  const reload = () => {
-    void events.reload();
-    void community.reload();
-    void groups.reload();
-    void me.reload();
-  };
-  return (
-    <Screen>
-      <ScrollView
-        contentContainerStyle={s.content}
-        keyboardShouldPersistTaps="handled"
-        refreshControl={
-          <RefreshControl
-            refreshing={events.loading}
-            onRefresh={reload}
-            tintColor={t.violet}
-          />
-        }
-      >
-        <View style={s.header}>
-          <View style={s.locationIcon}>
-            <Ionicons name="navigate" size={20} color={t.violet} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={s.eyebrow}>YOUR NEXT GOOD TIME</Text>
-            <Text style={s.greeting}>
-              Singapore <Text style={{ color: t.violet }}>↗</Text>
-            </Text>
-          </View>
-          <Touchable
-            accessibilityLabel="Create an open event"
-            onPress={() => router.push("/feed/new")}
-            style={s.iconButton}
-          >
-            <Ionicons name="add" size={25} color={t.text} />
-          </Touchable>
-          <Touchable
-            accessibilityLabel="Open your profile"
-            onPress={() => router.push("/profile")}
-          >
-            <Avatar
-              name={me.data?.display_name ?? "You"}
-              url={me.data?.avatar_url}
-              size={44}
-            />
-          </Touchable>
-        </View>
-        <View style={s.search}>
-          <Ionicons name="search-outline" size={21} color={t.muted} />
-          <TextInput
-            accessibilityLabel="Search events"
-            value={query}
-            onChangeText={setQuery}
-            placeholder="What are you up for?"
-            placeholderTextColor={t.dim}
-            style={s.searchInput}
-            autoCorrect={false}
-            returnKeyType="search"
-          />
-          <Touchable
-            accessibilityLabel="Filter events"
-            selected={showFilters}
-            onPress={() => setShowFilters(!showFilters)}
-            style={s.clear}
-          >
-            <Ionicons name="options-outline" size={22} color={t.violet} />
-          </Touchable>
-          {query.length > 0 && (
-            <Touchable
-              accessibilityLabel="Clear search"
-              onPress={() => setQuery("")}
-              style={s.clear}
-            >
-              <Ionicons name="close" size={20} color={t.muted} />
-            </Touchable>
-          )}
-        </View>
-        <View style={s.sectionHead}>
-          <Text style={s.sectionTitle}>Go make a memory.</Text>
-          <Text style={s.meta}>SG time</Text>
-        </View>
-        {showFilters && (
-          <View style={{ gap: 12 }}>
-            <Text style={s.rowTitle}>Show events</Text>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-              {(
-                [
-                  ["all", "All events"],
-                  ["joined", "Joined / hosting"],
-                  ["upcoming", "Upcoming"],
-                  ["completed", "Completed"],
-                  ["suggested", "For you"],
-                  ["nearby", "My area"],
-                ] as const
-              ).map(([value, label]) => (
-                <Touchable
-                  key={value}
-                  selected={filter === value}
-                  onPress={() => {
-                    setFilter(value);
-                    setShowFilters(false);
-                  }}
-                  style={[s.category, filter === value && s.categoryActive]}
-                >
-                  <Text
-                    style={[
-                      s.categoryText,
-                      filter === value && { color: t.violet },
-                    ]}
-                  >
-                    {label}
-                  </Text>
-                </Touchable>
-              ))}
-            </View>
-            <Text style={s.body}>
-              Suggestions match your saved interests and neighbourhood.{" "}
-              {me.data?.neighbourhood
-                ? `Your area: ${me.data.neighbourhood}.`
-                : "Set your neighbourhood in profile settings to filter by area."}
-            </Text>
-            <Touchable
-              onPress={() => router.push("/profile/settings")}
-              style={s.clear}
-            >
-              <Text style={s.link}>Edit your interests & area</Text>
-            </Touchable>
-          </View>
-        )}
-        <View style={s.sectionHead}>
-          <Text style={s.meta}>
-            {days[0].toLocaleDateString("en-SG", {
-              month: "long",
-              year: "numeric",
-              timeZone: "Asia/Singapore",
-            })}{" "}
-            · SG time
-          </Text>
-          <View style={{ flexDirection: "row", gap: 8 }}>
-            <Touchable
-              accessibilityLabel="Previous week"
-              onPress={() => {
-                setWeek((value) => value - 1);
-                setDay(null);
-              }}
-              style={s.clear}
-            >
-              <Ionicons name="chevron-back" size={19} color={t.text} />
-            </Touchable>
-            <Touchable
-              accessibilityLabel="Show this week"
-              onPress={() => {
-                setWeek(0);
-                setDay(null);
-              }}
-              style={s.clear}
-            >
-              <Text style={s.link}>Today</Text>
-            </Touchable>
-            <Touchable
-              accessibilityLabel="Next week"
-              onPress={() => {
-                setWeek((value) => value + 1);
-                setDay(null);
-              }}
-              style={s.clear}
-            >
-              <Ionicons name="chevron-forward" size={19} color={t.text} />
-            </Touchable>
-          </View>
-        </View>
-
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ gap: 8 }}
-        >
-          <Touchable
-            selected={!day}
-            accessibilityLabel="Show all dates"
-            onPress={() => setDay(null)}
-            style={[s.day, !day && s.dayActive]}
-          >
-            <Text style={[s.dayName, !day && s.onActive]}>Any</Text>
-            <Ionicons
-              name="calendar-outline"
-              size={23}
-              color={!day ? t.onBrand : t.text}
-            />
-          </Touchable>
-          {days.map((date) => {
-            const key = eventDay(date);
-            const active = key === day;
-            return (
-              <Touchable
-                key={key}
-                selected={active}
-                accessibilityLabel={`Show events on ${sgDate(date.toISOString())}`}
-                onPress={() => setDay(key)}
-                style={[s.day, active && s.dayActive]}
-              >
-                <Text style={[s.dayName, active && s.onActive]}>
-                  {date.toLocaleDateString("en-SG", {
-                    weekday: "short",
-                    timeZone: "Asia/Singapore",
-                  })}
-                </Text>
-                <Text style={[s.dayNumber, active && s.onActive]}>
-                  {date.toLocaleDateString("en-SG", {
-                    day: "numeric",
-                    timeZone: "Asia/Singapore",
-                  })}
-                </Text>
-              </Touchable>
-            );
-          })}
-        </ScrollView>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ gap: 8 }}
-        >
-          {categories.map((c) => (
-            <Touchable
-              key={c}
-              selected={c === category}
-              accessibilityRole="tab"
-              onPress={() => setCategory(c)}
-              style={[s.category, c === category && s.categoryActive]}
-            >
-              <Text
-                style={[s.categoryText, c === category && { color: t.violet }]}
-              >
-                {c}
-              </Text>
-            </Touchable>
-          ))}
-        </ScrollView>
-        {(filter !== "all" || day || category !== "All" || query.trim()) && (
-          <View style={s.sectionHead}>
-            <Text style={s.meta}>
-              {visible.length} {visible.length === 1 ? "event" : "events"} ·{" "}
-              {filter === "all"
-                ? "All events"
-                : filter === "joined"
-                  ? "Joined / hosting"
-                  : filter === "suggested"
-                    ? "For you"
-                    : filter === "nearby"
-                      ? "My area"
-                      : filter === "completed"
-                        ? "Completed"
-                        : "Upcoming"}
-            </Text>
-            <Touchable
-              accessibilityLabel="Reset event filters"
-              onPress={() => {
-                setFilter("all");
-                setCategory("All");
-                setDay(null);
-                setQuery("");
-              }}
-              style={s.clear}
-            >
-              <Text style={s.link}>Reset filters</Text>
-            </Touchable>
-          </View>
-        )}
-        {pastCommunity.length > 0 && (
-          <View style={{ gap: 4 }}>
-            <Text style={s.rowTitle}>Past community events</Text>
-            <Text style={s.meta}>
-              A look at what people have been up to. Joining is closed.
-            </Text>
-          </View>
-        )}
-        {events.error ? (
-          <ErrorNotice message={events.error} onRetry={events.reload} />
-        ) : (events.loading && !events.data) ||
-          (community.loading && !community.data && !visible.length) ? (
-          <ActivityIndicator color={t.violet} />
-        ) : cards.length === 0 ? (
-          <Card style={{ gap: 12 }}>
-            <Ionicons
-              name="calendar-clear-outline"
-              size={32}
-              color={t.violet}
-            />
-            <Text style={s.rowTitle}>No events match just yet.</Text>
-            <Text style={s.body}>
-              Your joined events appear here, including completed ones. Try
-              another filter or date, or post an upcoming event.
-            </Text>
-            <Button
-              label="Post an open event"
-              variant="secondary"
-              onPress={() => router.push("/feed/new")}
-            />
-          </Card>
-        ) : (
-          cards.map((event, index) => (
-            <FadeIn key={event.id} delay={Math.min(index, 4) * 40}>
-              <EventCard event={event} past={eventMatch(event).completed} />
-            </FadeIn>
-          ))
-        )}
-        {community.error && !visible.length && (
-          <ErrorNotice message={community.error} onRetry={community.reload} />
-        )}
-        <View style={s.sectionHead}>
-          <Text style={s.sectionTitle}>Your crews</Text>
-          <Touchable onPress={() => router.push("/groups")} style={s.clear}>
-            <Text style={s.link}>See all</Text>
-          </Touchable>
-        </View>
-        {groups.error ? (
-          <ErrorNotice message={groups.error} onRetry={groups.reload} />
-        ) : (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: 12 }}
-          >
-            {(groups.data ?? []).map((group) => (
-              <Touchable
-                key={group.id}
-                onPress={() => router.push(`/groups/${group.id}/chat`)}
-                style={s.crew}
-              >
-                <Avatar name={group.name} url={group.avatar_url} size={46} />
-                <Text numberOfLines={1} style={s.rowTitle}>
-                  {group.name}
-                </Text>
-                <Text style={s.meta}>
-                  {group.member_count}{" "}
-                  {group.member_count === 1 ? "member" : "members"}
-                </Text>
-              </Touchable>
-            ))}
-            <Touchable
-              onPress={() => router.push("/groups/new")}
-              style={s.crew}
-            >
-              <View style={s.createIcon}>
-                <Ionicons name="add" size={26} color={t.violet} />
-              </View>
-              <Text style={s.rowTitle}>Your next crew</Text>
-              <Text style={s.meta}>Create a group</Text>
-            </Touchable>
-          </ScrollView>
-        )}
-        <Touchable
-          onPress={() => router.push("/matching/pool")}
-          style={s.result}
-        >
-          <Ionicons name="people-outline" size={25} color={t.violet} />
-          <View style={{ flex: 1 }}>
-            <Text style={s.rowTitle}>Meet new people</Text>
-            <Text style={s.meta}>Check matchmaking availability</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={t.muted} />
-        </Touchable>
-      </ScrollView>
-    </Screen>
-  );
-}
-const activityIcons: Record<string, ComponentProps<typeof Ionicons>["name"]> = {
-  bowling: "bowling-ball-outline",
-  cycling: "bicycle-outline",
-  basketball: "basketball-outline",
-  futsal: "football-outline",
-  football: "football-outline",
-  dining: "restaurant-outline",
-  food: "restaurant-outline",
-  coffee: "cafe-outline",
-  hiking: "trail-sign-outline",
-  running: "walk-outline",
-  badminton: "fitness-outline",
-  tennis: "tennisball-outline",
-  music: "musical-notes-outline",
-  karaoke: "mic-outline",
-  photography: "camera-outline",
-  art: "color-palette-outline",
-};
-type Event = Awaited<ReturnType<typeof api.feed>>[number];
-function EventCard({ event, past }: { event: Event; past: boolean }) {
-  const s = useStyles();
-  const { t } = useTheme();
-  const [imageFailed, setImageFailed] = useState(false);
-  const photo = event.media[0]?.url;
-  const joined = event.viewer_joined || event.viewer_host;
-  return (
-    <Touchable
-      accessibilityLabel={`View ${past ? "past " : ""}event: ${event.caption ?? event.activity_type ?? "Open event"}`}
-      onPress={() => router.push(`/feed/${event.id}`)}
-    >
-      <View style={s.event}>
-        <View style={s.eventArt}>
-          {photo && !imageFailed ? (
-            <Image
-              source={{ uri: photo }}
-              resizeMode="cover"
-              onError={() => setImageFailed(true)}
-              style={s.eventPhoto}
-            />
-          ) : (
-            <LinearGradient
-              colors={[t.violet, t.warmDeep]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={s.eventPhoto}
-            >
-              <View style={s.artCircle}>
-                <Ionicons
-                  name={
-                    activityIcons[(event.activity_type ?? "").toLowerCase()] ??
-                    "people-outline"
-                  }
-                  size={94}
-                  color="rgba(255,255,255,0.55)"
-                />
-              </View>
-            </LinearGradient>
-          )}
-          <LinearGradient
-            colors={[
-              "rgba(0,0,0,0.02)",
-              "rgba(0,0,0,0.35)",
-              "rgba(0,0,0,0.85)",
-            ]}
-            style={s.eventOverlay}
-          />
-          <View style={s.artTop}>
-            <View style={s.datePill}>
-              <Text style={s.datePillText}>
-                {past ? "Past · " : joined ? "Joined · " : "Upcoming · "}
-                {event.event_at ? sgDate(event.event_at) : "Date to be decided"}
-              </Text>
-            </View>
-            <Avatar
-              name={event.author_name}
-              url={event.author_avatar}
-              size={34}
-            />
-          </View>
-          <View style={s.artBottom}>
-            <Text style={s.artCategory}>
-              {event.activity_type ?? "GET TOGETHER"}
-            </Text>
-            <Text numberOfLines={3} style={s.eventTitle}>
-              {event.caption ?? event.activity_type ?? "Meet your next crew"}
-            </Text>
-            <Text style={s.artMeta}>
-              {event.interest_count + 1}
-              {event.capacity ? ` / ${event.capacity}` : ""} going · Hosted by{" "}
-              {event.author_name.split(" ")[0]}
-            </Text>
-          </View>
-        </View>
-        <View style={s.eventFooter}>
-          <Ionicons name="location-outline" size={20} color={t.violet} />
-          <Text numberOfLines={2} style={[s.body, { flex: 1 }]}>
-            {event.venue_name ??
-              event.neighbourhood ??
-              "Location to be confirmed"}
-          </Text>
-          <View style={s.eventButton}>
-            <Text style={s.eventButtonText}>View event</Text>
-            <Ionicons name="arrow-forward" size={16} color={t.text} />
-          </View>
-        </View>
+export default function AssistantScreen() {
+  const { t } = useTheme(), s = useAssistantStyles(), focused = useIsFocused(), reduced = useReducedMotion();
+  const overview = useApi(() => api.assistant.overview());
+  const [conversation, setConversation] = useState<AssistantConversation | null>(null);
+  const [thread, setThread] = useState<AssistantThread>(empty), [text, setText] = useState("");
+  const [selectedGroups, setSelectedGroups] = useState<string[]>([]);
+  const [voiceNoticeOpen, setVoiceNoticeOpen] = useState(false), voiceConsent = useRef(false);
+  const [contextOpen, setContextOpen] = useState(false), [historyOpen, setHistoryOpen] = useState(false);
+  const [history, setHistory] = useState<AssistantConversation[]>([]);
+  const [busy, setBusy] = useState(false), [opening, setOpening] = useState(false);
+  const [speakingId, setSpeakingId] = useState<string | null>(null), [error, setError] = useState<string | null>(null);
+  const nonce = useRef<{ text: string; value: string } | null>(null), submitting = useRef(false), generation = useRef(0), scroll = useRef<ScrollView>(null);
+  const speechGeneration = useRef(0), speechLevel = useRef(new Animated.Value(0)).current;
+  const voice = useDictation(setText, setError), cancelDictation = voice.cancel;
+  const stopReading = useCallback(() => { speechGeneration.current++; speechLevel.stopAnimation(); speechLevel.setValue(0); setSpeakingId(null); void Speech.stop(); }, [speechLevel]);
+  const working = busy || thread.generating;
+  const recording = voice.status !== "off";
+  const state: AssistantState = recording ? "listening" : working ? "thinking" : speakingId ? "speaking" : "ready";
+  useEffect(() => { if (!focused) { stopReading(); cancelDictation(); setSpeakingId(null); } return () => { stopReading(); cancelDictation(); }; }, [focused, stopReading, cancelDictation]);
+  useEffect(() => () => { generation.current += 1; }, []);
+  useEffect(() => onSessionChange(() => {
+    generation.current += 1; setConversation(null); setThread(empty); setSelectedGroups([]);
+    setText(""); setHistory([]); setHistoryOpen(false); setContextOpen(false); setVoiceNoticeOpen(false); voiceConsent.current = false; setError(null); nonce.current = null;
+    submitting.current = false; setBusy(false); setOpening(false);
+    cancelDictation();
+    speechGeneration.current++; void Speech.stop(); setSpeakingId(null);
+  }), [cancelDictation]);
+  useEffect(() => {
+    if (!conversation || !focused) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const selected = generation.current;
+    const poll = async () => {
+      try {
+        const result = await api.assistant.messages(conversation.id);
+        if (cancelled || selected !== generation.current) return;
+        setThread(result);
+        if (result.generation_error) setError(result.generation_error);
+        if (result.generating) timer = setTimeout(poll, 1800);
+      } catch (e) { if (!cancelled && selected === generation.current) { setError(e instanceof Error ? e.message : "Could not refresh the conversation."); timer = setTimeout(poll, 6000); } }
+    };
+    if (thread.generating) timer = setTimeout(poll, 1000);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [conversation, focused, thread.generating]);
+  async function send(content = text) {
+    if (!content.trim() || submitting.current || thread.generating) return;
+    submitting.current = true; setBusy(true); setError(null); speechGeneration.current++; void Speech.stop(); setSpeakingId(null);
+    const currentGeneration = generation.current;
+    try {
+      let current = conversation;
+      if (!current) { current = await api.assistant.createConversation({ title: content.slice(0, 70) }); if (generation.current !== currentGeneration) return; setConversation(current); }
+      const signature = `${current.id}:${content}:${selectedGroups.join(",")}`;
+      if (nonce.current?.text !== signature) nonce.current = { text: signature, value: Crypto.randomUUID() };
+      const result = await api.assistant.send(current.id, { content: content.trim(), group_ids: selectedGroups, client_nonce: nonce.current.value });
+      if (generation.current !== currentGeneration) return;
+      setThread(result); setText(""); nonce.current = null; void overview.reload();
+      setTimeout(() => scroll.current?.scrollToEnd({ animated: false }), 50);
+    } catch (e) { if (generation.current === currentGeneration) setError(e instanceof Error ? e.message : "Could not reach your assistant. Your message is still here."); }
+    finally { if (generation.current === currentGeneration) { submitting.current = false; setBusy(false); } }
+  }
+  async function showHistory() {
+    const currentGeneration = generation.current;
+    setOpening(true); setError(null);
+    try { const conversations = await api.assistant.conversations(); if (currentGeneration !== generation.current) return; setHistory(conversations); setHistoryOpen(true); }
+    catch (e) { if (currentGeneration === generation.current) setError(e instanceof Error ? e.message : "Could not load conversations."); }
+    finally { if (currentGeneration === generation.current) setOpening(false); }
+  }
+  async function open(item: AssistantConversation) {
+    if (busy) return; setOpening(true);
+    const currentGeneration = ++generation.current;
+    try { const result = await api.assistant.messages(item.id); if (currentGeneration !== generation.current) return; stopReading(); setSpeakingId(null); setConversation(item); setThread(result); setHistoryOpen(false); setError(null); }
+    catch (e) { if (currentGeneration === generation.current) setError(e instanceof Error ? e.message : "Could not open that conversation."); }
+    finally { if (currentGeneration === generation.current) setOpening(false); }
+  }
+  async function readAloud(id: string, content: string) {
+    cancelDictation();
+    const current = ++speechGeneration.current;
+    try {
+      await Speech.stop();
+      if (current !== speechGeneration.current) return;
+      if (speakingId === id) { setSpeakingId(null); return; }
+      setSpeakingId(id);
+      const limit = Math.min(3000, Speech.maxSpeechInputLength);
+      const chunks: string[] = []; let chunk = "";
+      for (const character of content) { if (chunk.length + character.length > limit) { chunks.push(chunk); chunk = ""; } chunk += character; }
+      if (chunk) chunks.push(chunk);
+      const finish = () => { if (current === speechGeneration.current) { setSpeakingId(null); speechLevel.stopAnimation(); speechLevel.setValue(0); } };
+      const pulse = () => { if (current !== speechGeneration.current) return; speechLevel.stopAnimation(); Animated.sequence([Animated.timing(speechLevel, { toValue: .8, duration: 85, useNativeDriver: true }), Animated.timing(speechLevel, { toValue: .12, duration: 220, useNativeDriver: true })]).start(); };
+      const speak = (index: number) => {
+        if (current !== speechGeneration.current) return;
+        if (!chunks[index]) { finish(); return; }
+        Speech.speak(chunks[index], { language: "en-SG", rate: .96, onStart: pulse, onBoundary: pulse, onDone: () => speak(index + 1), onStopped: finish, onError: () => { finish(); if (current === speechGeneration.current) setError("Read aloud is unavailable on this device."); } });
+      };
+      speak(0);
+    } catch { if (current === speechGeneration.current) { setSpeakingId(null); setError("Read aloud is unavailable on this device."); } }
+  }
+  const o = overview.data;
+  return <KeyboardAvoidingView style={s.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <ElectricBackground />
+    <View style={s.header}>
+      <Text style={[s.title, { flex: 1 }]}>W Assistant</Text>
+      {!!thread.messages.length && <Touchable accessibilityLabel="New conversation" disabled={working || recording} onPress={() => { stopReading(); generation.current++; setConversation(null); setThread(empty); nonce.current = null; setError(null); }} style={s.icon}><Ionicons name="add-outline" size={23} color={t.text} /></Touchable>}
+      <Touchable accessibilityLabel="Conversation history" disabled={opening || working || recording} onPress={() => void showHistory()} style={s.icon}><Ionicons name="time-outline" size={22} color={t.muted} /></Touchable>
+      <Touchable accessibilityLabel="Assistant settings and calendar" onPress={() => router.push("/settings/assistant")} style={s.icon}><Ionicons name="options-outline" size={22} color={t.muted} /></Touchable>
+    </View>
+    <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={[s.content, !thread.messages.length && s.emptyContent]} refreshControl={<RefreshControl refreshing={overview.loading} onRefresh={overview.reload} tintColor={t.blue} />}>
+      <View style={[s.hero, !!thread.messages.length && !recording && s.compactHero]}>
+        <AssistantOrb state={state} focused={focused} level={recording ? voice.level : speechLevel} compact={!!thread.messages.length && !recording} />
+        {!thread.messages.length && !recording && <><Text style={s.greeting}>Hi{o?.display_name ? `, ${o.display_name.split(" ")[0]}` : ""}.</Text><Text style={s.heroCopy}>What would you like to do?</Text></>}
+        {recording && <Text style={s.heroCopy}>{voice.status === "starting" ? "Opening microphone…" : "Speak, then tap stop."}</Text>}
       </View>
-    </Touchable>
-  );
+      {overview.error && <ErrorNotice message={overview.error} onRetry={overview.reload} />}
+      {!thread.messages.length && !recording && <View style={s.promptGrid}>{prompts.map(p => <Touchable surfaceFeedback key={p.title} disabled={working} onPress={() => { setText(p.text); if ((p.title === "Catch up" || p.title === "Make a plan") && !selectedGroups.length) setContextOpen(true); }} style={s.prompt}><Ionicons name={p.icon} size={16} color={t.blue} /><Text style={s.promptText}>{p.title}</Text></Touchable>)}</View>}
+      {thread.messages.map((message) => <FadeIn key={message.id}><View style={[s.message, message.role === "user" && s.myMessage]}><View style={s.row}><Text style={[s.cardLabel, { flex: 1 }]}>{message.role === "user" ? "YOU" : "W ASSISTANT"}</Text>{message.role === "assistant" && <Touchable accessibilityLabel={speakingId === message.id ? "Stop reading" : "Read reply aloud"} onPress={() => readAloud(message.id, message.content)} style={s.smallIcon}><Ionicons name={speakingId === message.id ? "stop-circle-outline" : "volume-medium-outline"} size={22} color={t.blue} /></Touchable>}</View><Text selectable style={s.messageText}>{message.content}</Text>{!!message.references.length && <View style={s.references}>{message.references.map((ref, index) => { const path = assistantReferencePath(ref); return path ? <Touchable key={`${ref.kind}:${ref.id}:${index}`} onPress={() => router.push(path as Href)} style={s.reference}><Ionicons name="link-outline" size={15} color={t.blue} /><Text style={s.referenceText}>{ref.label}</Text></Touchable> : null; })}</View>}</View></FadeIn>)}
+      {thread.actions.map((action) => <AssistantActionReview key={action.id} groups={o?.groups} action={action} onChange={(updated) => { setThread((current) => ({ ...current, actions: current.actions.map((item) => item.id === updated.id ? updated : item) })); void overview.reload(); }} />)}
+      {working && <View style={s.row} accessibilityLiveRegion="polite"><ActivityIndicator color={t.blue} /><Text style={s.secondary}>Thinking…</Text></View>}
+      {error && <ErrorNotice message={error} onRetry={() => setError(null)} />}
+    </ScrollView>
+    <View style={s.composerWrap}>
+      <View style={s.composerMeta}>
+        <Touchable accessibilityLabel="Choose group context" accessibilityHint="Only selected chats are shared with the assistant" onPress={() => setContextOpen(true)} style={s.context}><Ionicons name="people-outline" size={16} color={t.blue} /><Text style={s.contextLabel}>{selectedGroups.length ? `${selectedGroups.length} selected chats` : "Add chat context"}</Text><Ionicons name="chevron-down" size={12} color={t.muted} /></Touchable>
+        {o && !o.provider.configured && <Touchable accessibilityLabel="AI not connected. Open assistant settings" onPress={() => router.push("/settings/assistant")} style={s.connection}><View style={s.offlineDot} /><Text style={s.contextLabel}>AI not connected</Text></Touchable>}
+      </View>
+      <View style={[s.composer, recording && { borderColor: t.blue }]}>
+        <TextInput accessibilityLabel="Message your assistant" style={s.input} placeholder={recording ? "Listening…" : "Message W…"} placeholderTextColor={t.muted} value={text} onChangeText={setText} multiline maxLength={4000} editable={!working && !recording} />
+        <Touchable accessibilityLabel={recording ? "Stop dictation" : "Dictate a message"} accessibilityHint="Speech fills your draft. Review it before sending." disabled={working} onPress={() => { if (recording) { voice.stop(); return; } if (!voiceConsent.current) { setVoiceNoticeOpen(true); return; } stopReading(); setSpeakingId(null); setError(null); scroll.current?.scrollTo({ y: 0, animated: !reduced }); voice.start(text); }} style={[s.mic, recording && { backgroundColor: t.blueSoft }]}><Ionicons name={recording ? "stop" : "mic-outline"} size={22} color={recording ? t.blue : t.text} /></Touchable>
+        <Touchable accessibilityLabel="Send to assistant" disabled={working || recording || !text.trim() || !o?.provider.configured} onPress={() => void send()} style={s.send}>{working ? <ActivityIndicator color={t.bg} /> : <Ionicons name="arrow-up" size={23} color={t.bg} />}</Touchable>
+      </View>
+      <Text style={s.privacyNote}>{recording ? "Review the transcript before sending." : "Private chat · Review actions before applying"}</Text>
+    </View>
+    <Modal visible={voiceNoticeOpen} transparent animationType={reduced ? "none" : "slide"} onRequestClose={() => setVoiceNoticeOpen(false)}><View style={s.backdrop}><View style={s.sheet}><Text style={s.section}>Voice input</Text><Text style={s.secondary}>Your device’s speech service converts audio to text and may process it online. Review the text before you send it.</Text><Button label="Start dictation" onPress={() => { voiceConsent.current = true; setVoiceNoticeOpen(false); stopReading(); setSpeakingId(null); setError(null); scroll.current?.scrollTo({ y: 0, animated: !reduced }); voice.start(text); }} /><Button label="Cancel" variant="ghost" onPress={() => setVoiceNoticeOpen(false)} /></View></View></Modal>
+    <Modal visible={contextOpen} transparent animationType={reduced ? "none" : "slide"} onRequestClose={() => setContextOpen(false)}><View style={s.backdrop}><View style={s.sheet}><Text style={s.section}>Chat context</Text><Text style={s.secondary}>Select up to 3 chats. Recent relevant messages go to the AI provider. Group AI access must be on. You approve any posts or plan changes.</Text><ScrollView style={{ maxHeight: 330 }}>{o?.groups.map((g) => <Touchable key={g.id} disabled={!g.host_enabled || working || (!selectedGroups.includes(g.id) && selectedGroups.length >= 3)} onPress={() => setSelectedGroups((selected) => selected.includes(g.id) ? selected.filter((id) => id !== g.id) : [...selected, g.id])} style={s.groupRow}><Ionicons name={selectedGroups.includes(g.id) ? "checkbox" : "square-outline"} color={g.host_enabled ? t.blue : t.dim} size={25} /><View style={{ flex: 1 }}><Text style={s.name}>{g.name}</Text><Text style={s.secondary}>{g.host_enabled ? "AI access enabled" : "AI access off in this group"}</Text></View></Touchable>)}{!o?.groups.length && <Text style={s.secondary}>Join a group to use chat context.</Text>}</ScrollView><Button label="Done" onPress={() => setContextOpen(false)} /></View></View></Modal>
+    <Modal visible={historyOpen} transparent animationType={reduced ? "none" : "slide"} onRequestClose={() => setHistoryOpen(false)}><View style={s.backdrop}><View style={s.sheet}><Text style={s.section}>Conversations</Text><ScrollView style={{ maxHeight: 400 }}>{history.map((item) => <View key={item.id} style={s.row}><View style={{ flex: 1 }}><Touchable disabled={opening} onPress={() => void open(item)} style={s.groupRow}><Text style={s.name}>{item.title}</Text></Touchable></View><Touchable accessibilityLabel={`Delete conversation ${item.title}`} disabled={opening} onPress={async () => { const currentGeneration = generation.current; setOpening(true); try { await api.assistant.deleteConversation(item.id); if (currentGeneration !== generation.current) return; setHistory((old) => old.filter((entry) => entry.id !== item.id)); if (conversation?.id === item.id) { setConversation(null); setThread(empty); } } catch (e) { if (currentGeneration === generation.current) setError(e instanceof Error ? e.message : "Could not delete conversation."); } finally { if (currentGeneration === generation.current) setOpening(false); } }} style={s.icon}><Ionicons name="trash-outline" size={20} color={t.red} /></Touchable></View>)}{!history.length && <Text style={s.secondary}>Conversations will appear here.</Text>}</ScrollView><Button label="Close" variant="secondary" onPress={() => setHistoryOpen(false)} /></View></View></Modal>
+  </KeyboardAvoidingView>;
 }
-const useStyles = makeStyles((t) => ({
-  content: {
-    padding: 20,
-    paddingBottom: 28,
-    gap: 20,
-    width: "100%",
-    maxWidth: 760,
-    alignSelf: "center",
-  },
-  header: { flexDirection: "row", alignItems: "center", gap: 12 },
-  eyebrow: { ...type.micro, fontSize: 10, color: t.muted, letterSpacing: 1.3 },
-  greeting: { ...type.title, fontSize: 23, color: t.text, marginTop: 4 },
-  locationIcon: {
-    height: 44,
-    width: 44,
-    borderRadius: 22,
-    backgroundColor: t.violetSoft,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  periodRow: { flexDirection: "row", gap: 8 },
-  period: {
-    minHeight: 44,
-    paddingHorizontal: 18,
-    borderRadius: 22,
-    justifyContent: "center",
-    backgroundColor: t.surface,
-  },
-  iconButton: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: t.surfaceAlt,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  search: {
-    backgroundColor: t.surfaceAlt,
-    borderRadius: 18,
-    minHeight: 56,
-    flexDirection: "row",
-    gap: 10,
-    alignItems: "center",
-    paddingHorizontal: 16,
-  },
-  searchInput: { ...type.body, color: t.text, flex: 1, minWidth: 0 },
-  clear: {
-    minWidth: 44,
-    minHeight: 44,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  sectionHead: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-    flexWrap: "wrap",
-  },
-  sectionTitle: {
-    ...type.title,
-    fontSize: 22,
-    letterSpacing: -0.6,
-    color: t.text,
-  },
-  day: {
-    minWidth: 54,
-    minHeight: 76,
-    paddingHorizontal: 10,
-    paddingVertical: 12,
-    borderRadius: 18,
-    alignItems: "center",
-    gap: 6,
-    backgroundColor: t.surface,
-  },
-  dayActive: { backgroundColor: t.brandDeep },
-  dayName: { ...type.small, color: t.muted },
-  dayNumber: { ...type.title, fontSize: 21, color: t.text },
-  onActive: { color: t.onBrand },
-  category: {
-    minHeight: 46,
-    borderRadius: 24,
-    paddingHorizontal: 18,
-    justifyContent: "center",
-    backgroundColor: t.surface,
-  },
-  categoryActive: { backgroundColor: t.violetSoft },
-  categoryText: { ...type.smallMed, color: t.muted },
-  event: {
-    backgroundColor: t.surface,
-    borderRadius: 30,
-    padding: 7,
-    overflow: "hidden",
-    borderWidth: 1,
-    borderColor: t.border,
-  },
-  eventArt: {
-    height: 292,
-    borderRadius: 24,
-    overflow: "hidden",
-    backgroundColor: t.violetSoft,
-  },
-  eventPhoto: { position: "absolute", width: "100%", height: "100%" },
-  eventOverlay: { position: "absolute", width: "100%", height: "100%" },
-  artCircle: {
-    position: "absolute",
-    right: -20,
-    top: 12,
-    width: 235,
-    height: 235,
-    borderRadius: 120,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.25)",
-    alignItems: "center",
-    justifyContent: "center",
-    transform: [{ rotate: "-18deg" }],
-  },
-  artTop: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    padding: 16,
-    gap: 8,
-  },
-  datePill: {
-    backgroundColor: "rgba(0,0,0,0.58)",
-    borderRadius: 16,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    flexShrink: 1,
-  },
-  datePillText: { ...type.micro, color: "#fff", letterSpacing: 0 },
-  artBottom: { position: "absolute", left: 20, right: 20, bottom: 22, gap: 9 },
-  artCategory: {
-    ...type.micro,
-    color: "#F1D9FF",
-    textTransform: "uppercase",
-    letterSpacing: 1.8,
-  },
-  eventTitle: {
-    ...type.title,
-    fontSize: 27,
-    lineHeight: 32,
-    letterSpacing: -0.6,
-    color: "#fff",
-  },
-  artMeta: { ...type.small, color: "#F5F0FA" },
-  eventFooter: {
-    flexDirection: "row",
-    gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 12,
-    alignItems: "center",
-  },
-  detail: { flexDirection: "row", gap: 7, alignItems: "center", flexShrink: 1 },
-  body: { ...type.small, color: t.muted, lineHeight: 21, flexShrink: 1 },
-  meta: { ...type.micro, color: t.muted, letterSpacing: 0, lineHeight: 18 },
-  eventButton: {
-    minHeight: 44,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: t.border,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
-  },
-  eventButtonText: { ...type.smallMed, color: t.text },
-  rowTitle: { ...type.bodyMed, color: t.text },
-  crew: {
-    width: 160,
-    backgroundColor: t.surface,
-    borderRadius: 24,
-    padding: 18,
-    gap: 10,
-  },
-  createIcon: {
-    height: 46,
-    width: 46,
-    backgroundColor: t.violetSoft,
-    borderRadius: 23,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  link: { ...type.smallMed, color: t.violet },
-  result: {
-    backgroundColor: t.surface,
-    padding: 16,
-    borderRadius: 20,
-    flexDirection: "row",
-    gap: 12,
-    alignItems: "center",
-    minHeight: 76,
-  },
-}));

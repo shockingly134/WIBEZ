@@ -5,9 +5,8 @@ import { cleanupUsers, daysFromNow, get, makeUser, post, put } from "./helpers";
 /**
  * The two behaviours that decide whether a plan happens at all.
  *
- * Plans that survive skip negotiation — one person decides. And a "yes" nobody
- * can see you skip is free, which is why unanswered votes rot. Both of those
- * are structural here, not copy.
+ * A plan organiser finalises the group's explicit decisions. Silence never
+ * creates consent; unanswered votes remain visible and can receive a nudge.
  */
 let owner: string, m2: string, m3: string, outsider: string, admin: string;
 let groupId: string;
@@ -43,26 +42,29 @@ const draft = (over: Record<string, unknown> = {}) =>
     budget_per_head_cents: 1500, ...over,
   });
 
-describe("deciding for the group", () => {
-  it("queues it without waiting for a quorum to vote", async () => {
+describe("organiser finalisation and explicit votes", () => {
+  it("queues explicit attendees without waiting for every member to vote", async () => {
     const r = await draft();
     const id = r.body.data.id;
-    // Nobody has voted at all.
+    await put(owner, `/requests/${id}/vote`, { vote: "in" });
     const decided = await post(owner, `/requests/${id}/decide`);
     expect(decided.status).toBe(200);
     expect(decided.body.data.request.status).toBe("queued");
+    expect(decided.body.data.request.headcount_confirmed).toBe(1);
   });
 
-  it("counts everyone active in", async () => {
+  it("counts only explicit yes votes and leaves silent members unanswered", async () => {
     const r = await draft();
+    for (const user of [owner, m2]) await put(user, `/requests/${r.body.data.id}/vote`, { vote: "in" });
     const decided = await post(owner, `/requests/${r.body.data.id}/decide`);
-    expect(decided.body.data.request.headcount_confirmed).toBe(3);
+    expect(decided.body.data.request.headcount_confirmed).toBe(2);
+    expect(await sql`SELECT user_id FROM request_votes WHERE request_id=${r.body.data.id} AND user_id=${m3}`).toHaveLength(0);
   });
 
   it("respects someone who already said no", async () => {
-    // Deciding for the group is not the same as overruling a person.
     const r = await draft();
     const id = r.body.data.id;
+    for (const user of [owner, m3]) await put(user, `/requests/${id}/vote`, { vote: "in" });
     await put(m2, `/requests/${id}/vote`, { vote: "out" });
     const decided = await post(owner, `/requests/${id}/decide`);
     expect(decided.body.data.request.headcount_confirmed).toBe(2);
@@ -71,13 +73,16 @@ describe("deciding for the group", () => {
   it("keeps a maybe as a maybe", async () => {
     const r = await draft();
     const id = r.body.data.id;
+    await put(owner, `/requests/${id}/vote`, { vote: "in" });
     await put(m2, `/requests/${id}/vote`, { vote: "maybe" });
     const decided = await post(owner, `/requests/${id}/decide`);
-    expect(decided.body.data.request.headcount_confirmed).toBe(2);
+    expect(decided.body.data.request.headcount_confirmed).toBe(1);
+    expect((await sql`SELECT vote FROM request_votes WHERE request_id=${id} AND user_id=${m2}`)[0]!.vote).toBe("maybe");
   });
 
   it("records who decided it", async () => {
     const r = await draft();
+    await put(owner, `/requests/${r.body.data.id}/vote`, { vote: "in" });
     await post(owner, `/requests/${r.body.data.id}/decide`);
     const [row] = await sql`
       SELECT decided_by, decided_at FROM activity_requests WHERE id = ${r.body.data.id}`;
@@ -85,27 +90,28 @@ describe("deciding for the group", () => {
     expect(row!.decided_at).not.toBeNull();
   });
 
-  it("is the owner's call, not any member's", async () => {
+  it("requires the plan organiser instead of an arbitrary group member", async () => {
     const r = await draft();
     const denied = await post(m2, `/requests/${r.body.data.id}/decide`);
     expect(denied.status).toBe(403);
-    expect(denied.body.error.code).toBe("group_admin_required");
+    expect(denied.body.error.code).toBe("plan_organiser_required");
   });
 
   it("still sends a no-booking plan to self_serve", async () => {
     const r = await draft({ needs_booking: false });
+    await put(owner, `/requests/${r.body.data.id}/vote`, { vote: "in" });
     const decided = await post(owner, `/requests/${r.body.data.id}/decide`);
     expect(decided.body.data.request.status).toBe("self_serve");
   });
 
   it("still refuses a window inside 24 hours", async () => {
-    // Deciding bypasses the vote gate. It does not bypass the honest refusals.
     const r = await draft({
       preferred_windows: [{
         start: new Date(Date.now() + 6 * 3_600_000).toISOString(),
         end: new Date(Date.now() + 8 * 3_600_000).toISOString(), preference: 0,
       }],
     });
+    await put(owner, `/requests/${r.body.data.id}/vote`, { vote: "in" });
     const denied = await post(owner, `/requests/${r.body.data.id}/decide`);
     expect(denied.status).toBe(403);
     expect(denied.body.error.code).toBe("request_too_late");
@@ -113,9 +119,10 @@ describe("deciding for the group", () => {
 
   it("refuses once it is already in the queue", async () => {
     const r = await draft();
+    await put(owner, `/requests/${r.body.data.id}/vote`, { vote: "in" });
     await post(owner, `/requests/${r.body.data.id}/decide`);
     const again = await post(owner, `/requests/${r.body.data.id}/decide`);
-    expect(again.status).toBe(400);
+    expect(again.status).toBe(409);
     expect(again.body.error.code).toBe("already_decided");
   });
 });
@@ -202,7 +209,8 @@ describe("streaks on the profile", () => {
     async function bookedAndAttended(outcome: "attended" | "excused" | "no_show") {
       const r = await draft({ headcount_requested: 3 });
       const id = r.body.data.id;
-      await post(owner, `/requests/${id}/decide`);
+      for (const user of [owner, m2, m3]) expect((await put(user, `/requests/${id}/vote`, { vote: "in" })).status).toBe(200);
+      expect((await post(owner, `/requests/${id}/decide`)).status).toBe(200);
       await post(admin, `/admin/requests/${id}/transition`, { to: "under_review" });
       await post(admin, `/admin/requests/${id}/quote`, {
         line_items: [{ label: "Court", qty: 1, unit_cents: 4200 }],

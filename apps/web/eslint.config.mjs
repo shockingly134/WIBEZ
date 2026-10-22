@@ -12,7 +12,7 @@ const compat = new FlatCompat({ baseDirectory: dirname(fileURLToPath(import.meta
  */
 export default [
   ...compat.extends("next/core-web-vitals", "next/typescript"),
-  { ignores: [".next/**", "node_modules/**"] },
+  { ignores: [".next/**", ".next-production/**", "node_modules/**"] },
   {
     rules: {
       // The console is server-rendered and internal: <a> is a full reload on

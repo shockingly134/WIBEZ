@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { FlatList, Pressable, RefreshControl, Text, TextInput, View } from "react-native";
+import { FlatList, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
@@ -11,9 +11,10 @@ import {
   Avatar, Button, Empty, ErrorNotice, FadeIn, ListSkeleton, Screen, Touchable,
 } from "@/components/ui";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
-import { Logo } from "@/components/logo";
 import { Lottie } from "@/components/lottie";
 import { inviteAnimation } from "@/animations";
+import { useAdaptiveLayout } from "@/lib/adaptive-layout";
+import { PlanChevron, PlanPeek } from "@/components/plan-peek";
 
 /** What a member sees. Nothing here exposes the queue's internals. */
 function statusTone(status: string): "brand" | "good" | "warn" | "neutral" {
@@ -95,6 +96,8 @@ function GroupRow({ group, index }: { group: GroupSummary; index: number }) {
   const live = group.live_request;
   const last = group.last_message;
   const unread = group.unread_count > 0;
+  const [expandedPlan, setExpandedPlan] = useState<string | null>(null);
+  const expanded = !!live && expandedPlan === live.id;
 
   const preview = last
     ? `${last.mine ? "You: " : last.kind === "host" ? "" : `${last.author_name.split(" ")[0]}: `}${last.body}`
@@ -105,7 +108,7 @@ function GroupRow({ group, index }: { group: GroupSummary; index: number }) {
 
   return (
     <FadeIn delay={Math.min(index, 6) * 40}>
-      <Touchable onPress={() => router.push(`/groups/${group.id}/chat`)}>
+      <Touchable surfaceFeedback accessibilityLabel={`Open chat: ${group.name}`} onPress={() => router.push(`/groups/${group.id}/chat`)}>
         <View style={styles.row}>
           <RingedAvatar group={group} unread={unread} />
 
@@ -140,20 +143,24 @@ function GroupRow({ group, index }: { group: GroupSummary; index: number }) {
               )}
             </View>
 
-            {live ? (
-              <View style={styles.live}>
-                <View style={[styles.liveDot, { backgroundColor: toneColour(statusTone(live.status)) }]} />
-                <Text style={styles.liveTitle} numberOfLines={1}>{live.title}</Text>
-                <Text style={styles.liveStatus} numberOfLines={1}>
-                  {REQUEST_STATUS_COPY[live.status] ?? live.status}
-                </Text>
-              </View>
-            ) : (
-              <MetaChips group={group} />
-            )}
+            {!live && <MetaChips group={group} />}
           </View>
         </View>
       </Touchable>
+      {live && <Touchable
+        surfaceFeedback expanded={expanded}
+        accessibilityLabel={`${expanded ? "Close" : "Preview"} latest plan for ${group.name}`}
+        onPress={() => setExpandedPlan(expanded ? null : live.id)}
+        style={{ marginLeft: 80, marginTop: -10, minHeight: 48, flexDirection: "row", alignItems: "center", gap: 6, paddingRight: 8 }}
+      >
+        <View style={[styles.liveDot, { backgroundColor: toneColour(statusTone(live.status)) }]} />
+        <View style={{ flex: 1, gap: 3 }}>
+          <Text style={styles.liveTitle} numberOfLines={1}>{live.title}</Text>
+          <Text style={styles.liveStatus}>{REQUEST_STATUS_COPY[live.status] ?? live.status}</Text>
+        </View>
+        <PlanChevron expanded={expanded} />
+      </Touchable>}
+      {live && expanded && <PlanPeek key={live.id} planId={live.id} />}
     </FadeIn>
   );
 }
@@ -162,6 +169,7 @@ export default function GroupsScreen() {
   const { t } = useTheme();
   const styles = useStylesSheet();
   const { data, error, loading, reload } = useApi(() => api.listGroups(true));
+  const { split, gutter } = useAdaptiveLayout();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
 
@@ -196,10 +204,12 @@ export default function GroupsScreen() {
 
   return (
     <Screen>
+      <View style={{ flex: 1, flexDirection: "row" }}>
       <FlatList
+        style={{ flex: 1 }}
         data={groups}
         keyExtractor={(g) => g.id}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[styles.list, { paddingHorizontal: gutter }]}
         keyboardShouldPersistTaps="handled"
         refreshControl={
           <RefreshControl refreshing={loading} onRefresh={reload} tintColor={t.dim} />
@@ -209,20 +219,20 @@ export default function GroupsScreen() {
             <View style={styles.headerBlock}>
               <View style={styles.header}>
                 <View style={styles.titleRow}>
-                  <Logo size={30} />
                   <Text style={styles.title}>Chats</Text>
                 </View>
 
                 <View style={styles.actions}>
-                  <Touchable accessibilityLabel="Discover groups and activities" onPress={() => router.push("/discover")} style={styles.action}>
+                  <Touchable accessibilityLabel="Explore events" onPress={() => router.push("/feed")} style={styles.action}>
                     <Ionicons name="compass-outline" size={19} color={t.text} />
                   </Touchable>
-                  <Touchable accessibilityLabel="Create a group" onPress={() => router.push("/groups/new")} style={styles.action}>
-                    <Ionicons name="create-outline" size={19} color={t.text} />
+                  <Touchable accessibilityLabel="Create a group" onPress={() => router.push("/groups/new")} style={[styles.action, { backgroundColor: t.brand }]}>
+                    <Ionicons name="create-outline" size={21} color={t.onBrand} />
 
                   </Touchable>
                 </View>
               </View>
+              <Text style={styles.subtitle}>{counts.all} {counts.all === 1 ? "group" : "groups"} · {counts.plans} with plans</Text>
 
               <View style={styles.searchBox}>
                 <Ionicons name="search" size={16} color={t.dim} />
@@ -281,7 +291,7 @@ export default function GroupsScreen() {
         ListEmptyComponent={
           query.length > 0 || filter !== "all" ? (
             <Empty
-              emoji="🔍"
+              art={<Ionicons name="search-outline" size={32} color={t.violet} />}
               title="Nothing here"
               body={query.length > 0
                 ? `No chat matching "${query.trim()}".`
@@ -297,8 +307,21 @@ export default function GroupsScreen() {
           )
         }
       />
+      {split && <ScrollView style={styles.aside} contentContainerStyle={{ padding: 28, gap: 18 }}>
+        <Ionicons name="calendar-outline" size={32} color={t.violet} />
+        <Text style={styles.asideTitle}>In the works</Text>
+        <Text style={styles.asideBody}>Plans from your groups</Text>
+        {all.filter(g => !g.archived_at && g.live_request).slice(0, 5).map(g => <Touchable surfaceFeedback key={g.id} onPress={() => router.push(`/requests/${g.live_request!.id}`)} style={styles.asidePlan}>
+          <Text style={styles.groupName}>{g.live_request!.title}</Text>
+          <Text style={styles.asideBody}>{g.name}</Text>
+          <Text style={{ ...type.smallMed, color: t.violet }}>{REQUEST_STATUS_COPY[g.live_request!.status] ?? g.live_request!.status}</Text>
+        </Touchable>)}
+        {!counts.plans && <Text style={styles.asideBody}>Group plans appear here when you start one.</Text>}
+        <Button label="Explore events" variant="secondary" onPress={() => router.push("/feed")} />
+      </ScrollView>}
+      </View>
 
-      {all.length > 0 && (
+      {all.length > 0 && !split && (
         <Touchable accessibilityLabel="Create a group" onPress={() => router.push("/groups/new")} style={styles.fab} haptic="medium">
           <LinearGradient
             colors={[t.brand, t.brandDeep]}
@@ -315,7 +338,12 @@ export default function GroupsScreen() {
 
 const useStylesSheet = makeStyles((t) => ({
   list: { padding: space.lg, paddingBottom: 96, flexGrow: 1 },
-  headerBlock: { gap: space.md, marginBottom: space.sm },
+  headerBlock: { gap: 16, marginBottom: 18, paddingTop: 12 },
+  subtitle: { ...type.small, color: t.muted, marginTop: -8 },
+  aside: { width: 324, flexGrow: 0, backgroundColor: t.surface, borderLeftWidth: 1, borderColor: t.border },
+  asideBody: { ...type.small, color: t.muted, lineHeight: 21 },
+  asideTitle: { ...type.title, color: t.text, fontSize: 28 },
+  asidePlan: { gap: 8, paddingVertical: 18, borderBottomWidth: 1, borderColor: t.border },
 
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   titleRow: { flexDirection: "row", alignItems: "center", gap: space.sm },
@@ -343,9 +371,9 @@ const useStylesSheet = makeStyles((t) => ({
     paddingHorizontal: 16, paddingVertical: 12,
     borderRadius: radius.pill, borderWidth: 1, borderColor: t.border,
   },
-  filterOn: { borderColor: t.violet, backgroundColor: t.violetSoft },
+  filterOn: { borderColor: t.violet, backgroundColor: t.violet },
   filterText: { ...type.smallMed, color: t.muted },
-  filterTextOn: { color: t.violet },
+  filterTextOn: { color: t.onViolet },
   filterCount: {
     minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5,
     backgroundColor: t.surfaceAlt, alignItems: "center", justifyContent: "center",
@@ -356,7 +384,7 @@ const useStylesSheet = makeStyles((t) => ({
   filterCountText: { ...type.micro, color: t.muted, letterSpacing: 0, fontSize: 10 },
   filterCountTextOn: { color: t.onBrand },
 
-  row: { flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.md },
+  row: { flexDirection: "row", alignItems: "center", gap: 16, paddingVertical: 18 },
   rowBody: { flex: 1, gap: 4 },
   separator: { height: 1, backgroundColor: t.border, marginLeft: 68 },
 
@@ -376,9 +404,9 @@ const useStylesSheet = makeStyles((t) => ({
   },
 
   rowTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm },
-  groupName: { ...type.heading, fontSize: 18, color: t.text, flex: 1 },
-  when: { ...type.micro, color: t.dim, letterSpacing: 0 },
-  whenUnread: { color: t.brand },
+  groupName: { ...type.heading, fontSize: 19, color: t.text, flexShrink: 1 },
+  when: { ...type.micro, color: t.dim, letterSpacing: 0, maxWidth: "35%" },
+  whenUnread: { color: t.brandText },
   rowBottom: { flexDirection: "row", alignItems: "center", gap: space.sm },
   preview: { ...type.small, color: t.muted, flex: 1 },
   previewUnread: { color: t.text, fontWeight: "600" },
@@ -388,10 +416,10 @@ const useStylesSheet = makeStyles((t) => ({
   },
   badgeText: { ...type.micro, color: t.onBrand, letterSpacing: 0 },
 
-  live: { flexDirection: "row", alignItems: "center", gap: 6 },
+  live: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap", marginTop: 4 },
   liveDot: { width: 6, height: 6, borderRadius: 3 },
   liveTitle: { ...type.micro, color: t.muted, letterSpacing: 0, flexShrink: 1 },
-  liveStatus: { ...type.micro, color: t.dim, letterSpacing: 0 },
+  liveStatus: { ...type.micro, color: t.violet, letterSpacing: 0, flexShrink: 1 },
 
   chips: { flexDirection: "row", gap: 6 },
   chip: {

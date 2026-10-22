@@ -1,143 +1,126 @@
-import { useMemo, useRef, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { useRef, useState } from "react";
+import { ScrollView, Text, TextInput, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import * as Crypto from "expo-crypto";
 import QRCode from "react-native-qrcode-svg";
-import { notify } from "@/lib/dialog";
+import { convertToSgd, decimalMinor, foreignForSgd, formatForeignMinor, settlementRateLabel, MAX_EXPENSE_CENTS, type SettlementCreateInput, type SettlementForeignPayment, type WalletRate } from "@wibez/core";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { money } from "@/lib/format";
-import { Button, Card, Loading, Screen, SectionLabel } from "@/components/ui";
-import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
+import { Button, Card, ErrorNotice, Screen, Touchable } from "@/components/ui";
+import { SettlementConversion } from "@/components/settlement-conversion";
+import { makeStyles, type, useTheme } from "@/components/theme";
 
-/**
- * Paying somebody back.
- *
- * WIBEZ is not in this transaction. The QR goes to their bank account, the
- * money moves bank to bank, and nothing here ever learns whether it arrived —
- * which is why the button says "I've sent it" and only they can confirm it.
- *
- * Their bank display name sits above the QR on purpose: it is the one thing the
- * payer can check against their own banking app before the money is gone.
- */
+const currencies = ["SGD", "USD", "MYR", "AUD", "EUR", "GBP", "JPY", "THB", "IDR", "INR", "HKD", "CNY", "KRW", "VND", "PHP", "KWD", "BHD"];
+type Method = "paynow" | "cash" | "other";
+
+/** Money moves outside WIBEZ. Only recipient confirmation changes balances. */
 export default function SettleScreen() {
-  const { t } = useTheme();
-  const styles = useStylesSheet();
-  const { groupId, userId, amount } = useLocalSearchParams<{
-    groupId: string; userId: string; amount?: string;
-  }>();
+  const { t } = useTheme(), s = useStyles();
+  const { groupId, userId, amount } = useLocalSearchParams<{ groupId: string; userId: string; amount?: string }>();
   const amountCents = Number(amount ?? 0);
-
-  const qr = useApi(
-    () => api.money.peerPaynow(groupId!, userId!, amountCents),
-    [groupId, userId, amountCents],
-  );
-  const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState(false);
-  // A short non-secret intent ID survives failed requests and repeated taps.
-  const intentKey = useMemo(() => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`, [groupId, userId, amountCents]);
-  const sending = useRef(false);
-  const intentMethod = useRef<"paynow" | "cash" | "other" | null>(null);
-
-  async function markSent(method: "paynow" | "cash" | "other") {
-    if (sending.current || sent) return;
-    sending.current = true;
-    intentMethod.current ??= method;
-    setBusy(true);
+  const valid = Number.isSafeInteger(amountCents) && amountCents > 0 && amountCents <= MAX_EXPENSE_CENTS;
+  const [currency, setCurrency] = useState("SGD");
+  const [paymentDate, setPaymentDate] = useState(() => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Singapore" }));
+  const [rate, setRate] = useState<WalletRate | null>(null), [original, setOriginal] = useState("");
+  const [rateLoading, setRateLoading] = useState(false), [busy, setBusy] = useState(false), [sent, setSent] = useState(false);
+  const [locked, setLocked] = useState(false), [error, setError] = useState("");
+  const [savedFx, setSavedFx] = useState<SettlementForeignPayment | null>(null);
+  const rateGeneration = useRef(0), sending = useRef(false), intent = useRef<SettlementCreateInput | null>(null);
+  const payee = useApi(() => api.publicProfile(userId!), [userId]);
+  const qr = useApi(() => valid && currency === "SGD" ? api.money.peerPaynow(groupId!, userId!, amountCents) : Promise.resolve(null), [groupId, userId, amountCents, currency, valid]);
+  function invalidateRate() { rateGeneration.current++; setRate(null); setOriginal(""); setRateLoading(false); setError(""); }
+  async function getRate() {
+    const generation = ++rateGeneration.current;
+    setRateLoading(true); setError("");
     try {
-      await api.money.settle(groupId!, {
-        to_user_id: userId!, amount_cents: amountCents, method: intentMethod.current,
-        // One key per attempt at this screen: two taps are one settlement.
-        idempotency_key: intentKey,
-      });
-      setSent(true);
-    } catch (e) {
-      notify("Couldn't record that", e instanceof Error ? e.message : "Try again");
-    } finally {
-      sending.current = false;
-      setBusy(false);
+      const result = await api.walletPlus.rate(currency, paymentDate);
+      if (generation !== rateGeneration.current) return;
+      const suggested = foreignForSgd(amountCents, result);
+      setRate(result);
+      if (!original.trim()) setOriginal(formatForeignMinor(suggested, currency, result.minor_digits).slice(currency.length + 1));
+    } catch (e) { if (generation === rateGeneration.current) setError(e instanceof Error ? e.message : "Could not get a published rate. Try again."); }
+    finally { if (generation === rateGeneration.current) setRateLoading(false); }
+  }
+  let converted = currency === "SGD" ? amountCents : 0;
+  let originalMinor = 0, inputError = "";
+  if (currency !== "SGD" && rate && original) {
+    try { originalMinor = decimalMinor(original, rate.minor_digits); converted = convertToSgd(originalMinor, rate); }
+    catch (e) { inputError = e instanceof Error ? e.message : "Check the amount"; }
+  }
+  async function markSent(method: Method) {
+    if (sending.current || sent || !valid || !converted || inputError || rateLoading) return;
+    sending.current = true; setBusy(true); setError("");
+    if (!intent.current) {
+      rateGeneration.current++;
+      intent.current = {
+        to_user_id: userId!, amount_cents: converted, method, idempotency_key: Crypto.randomUUID(),
+        foreign: currency !== "SGD" && rate ? { currency, amount_minor: originalMinor, rate_id: rate.id, payment_date: paymentDate } : null,
+      };
+      setLocked(true);
     }
+    try {
+      const result = await api.money.settle(groupId!, intent.current);
+      setSavedFx(result.foreign_payment); setSent(true);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not record the payment. Retry the same payment below."); }
+    finally { sending.current = false; setBusy(false); }
   }
-
-  if (sent) {
-    return (
-      <Screen>
-        <View style={styles.done}>
-          <View style={styles.tick}>
-            <Ionicons name="paper-plane" size={30} color={t.onBrand} />
-          </View>
-          <Text style={styles.heading}>Marked as sent</Text>
-          <Text style={styles.sub}>
-            They&apos;ll see it straight away and can confirm it landed. We never see
-            this money, so only they can say it arrived.
-          </Text>
-          <Button label="Back to the money" variant="secondary"
-                  onPress={() => router.replace(`/groups/${groupId}/money`)} />
-        </View>
-      </Screen>
-    );
-  }
-
-  if (qr.loading) return <Screen><Loading /></Screen>;
-
-  return (
-    <Screen>
-      <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.amount}>{money(amountCents)}</Text>
-
-        {qr.data ? (
-          <>
-            <Text style={styles.payee}>to {qr.data.payee_display_name}</Text>
-            {/* White quiet zone: a scanner needs the margin, and the app's own
-                background is not guaranteed to be light. */}
-            <View style={styles.qrWrap}>
-              <QRCode value={qr.data.qr_payload} size={216} />
-            </View>
-            <Text style={styles.reference}>{qr.data.reference}</Text>
-            <Text style={styles.note}>
-              Scan this with your banking app. Check the name it shows matches
-              before you send — the money goes straight to them, not through us.
-            </Text>
-          </>
-        ) : (
-          /* No shared PayNow number is not a failure — it is just a different
-             way to settle. Saying so beats an error the group cannot act on. */
-          <Card tone="amber" style={styles.fallback}>
-            <Text style={styles.fallbackTitle}>No PayNow number</Text>
-            <Text style={styles.fallbackBody}>
-              {qr.error ?? "They haven't shared one."} Settle it between yourselves
-              however you like, then mark it below.
-            </Text>
-          </Card>
-        )}
-
-        <SectionLabel>Once you&apos;ve paid</SectionLabel>
-        <Button label={busy ? "Recording…" : "I've sent it"}
-                onPress={() => markSent("paynow")} disabled={busy || amountCents <= 0} />
-        <Button label="Paid in cash" variant="secondary"
-                onPress={() => markSent("cash")} disabled={busy || amountCents <= 0} />
+  if (!valid) return <Screen><ErrorNotice message="Choose a valid SGD balance from your group before recording a payment." /></Screen>;
+  if (sent) return <Screen><View style={s.content}>
+    <Text style={s.title}>Payment recorded</Text>
+    <Text style={s.body}>Pending recipient confirmation. Your balance changes only after they confirm receipt.</Text>
+    {savedFx && <Card><SettlementConversion payment={savedFx} sgdCents={intent.current!.amount_cents} /></Card>}
+    <Button label="Back to the money" onPress={() => router.replace(`/groups/${groupId}/money`)} />
+  </View></Screen>;
+  return <Screen><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
+    <View style={{ gap: 8 }}><Text style={s.title}>Pay someone back</Text><Text style={s.body}>To {payee.data?.display_name ?? "your group member"}</Text><Text style={s.body}>Selected balance: <Text style={{ color: t.text, fontWeight: "700" }}>{money(amountCents)}</Text></Text></View>
+    <View style={{ gap: 12 }}>
+      <Text style={s.label}>Payment currency</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, padding: 6 }}>
+        {currencies.map(c => <Touchable key={c} accessibilityRole="tab" selected={currency === c} disabled={locked} onPress={() => { invalidateRate(); setCurrency(c); }} style={[s.chip, currency === c && { backgroundColor: t.violetSoft }]}><Text style={{ color: currency === c ? t.violet : t.muted, fontWeight: "600" }}>{c}</Text></Touchable>)}
       </ScrollView>
-    </Screen>
-  );
+    </View>
+    {currency !== "SGD" ? <Card style={{ gap: 16 }}>
+      <Text style={s.label}>Payment date · Singapore</Text>
+      <TextInput accessibilityLabel="Payment date YYYY-MM-DD" editable={!locked} style={s.input} value={paymentDate} onChangeText={v => { invalidateRate(); setPaymentDate(v); }} placeholder="YYYY-MM-DD" placeholderTextColor={t.muted} />
+      <Button variant="secondary" label={rateLoading ? "Getting rate…" : rate ? "Refresh published rate" : "Get published rate"} disabled={locked || rateLoading} onPress={() => void getRate()} />
+      {rate && <>
+        <Text style={s.label}>Amount paid in {currency}</Text>
+        <TextInput accessibilityLabel={`Amount paid in ${currency}`} editable={!locked} keyboardType="decimal-pad" style={s.input} value={original} onChangeText={setOriginal} />
+        {!!inputError && <Text accessibilityRole="alert" style={{ color: t.red }}>{inputError}</Text>}
+        {!!converted && !inputError && <View style={{ gap: 8 }}>
+          <Text style={s.conversion}>{money(converted)} toward the SGD balance</Text>
+          <Text style={s.body}>{settlementRateLabel(rate)}</Text>
+          <Text style={s.small}>{rate.source} · Published {rate.rate_date}. Rate display rounded to 6 decimals; calculation uses full precision.</Text>
+          {converted !== amountCents && <Text style={{ ...s.body, color: t.amber }}>{money(Math.abs(converted - amountCents))} {converted < amountCents ? "less" : "more"} than the selected balance. Review the rounded amount before recording.</Text>}
+        </View>}
+      </>}
+      <Text style={s.small}>Send money outside WIBEZ, using a method you both agree on. This reference rate may differ from your bank’s rate and fees. The recipient reviews the currency and amount before confirming.</Text>
+    </Card> : <View style={{ gap: 16 }}>
+      {qr.data ? <>
+        <Text style={s.body}>PayNow to {qr.data.payee_display_name} · SGD only</Text>
+        <View style={{ alignSelf: "center", backgroundColor: "#FFFFFF", padding: 24, borderRadius: 24 }}><QRCode value={qr.data.qr_payload} size={216} /></View>
+        <Text style={s.small}>{qr.data.reference} · Check the recipient’s name in your banking app.</Text>
+      </> : <Text style={s.body}>{qr.loading ? "Loading PayNow details…" : "PayNow unavailable. You can still record a cash payment or an external transfer."}</Text>}
+    </View>}
+    {!!error && <ErrorNotice message={error} />}
+    <Text style={s.label}>{locked ? "Retry this same payment" : "After you have paid"}</Text>
+    {locked ? <Button label={busy ? "Recording…" : "Retry recording payment"} disabled={busy} onPress={() => void markSent(intent.current!.method ?? "other")} /> : <>
+      {currency === "SGD" && <Button label="I sent it with PayNow" disabled={busy || !qr.data} onPress={() => void markSent("paynow")} />}
+      <Button label="Record external transfer" disabled={busy || rateLoading || !converted || !!inputError} onPress={() => void markSent("other")} />
+      <Button label={`Record cash payment${currency !== "SGD" ? ` · ${currency}` : ""}`} variant="secondary" disabled={busy || rateLoading || !converted || !!inputError} onPress={() => void markSent("cash")} />
+    </>}
+    <Text style={s.small}>WIBEZ records the payment and holds no funds. Claims remain pending until the recipient confirms. The recorded rate stays fixed.</Text>
+  </ScrollView></Screen>;
 }
 
-const useStylesSheet = makeStyles((t) => ({
-  content:       { padding: space.lg, gap: space.sm, alignItems: "center",
-                   paddingBottom: space.xxl },
-  amount:        { ...type.display, color: t.text, paddingTop: space.lg },
-  payee:         { ...type.body, color: t.muted, marginBottom: space.md },
-  qrWrap:        { backgroundColor: "#FFFFFF", padding: space.lg, borderRadius: radius.lg },
-  reference:     { ...type.smallMed, color: t.muted, letterSpacing: 1,
-                   paddingVertical: space.md },
-  note:          { ...type.small, color: t.muted, textAlign: "center",
-                   lineHeight: 19, paddingHorizontal: space.md, paddingBottom: space.md },
-  fallback:      { gap: space.xs, width: "100%" },
-  fallbackTitle: { ...type.bodyMed, color: t.text },
-  fallbackBody:  { ...type.small, color: t.muted, lineHeight: 19 },
-  done:          { flex: 1, alignItems: "center", justifyContent: "center",
-                   gap: space.md, padding: space.xl },
-  tick:          { width: 64, height: 64, borderRadius: 32, backgroundColor: t.brand,
-                   alignItems: "center", justifyContent: "center" },
-  heading:       { ...type.title, color: t.text },
-  sub:           { ...type.body, color: t.muted, textAlign: "center", lineHeight: 22 },
+const useStyles = makeStyles(t => ({
+  content: { width: "100%", maxWidth: 680, alignSelf: "center", padding: 20, paddingBottom: 40, gap: 24 },
+  title: { ...type.title, color: t.text },
+  label: { ...type.bodyMed, color: t.text },
+  body: { ...type.body, color: t.muted, lineHeight: 24 },
+  small: { color: t.muted, fontSize: 13, lineHeight: 20 },
+  conversion: { color: t.text, fontSize: 20, lineHeight: 28, fontWeight: "700", fontVariant: ["tabular-nums"] },
+  input: { minHeight: 52, padding: 14, color: t.text, backgroundColor: t.surfaceAlt, borderRadius: 16, fontSize: 16 },
+  chip: { minHeight: 48, paddingHorizontal: 16, alignItems: "center", justifyContent: "center", borderRadius: 24, backgroundColor: t.surface },
 }));

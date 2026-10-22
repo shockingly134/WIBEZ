@@ -84,6 +84,11 @@ export default function SettingsScreen() {
     <Screen>
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.heading}>Settings</Text>
+        <Card style={{ gap: space.md }}>
+          <Text style={styles.cardTitle}>Your assistant & reminders</Text>
+          <Button label="Assistant, memory & main calendar" variant="secondary" onPress={() => router.push("/settings/assistant")} />
+          <Button label="Notification settings & inbox" variant="secondary" onPress={() => router.push("/settings/notifications")} />
+        </Card>
 
         {/* Deliberately separate from the number you sign in with. That one is
             never shown to anybody; this one is a payout instrument you enter on
@@ -225,13 +230,13 @@ const useStylesSheet = makeStyles((t) => ({
                  borderRadius: radius.md, borderWidth: 1, borderColor: t.border },
   modeOn:      { borderColor: t.brand, backgroundColor: t.brandSoft },
   modeLabel:   { ...type.smallMed, color: t.muted },
-  modeLabelOn: { color: t.brand },
+  modeLabelOn: { color: t.brandText },
   input:       { backgroundColor: t.surfaceAlt, borderRadius: radius.sm,
                  padding: space.md, color: t.text, ...type.body },
   switchRow:   { flexDirection: "row", alignItems: "center", gap: space.sm },
   switchLabel: { ...type.body, color: t.text },
   switchHint:  { ...type.micro, color: t.muted, marginTop: 2 },
-  content: { padding: space.lg, gap: space.lg },
+  content: { padding: 24, gap: 24, maxWidth: 800, width: "100%", alignSelf: "center", paddingBottom: 48 },
   heading: { ...type.display, color: t.text },
   cardTitle: { ...type.heading, color: t.text },
   body: { ...type.small, color: t.muted, lineHeight: 20 },

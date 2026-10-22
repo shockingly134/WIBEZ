@@ -3,6 +3,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
+import { SettlementConversion } from "@/components/settlement-conversion";
 import { money, relative } from "@/lib/format";
 import {
   Avatar, Button, Card, Empty, ErrorNotice, ListSkeleton, Screen,
@@ -64,10 +65,9 @@ export default function MoneyScreen() {
         </View>
 
         <Button label="Add an expense"
-                onPress={() => router.push(`/groups/${id}/expenses/new`)} />
+                onPress={() => router.push(`/wallet/compose?group_id=${id}`)} />
 
-        {/* Somebody says they have paid you. The balance has already moved — this
-            is the payee's chance to say it never arrived. */}
+        {/* Claims do not move the balance until the recipient confirms receipt. */}
         {pending.length > 0 && (
           <>
             <SectionLabel>Waiting on you</SectionLabel>
@@ -76,6 +76,10 @@ export default function MoneyScreen() {
                 <Text style={styles.claimText}>
                   {nameOf(s.from_user_id)} says they sent you {money(s.amount_cents)}
                 </Text>
+                {s.foreign_payment && <>
+                  <SettlementConversion payment={s.foreign_payment} sgdCents={s.amount_cents} />
+                  <Text style={styles.claimText}>Confirm only if you received this currency and amount.</Text>
+                </>}
                 <View style={styles.claimRow}>
                   <Button label="Got it" onPress={async () => {
                     await api.money.confirmSettlement(s.id);

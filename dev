@@ -1,0 +1,8 @@
+#!/bin/sh
+# Resolve this checkout even when invoked through the old LTA symlink.
+cd "$(dirname "$0")" || exit 1
+if ! command -v node >/dev/null 2>&1; then
+  echo "Install Node.js 20 or newer, reopen Terminal, then run ./dev again."
+  exit 1
+fi
+exec node scripts/dev.mjs "$@"

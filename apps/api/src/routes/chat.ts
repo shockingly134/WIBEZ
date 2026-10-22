@@ -8,6 +8,7 @@ import { badRequest, conflict, forbidden, notFound, ok } from "../http";
 import { isBlockedBetween } from "../services/blocks";
 import { requireAuth } from "../middleware/auth";
 import { requireMember, requireGroupWritable } from "../services/groups";
+import { enqueueChatNotifications } from "../services/notification-reminders";
 
 
 /** Authenticated PostgreSQL chat. Polling clients receive a complete recent snapshot;
@@ -195,6 +196,9 @@ chatRoutes.post("/groups/:groupId/messages", async (c) => {
             WHERE thread_id = ${threadId}::uuid AND user_id = ${actor.id}`;
 
   const [row] = await sql`${selectMessages(actor.id)} WHERE m.id = ${inserted!.id}`;
+  // Delivery also has a worker scan fallback. A temporary alert outage must not
+  // make a successfully stored chat message look as though it failed to send.
+  await enqueueChatNotifications(inserted!.id as string).catch(() => undefined);
   return ok(c, row, 201);
 });
 

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Modal, ScrollView, Text, View } from "react-native";
+import { Modal, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import type { SocialPerson, Story } from "@wibez/core";
@@ -14,7 +14,7 @@ export function CreateMenu() {
   return (
     <>
       <Touchable
-        accessibilityLabel="Add photo, story or event"
+        accessibilityLabel="Create an event"
         onPress={() => setOpen(true)}
         style={s.add}
       >
@@ -40,18 +40,6 @@ export function CreateMenu() {
             </View>
             {(
               [
-                [
-                  "camera-outline",
-                  "Photo post",
-                  "Share a moment with the community",
-                  "/feed/new",
-                ],
-                [
-                  "sparkles-outline",
-                  "Story",
-                  "A photo that disappears after 24 hours",
-                  "/stories/new",
-                ],
                 [
                   "calendar-outline",
                   "Open event",
@@ -130,12 +118,15 @@ export function StoryRail({ stories }: { stories: Story[] }) {
 export function PersonCard({
   person,
   onChange,
+  layout = "card",
 }: {
   person: SocialPerson;
   onChange: () => void;
+  layout?: "card" | "row";
 }) {
   const s = styles();
   const { t } = useTheme();
+  const { fontScale } = useWindowDimensions();
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   async function follow() {
@@ -152,6 +143,25 @@ export function PersonCard({
       setBusy(false);
     }
   }
+  if (layout === "row") return (
+    <View style={s.personListItem}>
+      <View style={[s.personRow, fontScale >= 1.4 && { flexDirection: "column", alignItems: "stretch" }]}>
+        <View style={{ flex: fontScale >= 1.4 ? undefined : 1, minWidth: 0 }}>
+          <Touchable surfaceFeedback accessibilityLabel={`View ${person.display_name}'s profile`} onPress={() => router.push(`/users/${person.id}`)} style={s.personIdentity}>
+            <Avatar name={person.display_name} url={person.avatar_url} size={48} />
+            <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+              <Text numberOfLines={2} style={s.personName}>{person.display_name}</Text>
+              <Text numberOfLines={2} style={s.meta}>{person.shared_groups ? `${person.shared_groups} shared group${person.shared_groups === 1 ? "" : "s"}` : (person.neighbourhood ?? "Wibez community")}</Text>
+            </View>
+          </Touchable>
+        </View>
+        <View style={{ minWidth: 104, maxWidth: fontScale >= 1.4 ? undefined : 150, alignSelf: fontScale >= 1.4 ? "flex-start" : "center" }}>
+          <Button full={false} label={busy ? "Updating…" : person.following ? "Following" : person.follows_you ? "Follow back" : "Follow"} variant={person.following ? "secondary" : "primary"} disabled={busy} onPress={() => void follow()} />
+        </View>
+      </View>
+      {!!error && <Text accessibilityRole="alert" style={{ color: t.red, fontSize: 13, lineHeight: 20 }}>{error}</Text>}
+    </View>
+  );
   return (
     <View style={s.person}>
       <Touchable
@@ -252,6 +262,10 @@ const styles = makeStyles((t) => ({
     backgroundColor: t.surface,
     gap: 14,
   },
+  personListItem: { paddingVertical: 16, gap: 8, borderBottomWidth: 1, borderColor: t.border },
+  personRow: { flexDirection: "row", alignItems: "center", gap: 16 },
+  personIdentity: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56 },
+  personName: { ...type.bodyMed, color: t.text, lineHeight: 23 },
 }));
 
 export function WibezMeter({ score, band }: { score: number; band: string }) {
@@ -263,17 +277,17 @@ export function WibezMeter({ score, band }: { score: number; band: string }) {
       style={{
         paddingHorizontal: 20,
         paddingVertical: 12,
-        backgroundColor: t.bg,
+        backgroundColor: t.surface,
         borderBottomWidth: 1,
         borderColor: t.border,
         gap: 7,
       }}
     >
-      <View style={s.row}>
-        <Text style={{ ...type.smallMed, color: t.text }}>
+      <View style={[s.row, { flexWrap: "wrap" }]}>
+        <Text style={{ ...type.smallMed, color: t.text, flexShrink: 1 }}>
           Wibez meter <Text style={{ color: t.muted }}>· {band}</Text>
         </Text>
-        <Text style={{ ...type.heading, color: t.violet }}>
+        <Text style={{ ...type.heading, color: t.violet, fontVariant: ["tabular-nums"] }}>
           {score}
           <Text style={{ ...type.micro, color: t.muted }}> / 100</Text>
         </Text>

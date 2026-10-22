@@ -25,6 +25,7 @@ export const ActivityRequestSchema = z.object({
   id:                    z.string().uuid(),
   group_id:              z.string().uuid(),
   created_by:            z.string().uuid(),
+  organiser_id:          z.string().uuid().nullable().optional(),
   source:                RequestSourceSchema,
   activity_type:         text(50),
   title:                 text(140),

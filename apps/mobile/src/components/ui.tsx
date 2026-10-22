@@ -1,17 +1,21 @@
 import type { ReactNode } from "react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator, Animated, Easing, Image, Pressable, StyleSheet,
   Text, View, type AccessibilityRole, type StyleProp, type ViewStyle,
 } from "react-native";
-import { useReducedMotion } from "@/lib/motion";
+import { useMotionActive, useReducedMotion } from "@/lib/motion";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
 import { avatarGradient, elevationFor, initials, makeStyles, radius, space, type, useTheme } from "./theme";
+import { ElectricBackground } from "./electric-background";
 
 export function Screen({ children }: { children: ReactNode }) {
   const styles = useStylesSheet();
-  return <View style={styles.screen}>{children}</View>;
+  return <View style={{ flex: 1, width: "100%" }}>
+    <ElectricBackground />
+    <View style={styles.screen}>{children}</View>
+  </View>;
 }
 
 /**
@@ -43,25 +47,72 @@ export function Card({
 
 /** A press that acknowledges itself. Scale plus a light tap, nothing more. */
 export function Touchable({
-  children, onPress, style, haptic = "light", disabled, accessibilityLabel, selected, accessibilityRole = "button",
+  children, onPress, style, haptic = "light", disabled, accessibilityLabel, accessibilityHint, selected, expanded, surfaceFeedback = false, accessibilityRole = "button",
 }: {
   children: ReactNode; onPress: () => void; style?: StyleProp<ViewStyle>;
-  haptic?: "light" | "medium" | "none"; disabled?: boolean; accessibilityLabel?: string; selected?: boolean; accessibilityRole?: AccessibilityRole;
+  haptic?: "light" | "medium" | "none"; disabled?: boolean; accessibilityLabel?: string; accessibilityHint?: string; selected?: boolean; expanded?: boolean; surfaceFeedback?: boolean; accessibilityRole?: AccessibilityRole;
 }) {
   const scale = useRef(new Animated.Value(1)).current;
+  const selection = useRef(new Animated.Value(1)).current;
+  const previousSelected = useRef(selected);
   const reduced = useReducedMotion();
+  const { t } = useTheme();
+  const [focused, setFocused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [pressed, setPressed] = useState(false);
+  const lift = useRef(new Animated.Value(0)).current;
+  const flattened = StyleSheet.flatten(style);
+  const { position, top, right, bottom, left, zIndex, ...visualStyle } = flattened ?? {};
+  const floating = position === "absolute";
+
+  useEffect(() => {
+    lift.stopAnimation();
+    const engaged = surfaceFeedback && !disabled && (hovered || focused || pressed);
+    if (reduced) { lift.setValue(engaged ? 1 : 0); return; }
+    const animation = Animated.timing(lift, {
+      toValue: engaged ? 1 : 0, duration: engaged ? 150 : 110,
+      easing: Easing.out(Easing.exp), useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [surfaceFeedback, disabled, hovered, focused, pressed, reduced, lift]);
+
+  useEffect(() => {
+    selection.stopAnimation();
+    selection.setValue(1);
+    const changed = previousSelected.current !== selected;
+    previousSelected.current = selected;
+    if (reduced || !selected || !changed) return;
+    selection.setValue(.96);
+    const animation = Animated.timing(selection, {
+      toValue: 1, duration: 180, easing: Easing.out(Easing.exp), useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [selected, reduced, selection]);
+
+  useEffect(() => {
+    if (reduced || disabled) { scale.stopAnimation(); scale.setValue(1); }
+    return () => scale.stopAnimation();
+  }, [reduced, disabled, scale]);
 
   const spring = (to: number) => {
+    scale.stopAnimation();
     if (reduced) { scale.setValue(1); return; }
     Animated.spring(scale, { toValue: to, useNativeDriver: true, speed: 40, bounciness: 4 }).start();
   };
 
   return (
     <Pressable
-      accessibilityRole={accessibilityRole} accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled: !!disabled, selected }}
+      accessibilityRole={accessibilityRole} accessibilityLabel={accessibilityLabel} accessibilityHint={accessibilityHint} accessibilityState={{ disabled: !!disabled, selected, expanded }}
       disabled={disabled}
-      onPressIn={() => spring(0.975)}
-      onPressOut={() => spring(1)}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      onHoverIn={() => setHovered(true)}
+      onHoverOut={() => setHovered(false)}
+      style={{ minWidth: 48, minHeight: 48, justifyContent: "center", borderRadius: radius.md, ...(floating ? { position, top, right, bottom, left, zIndex } : {}), ...(focused ? { outlineColor: t.focus, outlineWidth: 2, outlineStyle: "solid", outlineOffset: 3 } : {}) }}
+      onPressIn={() => { setPressed(true); spring(surfaceFeedback ? .985 : .975); }}
+      onPressOut={() => { setPressed(false); spring(1); }}
       onPress={() => {
         if (haptic !== "none") {
           void Haptics.impactAsync(
@@ -73,7 +124,8 @@ export function Touchable({
         onPress();
       }}
     >
-      <Animated.View style={[{ transform: [{ scale }] }, disabled && { opacity: 0.5 }, style]}>
+      <Animated.View style={[{ transform: [{ scale: Animated.multiply(scale, selection) }, { translateY: reduced ? 0 : lift.interpolate({ inputRange: [0, 1], outputRange: [0, -2] }) }] }, disabled && { opacity: 0.5 }, floating ? visualStyle : style]}>
+        {surfaceFeedback && <Animated.View pointerEvents="none" accessible={false} style={[StyleSheet.absoluteFill, { borderRadius: flattened?.borderRadius ?? 18, backgroundColor: t.violetSoft, opacity: lift.interpolate({ inputRange: [0, 1], outputRange: [0, .55] }) }]} />}
         {children}
       </Animated.View>
     </Pressable>
@@ -95,6 +147,7 @@ export function Button({
       <Text style={[
         styles.buttonLabel,
         variant === "ghost" && { color: t.muted },
+        variant === "primary" && { color: t.onBrand },
         variant === "danger" && { color: t.red },
       ]}>
         {label}
@@ -104,7 +157,7 @@ export function Button({
 
   if (variant === "primary") {
     return (
-      <Touchable accessibilityLabel={label} onPress={onPress} disabled={disabled} haptic="medium">
+      <Touchable surfaceFeedback accessibilityLabel={label} onPress={onPress} disabled={disabled} haptic="medium">
         <LinearGradient
           colors={[t.brand, t.brandDeep]}
           start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
@@ -117,7 +170,7 @@ export function Button({
   }
 
   return (
-    <Touchable accessibilityLabel={label} onPress={onPress} disabled={disabled}>
+    <Touchable surfaceFeedback accessibilityLabel={label} onPress={onPress} disabled={disabled}>
       <View style={[
         styles.button,
         variant === "secondary" && { backgroundColor: t.surfaceAlt },
@@ -138,7 +191,7 @@ export function Pill({ label, tone = "neutral", solid }: {
   const styles = useStylesSheet();
   const map = {
     neutral: [t.surfaceAlt, t.muted],
-    brand:   [t.brandSoft, t.brand],
+    brand:   [t.brandSoft, t.brandText],
     good:    [t.greenSoft, t.green],
     warn:    [t.amberSoft, t.amber],
     bad:     [t.redSoft, t.red],
@@ -148,9 +201,9 @@ export function Pill({ label, tone = "neutral", solid }: {
   return (
     <View style={[
       styles.pill,
-      { backgroundColor: solid ? map[1] : map[0] },
+      { backgroundColor: solid ? tone === "brand" ? t.brand : map[1] : map[0] },
     ]}>
-      <Text style={[styles.pillLabel, { color: solid ? t.bg : map[1] }]}>{label}</Text>
+      <Text style={[styles.pillLabel, { color: solid ? tone === "brand" ? t.onBrand : t.bg : map[1] }]}>{label}</Text>
     </View>
   );
 }
@@ -228,8 +281,9 @@ export function Skeleton({ height = 16, width = "100%", radius: r = radius.sm, s
   const { t } = useTheme();
   const pulse = useRef(new Animated.Value(0.4)).current;
   const reduced = useReducedMotion();
+  const active = useMotionActive();
   useEffect(() => {
-    if (reduced) { pulse.setValue(0.7); return; }
+    if (reduced || !active) { pulse.setValue(0.7); return; }
     const loop = Animated.loop(Animated.sequence([
       Animated.timing(pulse, { toValue: 0.9, duration: 800, useNativeDriver: true,
                                easing: Easing.inOut(Easing.quad) }),
@@ -238,7 +292,7 @@ export function Skeleton({ height = 16, width = "100%", radius: r = radius.sm, s
     ]));
     loop.start();
     return () => loop.stop();
-  }, [pulse, reduced]);
+  }, [pulse, reduced, active]);
 
   return (
     <Animated.View style={[
@@ -344,10 +398,10 @@ export function FadeIn({ children, delay = 0, style }: {
 }
 
 const useStylesSheet = makeStyles((t) => ({
-  screen: { flex: 1, backgroundColor: t.bg },
+  screen: { flex: 1, width: "100%", maxWidth: 1180, alignSelf: "center" },
   card: { backgroundColor: t.surface, borderRadius: radius.lg, padding: space.lg, ...elevationFor(t) },
 
-  button: { borderRadius: radius.md, paddingVertical: 15, paddingHorizontal: space.lg },
+  button: { borderRadius: 18, minHeight: 52, justifyContent: "center", paddingVertical: 15, paddingHorizontal: space.lg },
   buttonBare: { backgroundColor: "transparent", paddingVertical: 11 },
   buttonInner: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm },
   buttonLabel: { ...type.bodyMed, color: t.text },

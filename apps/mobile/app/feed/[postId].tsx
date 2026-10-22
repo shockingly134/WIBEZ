@@ -200,7 +200,7 @@ export default function PostScreen() {
                 color={p.liked_by_me ? t.brand : t.muted}
               />
               <Text
-                style={[styles.actionText, p.liked_by_me && { color: t.brand }]}
+                style={[styles.actionText, p.liked_by_me && { color: t.brandText }]}
               >
                 {p.like_count}
               </Text>

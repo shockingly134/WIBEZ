@@ -1,0 +1,34 @@
+import type postgres from "postgres";
+
+/** Purge personal working data in the account-deletion transaction. Financial
+ * expenses, shares, settlements, immutable receipts, attendance and host audit
+ * rows deliberately remain attached to the tombstoned user. */
+export async function purgeAccountPrivateData(tx:postgres.TransactionSql,userId:string) {
+  const [connection]=await tx`SELECT refresh_token_cipher FROM calendar_connections WHERE user_id=${userId}`;
+  await tx`DELETE FROM durable_jobs j WHERE j.payload->>'user_id'=${userId} OR j.payload->>'userId'=${userId}
+    OR j.payload->>'notificationId' IN(SELECT id::text FROM notifications WHERE user_id=${userId})
+    OR j.payload->>'message_id' IN(SELECT m.id::text FROM assistant_messages m JOIN assistant_conversations c ON c.id=m.conversation_id WHERE c.user_id=${userId})`;
+  await tx`DELETE FROM assistant_actions WHERE user_id=${userId}`;
+  await tx`DELETE FROM assistant_conversations WHERE user_id=${userId}`;
+  await tx`DELETE FROM assistant_memory WHERE user_id=${userId}`;
+  await tx`DELETE FROM assistant_settings WHERE user_id=${userId}`;
+  await tx`DELETE FROM calendar_managed_events WHERE user_id=${userId}`;
+  await tx`DELETE FROM calendar_oauth_states WHERE user_id=${userId}`;
+  await tx`DELETE FROM calendar_connections WHERE user_id=${userId}`;
+  await tx`DELETE FROM notifications WHERE user_id=${userId}`;
+  await tx`DELETE FROM push_devices WHERE user_id=${userId}`;
+  await tx`DELETE FROM notification_settings WHERE user_id=${userId}`;
+  await tx`DELETE FROM notification_daily_usage WHERE user_id=${userId}`;
+  await tx`DELETE FROM wallet_drafts WHERE user_id=${userId}`;
+  await tx`DELETE FROM wallet_recurring WHERE user_id=${userId}`;
+  await tx`DELETE FROM wallet_imports WHERE user_id=${userId}`;
+  await tx`DELETE FROM wallet_budgets WHERE user_id=${userId}`;
+  await tx`DELETE FROM wallet_split_templates WHERE user_id=${userId}`;
+  await tx`DELETE FROM wallet_receipts WHERE user_id=${userId}`;
+  await tx`DELETE FROM wallet_receipt_usage WHERE user_id=${userId}`;
+  await tx`DELETE FROM sessions WHERE user_id=${userId}`;
+  await tx`DELETE FROM payout_proxies WHERE user_id=${userId}`;
+  await tx`DELETE FROM personality WHERE user_id=${userId}`;
+  await tx`DELETE FROM profiles WHERE user_id=${userId}`;
+  return {googleTokenCipher:connection?.refresh_token_cipher as string|undefined};
+}

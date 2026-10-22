@@ -80,6 +80,7 @@ export default function ExpenseScreen() {
           {d.shares.length} {d.shares.length === 1 ? "person" : "people"}.
         </Text>
 
+        <Button label="Correction history & details" variant="secondary" onPress={() => router.push(`/wallet/history?id=${id}`)} />
         {mine && !d.voided_at && d.collected_by === "member" ? (
           <Button label="Remove it" variant="secondary" onPress={voidIt} />
         ) : null}

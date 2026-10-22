@@ -204,7 +204,7 @@ const useStylesSheet = makeStyles((t) => ({
   windowOn: { backgroundColor: t.brandSoft },
   windowText: { ...type.small, color: t.muted },
   windowTextOn: { color: t.text, fontWeight: "600" },
-  windowRank: { ...type.micro, color: t.brand },
+  windowRank: { ...type.micro, color: t.brandText },
   inline: { flexDirection: "row", gap: space.md },
   switchRow: { flexDirection: "row", alignItems: "flex-start", gap: space.md },
   switchLabel: { ...type.bodyMed, color: t.text },
