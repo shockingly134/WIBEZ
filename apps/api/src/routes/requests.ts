@@ -383,7 +383,7 @@ requestRoutes.post("/requests/:id/decide", async (c) => {
       if (!windows[parsed.data.window_index]) throw badRequest("invalid_window", "Choose one of this plan's time options");
       const [count] = await tx`SELECT count(*)::int AS n FROM request_votes v JOIN group_members m ON m.group_id=${req.group_id} AND m.user_id=v.user_id AND m.left_at IS NULL WHERE v.request_id=${req.id} AND v.vote='in'`;
       if (!count?.n) throw badRequest("no_attendees", "At least one member must explicitly vote yes before finalising");
-      await tx`UPDATE activity_requests SET decided_by=${actor.id},decided_at=now(),headcount_confirmed=${count.n},preferred_windows=${JSON.stringify([windows[parsed.data.window_index]])}::jsonb WHERE id=${req.id}`;
+      await tx`UPDATE activity_requests SET decided_by=${actor.id},decided_at=now(),headcount_confirmed=${count.n},selected_window_index=${parsed.data.window_index} WHERE id=${req.id}`;
       const [updated] = await tx`SELECT * FROM transition_request(${req.id}::uuid,${rule === "self_serve" ? "self_serve" : "queued"}::request_status,${actor.id}::uuid,NULL)`;
       return updated;
     });

@@ -138,9 +138,9 @@ export async function calendarConflicts(userId: string, start: string, end: stri
   return { busy: data.calendars?.primary?.busy ?? [] };
 }
 export const managedGoogleEventId = (userId: string, requestId: string) => createHash("sha256").update(`wibez:${userId}:${requestId}`).digest("hex").slice(0,48);
-export function canonicalCalendarEvent(plan: { id: string; title: string; group_name: string; description: string | null; venue_preference: string | null; preferred_windows: unknown; status: string }) {
+export function canonicalCalendarEvent(plan: { id: string; title: string; group_name: string; description: string | null; venue_preference: string | null; preferred_windows: unknown; selected_window_index?: number; status: string }) {
   if (!CONFIRMED.has(plan.status)) throw conflict("plan_not_confirmed","Only a plan finalised by its organiser can be added to your calendar.");
-  const window = (plan.preferred_windows as {start:string;end:string}[])?.[0];
+  const window = (plan.preferred_windows as {start:string;end:string}[])?.[plan.selected_window_index ?? 0];
   if (!window || !Number.isFinite(Date.parse(window.start)) || !Number.isFinite(Date.parse(window.end)) || Date.parse(window.end)<=Date.parse(window.start)) throw badRequest("plan_time_missing","The organiser needs to confirm a start and end time first.");
   return { status:"confirmed",summary: plan.title, description: `${plan.group_name} · WIBEZ\n${plan.description ?? ""}\nThis event follows the WIBEZ plan. Changes in Google Calendar do not edit the group plan.`, location: plan.venue_preference ?? "", start: {dateTime:window.start,timeZone:"Asia/Singapore"}, end: {dateTime:window.end,timeZone:"Asia/Singapore"}, extendedProperties: { private: { wibez_request_id:plan.id } } };
 }

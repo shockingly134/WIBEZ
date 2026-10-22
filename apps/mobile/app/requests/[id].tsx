@@ -294,7 +294,7 @@ export default function RequestScreen() {
           <Card style={{ gap: space.sm }}>
             <SectionLabel>When</SectionLabel>
             {r.preferred_windows.map((w, i) => (
-              <Touchable key={i} accessibilityLabel={`Choose ${sgDate(w.start)}`} selected={selectedWindow === i} disabled={!canSubmit || !canDecide} onPress={() => setSelectedWindow(i)} style={[styles.window, selectedWindow === i && { backgroundColor: t.blueSoft }]}>
+              <Touchable key={i} accessibilityLabel={`Choose ${sgDate(w.start)}`} selected={(canDecide ? selectedWindow : r.selected_window_index) === i} disabled={!canSubmit || !canDecide} onPress={() => setSelectedWindow(i)} style={[styles.window, (canDecide ? selectedWindow : r.selected_window_index) === i && { backgroundColor: t.blueSoft }]}>
                 <Text style={styles.windowRank}>{i + 1}</Text>
                 <Text style={styles.windowText}>{sgDate(w.start)} – {sgDate(w.end)}</Text>
                 {canSubmit && canDecide && <Ionicons name={selectedWindow === i ? "radio-button-on" : "radio-button-off"} size={22} color={t.blue} />}

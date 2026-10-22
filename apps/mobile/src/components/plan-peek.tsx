@@ -48,7 +48,7 @@ export function PlanPeek({ planId }: { planId: string }) {
             <View style={[s.fact, fontScale >= 1.4 && s.stacked]}>
               <Text style={s.label}>Proposed</Text>
               <View style={[s.factValue, fontScale >= 1.4 && s.stackedValue]}>
-                <Text style={s.value}>{plan.data.preferred_windows.length ? sgTime(plan.data.preferred_windows[0].start) : "Time to be decided"}</Text>
+                <Text style={s.value}>{plan.data.preferred_windows.length ? sgTime(plan.data.preferred_windows[plan.data.selected_window_index ?? 0].start) : "Time to be decided"}</Text>
                 {!!plan.data.preferred_windows.length && <Text style={s.note}>Singapore time{extraTimes ? ` · +${extraTimes} option${extraTimes === 1 ? "" : "s"}` : ""}</Text>}
               </View>
             </View>

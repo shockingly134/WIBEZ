@@ -95,6 +95,10 @@ describe("canonical plan reminders", () => {
     const oldIds = reminders.map(row => row.id);
     await sql`UPDATE activity_requests SET preferred_windows=${JSON.stringify([{ start: new Date(Date.now() + 4 * 86400000).toISOString(), end: new Date(Date.now() + 4 * 86400000 + 3600000).toISOString() }])} WHERE id=${plan!.id}`;
     await schedulePlanReminders(plan!.id);
+    // Rescheduling supersedes consent; reminders resume only after a fresh yes.
+    expect(await sql`SELECT id FROM notifications WHERE request_id=${plan!.id}`).toHaveLength(0);
+    await sql`INSERT INTO request_votes(request_id,user_id,vote) VALUES(${plan!.id},${a},'in')`;
+    await schedulePlanReminders(plan!.id);
     reminders = await sql`SELECT id,user_id FROM notifications WHERE request_id=${plan!.id}`;
     expect(reminders).toHaveLength(2); expect(reminders.every(row => !oldIds.includes(row.id))).toBe(true);
     const jobs = await sql`SELECT status FROM durable_jobs WHERE payload->>'notificationId'=ANY(${oldIds})`;

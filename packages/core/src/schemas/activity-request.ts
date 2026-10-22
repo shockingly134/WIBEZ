@@ -25,7 +25,6 @@ export const ActivityRequestSchema = z.object({
   id:                    z.string().uuid(),
   group_id:              z.string().uuid(),
   created_by:            z.string().uuid(),
-  organiser_id:          z.string().uuid().nullable().optional(),
   source:                RequestSourceSchema,
   activity_type:         text(50),
   title:                 text(140),
@@ -53,6 +52,7 @@ export const ActivityRequestSchema = z.object({
   /** Material version. Votes are about one version; the database bumps it. */
   version:               z.number().int().positive(),
   client_intent_id:      z.string().uuid().nullable(),
+  selected_window_index: z.number().int().nonnegative().default(0),
 });
 
 /** What a client may send. Everything else is server-owned. */

@@ -7,11 +7,11 @@ export async function cancelPlanReminders(requestId: string) {
   await sql`DELETE FROM notifications WHERE request_id=${requestId} AND dedupe_key LIKE 'plan-reminder:%' AND delivered_at IS NULL`;
 }
 export async function schedulePlanReminders(requestId: string) {
-  const [plan] = await sql`SELECT id,title,group_id,status,preferred_windows FROM activity_requests WHERE id=${requestId}`;
+  const [plan] = await sql`SELECT id,title,group_id,status,preferred_windows,selected_window_index FROM activity_requests WHERE id=${requestId}`;
   if (!plan) return;
   const voters = await sql`SELECT v.user_id,gm.notifications_muted FROM request_votes v JOIN group_members gm ON gm.user_id=v.user_id AND gm.group_id=${plan.group_id} WHERE v.request_id=${requestId} AND v.vote='in' AND gm.left_at IS NULL ORDER BY v.user_id`;
   const eligible = await Promise.all(voters.map(async voter => ({ id: voter.user_id as string, muted: !!voter.notifications_muted, settings: await getNotificationSettings(voter.user_id) })));
-  const first = Array.isArray(plan.preferred_windows) ? plan.preferred_windows[0] as { start?: string } | undefined : undefined;
+  const first = Array.isArray(plan.preferred_windows) ? plan.preferred_windows[plan.selected_window_index ?? 0] as { start?: string } | undefined : undefined;
   const start = first?.start ? new Date(first.start) : null;
   const confirmed = ["accepted", "booked", "self_serve"].includes(plan.status) && start && Number.isFinite(start.getTime()) && start.getTime() > Date.now();
   const signature = createHash("sha256").update(JSON.stringify({ status: plan.status, first, voters: eligible.map(person => [person.id, person.muted, person.settings.reminder_minutes, person.settings.categories.plan]) })).digest("hex");

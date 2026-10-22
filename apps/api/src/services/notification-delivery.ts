@@ -119,9 +119,9 @@ async function deliverNotification(id: string) {
     if (!message) return;
   }
   if (row.request_id && row.dedupe_key.startsWith("plan-reminder:")) {
-    const [request] = await sql`SELECT r.id,r.preferred_windows FROM activity_requests r JOIN request_votes v ON v.request_id=r.id
+    const [request] = await sql`SELECT r.id,r.preferred_windows,r.selected_window_index FROM activity_requests r JOIN request_votes v ON v.request_id=r.id
       WHERE r.id=${row.request_id} AND v.user_id=${row.user_id} AND v.vote='in' AND r.status IN ('accepted','booked','self_serve')`;
-    const first = Array.isArray(request?.preferred_windows) ? request.preferred_windows[0] as { start?: string } | undefined : undefined;
+    const first = Array.isArray(request?.preferred_windows) ? request.preferred_windows[request.selected_window_index ?? 0] as { start?: string } | undefined : undefined;
     if (!request || !first?.start || new Date(first.start).getTime() <= Date.now()) return;
   }
   const now = new Date();

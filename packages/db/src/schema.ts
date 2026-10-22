@@ -303,7 +303,6 @@ export const activityRequests = pgTable("activity_requests", {
   id:                    uuid("id").primaryKey().defaultRandom(),
   group_id:              uuid("group_id").notNull().references(() => groups.id, { onDelete: "cascade" }),
   created_by:            uuid("created_by").notNull().references(() => users.id),
-  organiser_id:          uuid("organiser_id").references(() => users.id),
   source:                requestSourceEnum("source").notNull().default("manual"),
   activity_type:         varchar("activity_type", { length: 50 }).notNull(),
   title:                 varchar("title", { length: 140 }).notNull(),
@@ -339,6 +338,7 @@ export const activityRequests = pgTable("activity_requests", {
   version:               integer("version").notNull().default(1),
   /** One create intent is one plan, however many times the client retries. */
   client_intent_id:      uuid("client_intent_id"),
+  selected_window_index: integer("selected_window_index").notNull().default(0),
 }, (t) => ({
   id_group_unique: unique("activity_requests_id_group_unique").on(t.id, t.group_id),
   intent_key:   uniqueIndex("activity_requests_intent_key").on(t.group_id, t.created_by, t.client_intent_id)

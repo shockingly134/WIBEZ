@@ -28,7 +28,7 @@ export async function assistantSettings(userId: string) {
 export async function assistantOverview(actor: Actor) {
   const [groups, plans, balanceRows, pending, settings, calendar] = await Promise.all([
     sql`SELECT g.id,g.name,g.host_enabled FROM groups g JOIN group_members gm ON gm.group_id=g.id WHERE gm.user_id=${actor.id} AND gm.left_at IS NULL AND g.archived_at IS NULL ORDER BY g.name`,
-    sql`SELECT r.id,r.title,r.group_id,g.name AS group_name,r.status,r.preferred_windows FROM activity_requests r JOIN groups g ON g.id=r.group_id JOIN group_members gm ON gm.group_id=g.id AND gm.user_id=${actor.id} AND gm.left_at IS NULL WHERE r.status NOT IN ('cancelled','declined','expired') AND g.archived_at IS NULL AND (coalesce(r.organiser_id,r.created_by)=${actor.id} OR EXISTS(SELECT 1 FROM request_votes v WHERE v.request_id=r.id AND v.user_id=${actor.id} AND v.vote='in')) ORDER BY r.created_at DESC LIMIT 100`,
+    sql`SELECT r.id,r.title,r.group_id,g.name AS group_name,r.status,r.preferred_windows,r.selected_window_index FROM activity_requests r JOIN groups g ON g.id=r.group_id JOIN group_members gm ON gm.group_id=g.id AND gm.user_id=${actor.id} AND gm.left_at IS NULL WHERE r.status NOT IN ('cancelled','declined','expired') AND g.archived_at IS NULL AND (coalesce(r.organiser_id,r.created_by)=${actor.id} OR EXISTS(SELECT 1 FROM request_votes v WHERE v.request_id=r.id AND v.user_id=${actor.id} AND v.vote='in')) ORDER BY r.created_at DESC LIMIT 100`,
     sql`WITH entries AS (
       SELECT e.group_id, (CASE WHEN e.paid_by=${actor.id} THEN e.total_cents ELSE 0 END - coalesce(es.amount_cents,0))::bigint AS net
       FROM expenses e LEFT JOIN expense_shares es ON es.expense_id=e.id AND es.user_id=${actor.id}
@@ -38,7 +38,7 @@ export async function assistantOverview(actor: Actor) {
     sql`SELECT coalesce(sum(amount_cents),0)::bigint AS cents FROM settlements WHERE to_user_id=${actor.id} AND status='claimed'`,
     assistantSettings(actor.id),calendarStatus(actor.id),
   ]);
-  const upcoming = plans.map((p) => { const w = (p.preferred_windows as {start:string;end:string}[])?.[0]; return { id:p.id,title:p.title,group_id:p.group_id,group_name:p.group_name,start:w?.start??null,end:w?.end??null,status:p.status }; }).filter((p)=>!p.end || Date.parse(p.end)>=Date.now()).sort((a,b)=>(a.start?Date.parse(a.start):Infinity)-(b.start?Date.parse(b.start):Infinity)).slice(0,12);
+  const upcoming = plans.map((p) => { const w = (p.preferred_windows as {start:string;end:string}[])?.[p.selected_window_index ?? 0]; return { id:p.id,title:p.title,group_id:p.group_id,group_name:p.group_name,start:w?.start??null,end:w?.end??null,status:p.status }; }).filter((p)=>!p.end || Date.parse(p.end)>=Date.now()).sort((a,b)=>(a.start?Date.parse(a.start):Infinity)-(b.start?Date.parse(b.start):Infinity)).slice(0,12);
   const balances = balanceRows.reduce((s,p)=>{ const n=Number(p.net); if(n>0)s.owed_to_you_cents+=n;else s.you_owe_cents-=n;return s; },{owed_to_you_cents:0,you_owe_cents:0,pending_confirmation_cents:Number(pending[0]?.cents??0)});
   return { display_name:actor.display_name,provider:{configured:assistantConfigured(),model:ASSISTANT_MODEL()},upcoming,balances,groups,calendar,memory_enabled:settings.memory_enabled };
 }

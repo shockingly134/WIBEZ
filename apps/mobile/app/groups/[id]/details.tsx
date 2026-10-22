@@ -187,8 +187,8 @@ export default function GroupProfileScreen() {
                 <View style={{ flex: 1, gap: 7 }}>
                   <Text style={s.rowTitle}>{plan.title}</Text>
                   <Text style={s.meta}>
-                    {plan.preferred_windows[0]
-                      ? sgDate(plan.preferred_windows[0].start)
+                    {plan.preferred_windows[plan.selected_window_index ?? 0]
+                      ? sgDate(plan.preferred_windows[plan.selected_window_index ?? 0].start)
                       : "Time to be decided"}{" "}
                     · {plan.headcount_confirmed} confirmed
                   </Text>

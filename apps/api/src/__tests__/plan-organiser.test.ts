@@ -26,7 +26,8 @@ describe("independent plan organisers and explicit attendance", () => {
     await put(creator, `/requests/${plan.id}/vote`, { vote: "in" });
     const result = await post(creator, `/requests/${plan.id}/decide`, { window_index: 1 });
     expect(result.status).toBe(200); expect(result.body.data.request.status).toBe("self_serve");
-    expect(result.body.data.request.preferred_windows).toEqual([plan.preferred_windows[1]]);
+    expect(result.body.data.request.preferred_windows).toEqual(plan.preferred_windows);
+    expect(result.body.data.request.selected_window_index).toBe(1);
   });
   it("counts only explicit yes and leaves silent, maybe and no votes unchanged", async () => {
     const plan = await newPlan();
