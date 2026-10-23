@@ -1,0 +1,22 @@
+{
+  "/_not-found/page": "app/_not-found/page.js",
+  "/admin/reports/[id]/resolve/route": "app/admin/reports/[id]/resolve/route.js",
+  "/admin/requests/[id]/quote/submit/route": "app/admin/requests/[id]/quote/submit/route.js",
+  "/admin/requests/[id]/transition/route": "app/admin/requests/[id]/transition/route.js",
+  "/join/[token]/page": "app/join/[token]/page.js",
+  "/login/complete/page": "app/login/complete/page.js",
+  "/login/page": "app/login/page.js",
+  "/feed/[id]/page": "app/feed/[id]/page.js",
+  "/feed/page": "app/feed/page.js",
+  "/page": "app/page.js",
+  "/admin/bookings/page": "app/admin/bookings/page.js",
+  "/admin/groups/[id]/page": "app/admin/groups/[id]/page.js",
+  "/admin/receipts/page": "app/admin/receipts/page.js",
+  "/admin/users/page": "app/admin/users/page.js",
+  "/admin/page": "app/admin/page.js",
+  "/admin/reports/page": "app/admin/reports/page.js",
+  "/admin/groups/page": "app/admin/groups/page.js",
+  "/admin/requests/[id]/quote/page": "app/admin/requests/[id]/quote/page.js",
+  "/admin/requests/[id]/page": "app/admin/requests/[id]/page.js",
+  "/admin/users/[id]/page": "app/admin/users/[id]/page.js"
+}
