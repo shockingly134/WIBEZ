@@ -1,358 +1,794 @@
-import { useState } from "react";
+import { useMemo, useState, type ComponentProps } from "react";
 import {
-  FlatList,
-  Image,
+  ActivityIndicator,
   RefreshControl,
+  Image,
   ScrollView,
-  Share,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { router } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
-import type { FeedPost } from "@wibez/core";
+import {
+  eventDay,
+  eventMatch,
+  exploreEvents,
+  type ExploreFilter,
+} from "@/lib/explore";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
-import { relative } from "@/lib/format";
+import { sgDate } from "@/lib/format";
 import {
   Avatar,
   Button,
+  Card,
   ErrorNotice,
   FadeIn,
-  Loading,
   Screen,
   Touchable,
 } from "@/components/ui";
-import { CreateMenu, PersonCard, StoryRail } from "@/components/social";
 import { makeStyles, type, useTheme } from "@/components/theme";
-function PhotoPost({ post, reload }: { post: FeedPost; reload: () => void }) {
+import { useAdaptiveLayout } from "@/lib/adaptive-layout";
+
+const categories = ["All", "Sports", "Food", "Outdoors", "Creative"];
+const types: Record<string, string[]> = {
+  Sports: [
+    "badminton",
+    "bowling",
+    "futsal",
+    "bouldering",
+    "football",
+    "tennis",
+    "basketball",
+  ],
+  Food: ["dining", "food", "coffee"],
+  Outdoors: ["hiking", "cycling", "running", "kayaking"],
+  Creative: [
+    "photography",
+    "music",
+    "karaoke",
+    "art",
+    "films",
+    "board games",
+    "gaming",
+  ],
+};
+export default function ExploreScreen() {
   const { t } = useTheme();
-  const s = styles();
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState(""),
-    [failed, setFailed] = useState(false);
-  const photo = post.media[0]?.url;
-  async function like() {
-    if (busy) return;
-    setBusy(true);
-    setError("");
-    try {
-      if (post.liked_by_me) await api.unlikePost(post.id);
-      else await api.likePost(post.id);
-      reload();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not update like");
-    } finally {
-      setBusy(false);
+  const s = useStyles();
+  const { columns, gutter } = useAdaptiveLayout();
+  const me = useApi(() => api.myProfile());
+  const groups = useApi(() => api.listGroups());
+  const events = useApi(async () => {
+    const collected: Awaited<ReturnType<typeof api.feed>> = [];
+    let before: string | undefined;
+    let beforeId: string | undefined;
+    // Read every page so joined history is not lost behind a latest-post limit.
+    while (true) {
+      const page = await api.feed({
+        scope: "explore",
+        limit: 100,
+        before,
+        before_id: beforeId,
+      });
+      const seen = new Set(collected.map((event) => event.id));
+      collected.push(...page.filter((event) => !seen.has(event.id)));
+      if (page.length < 100) break;
+      const next = page[page.length - 1]?.created_at;
+      const nextId = page[page.length - 1]?.id;
+      if (!next || (next === before && nextId === beforeId)) break;
+      before = next;
+      beforeId = nextId;
     }
-  }
-  return (
-    <FadeIn>
-      <View style={s.post}>
-        <Touchable
-          accessibilityLabel={`Open post: ${post.caption ?? "Photo by " + post.author_name}`}
-          onPress={() => router.push(`/feed/${post.id}`)}
-          style={s.art}
-        >
-          {photo && !failed ? (
-            <Image
-              accessible={false}
-              onError={() => setFailed(true)}
-              source={{ uri: photo }}
-              resizeMode="cover"
-              style={s.photo}
-            />
-          ) : (
-            <LinearGradient colors={[t.violet, t.warmDeep]} style={s.photo}>
-              <View style={s.fallback}>
-                <Ionicons
-                  name="images-outline"
-                  size={64}
-                  color="rgba(255,255,255,0.4)"
-                />
-                <Text style={s.fallbackType}>
-                  {post.activity_type ?? "A little memory"}
-                </Text>
-              </View>
-            </LinearGradient>
-          )}
-          <LinearGradient
-            colors={["transparent", "rgba(0,0,0,0.15)", "rgba(0,0,0,0.88)"]}
-            style={s.photo}
-          />
-          <View style={s.top}>
-            <View style={s.tag}>
-              <Text style={s.whiteSmall}>
-                {post.kind === "open_event" ? "OPEN EVENT" : "MOMENTS"}
-              </Text>
-            </View>
-            {post.media.length > 1 && (
-              <View style={s.tag}>
-                <Text style={s.whiteSmall}>
-                  +{post.media.length - 1} photos
-                </Text>
-              </View>
-            )}
-          </View>
-          <View style={s.caption}>
-            <Text numberOfLines={3} style={s.captionText}>
-              {post.caption ?? "Good times, good people."}
-            </Text>
-            <Text style={s.whiteSmall}>
-              {post.neighbourhood ?? post.group_name ?? "Wibez community"}
-            </Text>
-          </View>
-        </Touchable>
-        <View style={s.postFooter}>
-          <Touchable
-            accessibilityLabel={`View ${post.author_name}'s profile`}
-            onPress={() => router.push(`/users/${post.author_id}`)}
-            style={s.author}
-          >
-            <Avatar
-              name={post.author_name}
-              url={post.author_avatar}
-              size={36}
-            />
-            <View style={{ flex: 1 }}>
-              <Text numberOfLines={1} style={s.name}>
-                {post.author_name}
-              </Text>
-              <Text style={s.meta}>{relative(post.created_at)}</Text>
-            </View>
-          </Touchable>
-          <Touchable
-            accessibilityLabel={`${post.liked_by_me ? "Unlike" : "Like"} post, ${post.like_count} likes`}
-            disabled={busy}
-            onPress={() => void like()}
-            style={s.action}
-          >
-            <Ionicons
-              name={post.liked_by_me ? "heart" : "heart-outline"}
-              size={23}
-              color={post.liked_by_me ? t.red : t.text}
-            />
-            <Text style={s.meta}>{post.like_count}</Text>
-          </Touchable>
-          <Touchable
-            accessibilityLabel={`${post.comment_count} comments. Open post`}
-            onPress={() => router.push(`/feed/${post.id}`)}
-            style={s.action}
-          >
-            <Ionicons name="chatbubble-outline" size={21} color={t.text} />
-            <Text style={s.meta}>{post.comment_count}</Text>
-          </Touchable>
-          <Touchable
-            accessibilityLabel="Share post"
-            onPress={() =>
-              void Share.share({
-                message: `${post.author_name}: ${post.caption ?? "A Wibez moment"}`,
-                url: `wibez://feed/${post.id}`,
-              }).catch(() => setError("Sharing unavailable on this device."))
-            }
-            style={s.action}
-          >
-            <Ionicons name="share-outline" size={23} color={t.text} />
-          </Touchable>
-        </View>
-        {!!error && (
-          <Text
-            accessibilityRole="alert"
-            style={{ ...type.small, color: t.red, padding: 14 }}
-          >
-            {error}
-          </Text>
-        )}
-      </View>
-    </FadeIn>
+    return collected;
+  });
+  const community = useApi(() => api.feed({ kind: "open_event", limit: 30 }));
+  const [query, setQuery] = useState("");
+  const [day, setDay] = useState<string | null>(null);
+  const [category, setCategory] = useState("All");
+  const [filter, setFilter] = useState<ExploreFilter>("all");
+  const [showFilters, setShowFilters] = useState(false);
+  const [week, setWeek] = useState(0);
+  const today = eventDay(new Date());
+  const days = useMemo(
+    () =>
+      Array.from(
+        { length: 7 },
+        (_, i) =>
+          new Date(
+            new Date(`${today}T12:00:00+08:00`).getTime() +
+              (i + week * 7) * 86400000,
+          ),
+      ),
+    [today, week],
   );
-}
-export default function FeedScreen() {
-  const { t } = useTheme();
-  const s = styles();
-  const posts = useApi(() => api.feed({ limit: 50 })),
-    stories = useApi(() => api.stories()),
-    people = useApi(() => api.people()),
-    me = useApi(() => api.myProfile());
+  const visible = exploreEvents(events.data ?? [], {
+    filter,
+    day,
+    activities: category === "All" ? undefined : types[category],
+    profile: me.data,
+    query,
+  });
+  const pastCommunity =
+    filter === "all" && visible.length === 0
+      ? exploreEvents(
+          (community.data ?? []).filter(
+            (event) =>
+              eventMatch(event).completed &&
+              !event.viewer_joined &&
+              !event.viewer_host,
+          ),
+          {
+            filter: "all",
+            day,
+            activities: category === "All" ? undefined : types[category],
+            query,
+            includeCommunityPast: true,
+          },
+        )
+      : [];
+  const cards = visible.length ? visible : pastCommunity;
   const reload = () => {
-    void posts.reload();
-    void stories.reload();
-    void people.reload();
+    void events.reload();
+    void community.reload();
+    void groups.reload();
     void me.reload();
   };
   return (
     <Screen>
-      <View style={s.header}>
-        <View>
-          <Text style={s.eyebrow}>LIFE WITH YOUR PEOPLE</Text>
-          <Text style={s.title}>The good stuff.</Text>
-        </View>
-        <CreateMenu />
-      </View>
-      <FlatList
-        data={posts.data ?? []}
-        keyExtractor={(p) => p.id}
-        contentContainerStyle={s.content}
+      <ScrollView
+        contentContainerStyle={[s.content, { paddingHorizontal: gutter }]}
+        keyboardShouldPersistTaps="handled"
         refreshControl={
           <RefreshControl
-            refreshing={posts.loading}
+            refreshing={events.loading}
             onRefresh={reload}
             tintColor={t.violet}
           />
         }
-        ListHeaderComponent={
-          <View style={{ gap: 20 }}>
-            <StoryRail stories={stories.data ?? []} />
-            {stories.error && (
-              <ErrorNotice message={stories.error} onRetry={stories.reload} />
-            )}
-            {(people.data ?? []).length > 0 && (
-              <View style={{ gap: 12 }}>
-                <View style={s.row}>
-                  <Text style={s.section}>People you might know</Text>
-                  <Touchable
-                    onPress={() => router.push("/people")}
-                    style={s.action}
-                  >
-                    <Text style={s.link}>See all</Text>
-                  </Touchable>
-                </View>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ gap: 12 }}
-                >
-                  {people.data!.slice(0, 6).map((person) => (
-                    <PersonCard
-                      key={person.id}
-                      person={person}
-                      onChange={() => void people.reload()}
-                    />
-                  ))}
-                </ScrollView>
-              </View>
-            )}
-            <View style={s.row}>
-              <Text style={s.section}>Out making memories</Text>
-              <Text style={s.meta}>
-                {me.data?.neighbourhood ?? "Singapore"}
-              </Text>
-            </View>
-            {posts.error && (
-              <ErrorNotice message={posts.error} onRetry={posts.reload} />
-            )}
+      >
+        <View style={s.header}>
+          <View style={s.locationIcon}>
+            <Ionicons name="navigate" size={20} color={t.violet} />
           </View>
-        }
-        renderItem={({ item }) => (
-          <PhotoPost post={item} reload={() => void posts.reload()} />
-        )}
-        ListEmptyComponent={
-          posts.loading ? (
-            <Loading />
-          ) : (
-            <View style={{ padding: 20, gap: 15 }}>
-              <Text style={s.name}>Your feed starts with a moment.</Text>
-              <Text style={s.meta}>
-                Share a photo, add a story, or invite people to an activity.
-              </Text>
-              <Button
-                label="Share a photo"
-                onPress={() => router.push("/feed/new")}
-              />
+          <View style={{ flex: 1 }}>
+            <Text style={s.greeting}>Explore</Text>
+            <Text style={s.body}>Singapore</Text>
+          </View>
+          <Touchable
+            accessibilityLabel="Create an open event"
+            onPress={() => router.push("/feed/new?kind=open_event")}
+            style={[s.iconButton, { backgroundColor: t.brand }]}
+          >
+            <Ionicons name="add" size={25} color={t.onBrand} />
+          </Touchable>
+          <Touchable
+            accessibilityLabel="Open your profile"
+            onPress={() => router.push("/profile")}
+          >
+            <Avatar
+              name={me.data?.display_name ?? "You"}
+              url={me.data?.avatar_url}
+              size={44}
+            />
+          </Touchable>
+        </View>
+        <View style={s.search}>
+          <Ionicons name="search-outline" size={21} color={t.muted} />
+          <TextInput
+            accessibilityLabel="Search events"
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search events"
+            placeholderTextColor={t.dim}
+            style={s.searchInput}
+            autoCorrect={false}
+            returnKeyType="search"
+          />
+          <Touchable
+            accessibilityLabel="Filter events"
+            selected={showFilters}
+            onPress={() => setShowFilters(!showFilters)}
+            style={s.clear}
+          >
+            <Ionicons name="options-outline" size={22} color={t.violet} />
+          </Touchable>
+          {query.length > 0 && (
+            <Touchable
+              accessibilityLabel="Clear search"
+              onPress={() => setQuery("")}
+              style={s.clear}
+            >
+              <Ionicons name="close" size={20} color={t.muted} />
+            </Touchable>
+          )}
+        </View>
+        {showFilters && (
+          <View style={{ gap: 12 }}>
+            <Text style={s.rowTitle}>Show events</Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {(
+                [
+                  ["all", "All events"],
+                  ["joined", "Joined / hosting"],
+                  ["upcoming", "Upcoming"],
+                  ["completed", "Completed"],
+                  ["suggested", "For you"],
+                  ["nearby", "My area"],
+                ] as const
+              ).map(([value, label]) => (
+                <Touchable
+                  key={value}
+                  selected={filter === value}
+                  onPress={() => {
+                    setFilter(value);
+                    setShowFilters(false);
+                  }}
+                  style={[s.category, filter === value && s.categoryActive]}
+                >
+                  <Text
+                    style={[
+                      s.categoryText,
+                      filter === value && { color: t.violet },
+                    ]}
+                  >
+                    {label}
+                  </Text>
+                </Touchable>
+              ))}
             </View>
-          )
-        }
-      />
+            <Text style={s.body}>
+              Suggestions match your saved interests and neighbourhood.{" "}
+              {me.data?.neighbourhood
+                ? `Your area: ${me.data.neighbourhood}.`
+                : "Set your neighbourhood in profile settings to filter by area."}
+            </Text>
+            <Touchable
+              onPress={() => router.push("/profile/settings")}
+              style={s.clear}
+            >
+              <Text style={s.link}>Edit your interests & area</Text>
+            </Touchable>
+          </View>
+        )}
+        <View style={s.sectionHead}>
+          <Text style={s.meta}>
+            {days[0].toLocaleDateString("en-SG", {
+              month: "long",
+              year: "numeric",
+              timeZone: "Asia/Singapore",
+            })}{" "}
+            · SG time
+          </Text>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <Touchable
+              accessibilityLabel="Previous week"
+              onPress={() => {
+                setWeek((value) => value - 1);
+                setDay(null);
+              }}
+              style={s.clear}
+            >
+              <Ionicons name="chevron-back" size={19} color={t.text} />
+            </Touchable>
+            <Touchable
+              accessibilityLabel="Show this week"
+              onPress={() => {
+                setWeek(0);
+                setDay(null);
+              }}
+              style={s.clear}
+            >
+              <Text style={s.link}>Today</Text>
+            </Touchable>
+            <Touchable
+              accessibilityLabel="Next week"
+              onPress={() => {
+                setWeek((value) => value + 1);
+                setDay(null);
+              }}
+              style={s.clear}
+            >
+              <Ionicons name="chevron-forward" size={19} color={t.text} />
+            </Touchable>
+          </View>
+        </View>
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 8 }}
+        >
+          <Touchable
+            selected={!day}
+            accessibilityLabel="Show all dates"
+            onPress={() => setDay(null)}
+            style={[s.day, !day && s.dayActive]}
+          >
+            <Text style={[s.dayName, !day && s.onActive]}>Any</Text>
+            <Ionicons
+              name="calendar-outline"
+              size={23}
+              color={!day ? t.onBrand : t.text}
+            />
+          </Touchable>
+          {days.map((date) => {
+            const key = eventDay(date);
+            const active = key === day;
+            return (
+              <Touchable
+                key={key}
+                selected={active}
+                accessibilityLabel={`Show events on ${sgDate(date.toISOString())}`}
+                onPress={() => setDay(key)}
+                style={[s.day, active && s.dayActive]}
+              >
+                <Text style={[s.dayName, active && s.onActive]}>
+                  {date.toLocaleDateString("en-SG", {
+                    weekday: "short",
+                    timeZone: "Asia/Singapore",
+                  })}
+                </Text>
+                <Text style={[s.dayNumber, active && s.onActive]}>
+                  {date.toLocaleDateString("en-SG", {
+                    day: "numeric",
+                    timeZone: "Asia/Singapore",
+                  })}
+                </Text>
+              </Touchable>
+            );
+          })}
+        </ScrollView>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 8 }}
+        >
+          {categories.map((c) => (
+            <Touchable
+              key={c}
+              selected={c === category}
+              accessibilityRole="tab"
+              onPress={() => setCategory(c)}
+              style={[s.category, c === category && s.categoryActive]}
+            >
+              <Text
+                style={[s.categoryText, c === category && { color: t.violet }]}
+              >
+                {c}
+              </Text>
+            </Touchable>
+          ))}
+        </ScrollView>
+        {(filter !== "all" || day || category !== "All" || query.trim()) && (
+          <View style={s.sectionHead}>
+            <Text style={s.meta}>
+              {visible.length} {visible.length === 1 ? "event" : "events"} ·{" "}
+              {filter === "all"
+                ? "All events"
+                : filter === "joined"
+                  ? "Joined / hosting"
+                  : filter === "suggested"
+                    ? "For you"
+                    : filter === "nearby"
+                      ? "My area"
+                      : filter === "completed"
+                        ? "Completed"
+                        : "Upcoming"}
+            </Text>
+            <Touchable
+              accessibilityLabel="Reset event filters"
+              onPress={() => {
+                setFilter("all");
+                setCategory("All");
+                setDay(null);
+                setQuery("");
+              }}
+              style={s.clear}
+            >
+              <Text style={s.link}>Reset filters</Text>
+            </Touchable>
+          </View>
+        )}
+        {pastCommunity.length > 0 && (
+          <View style={{ gap: 4 }}>
+            <Text style={s.rowTitle}>Past community events</Text>
+            <Text style={s.meta}>
+              A look at what people have been up to. Joining is closed.
+            </Text>
+          </View>
+        )}
+        {events.error ? (
+          <ErrorNotice message={events.error} onRetry={events.reload} />
+        ) : (events.loading && !events.data) ||
+          (community.loading && !community.data && !visible.length) ? (
+          <ActivityIndicator color={t.violet} />
+        ) : cards.length === 0 ? (
+          <Card style={{ gap: 12 }}>
+            <Ionicons
+              name="calendar-clear-outline"
+              size={32}
+              color={t.violet}
+            />
+            <Text style={s.rowTitle}>No events match just yet.</Text>
+            <Text style={s.body}>
+              Your joined events appear here, including completed ones. Try
+              another filter or date, or post an upcoming event.
+            </Text>
+            <Button
+              label="Post an open event"
+              variant="secondary"
+              onPress={() => router.push("/feed/new?kind=open_event")}
+            />
+          </Card>
+        ) : (
+          <View style={s.eventGrid}>{cards.map((event, index) => (
+            <FadeIn key={event.id} delay={Math.min(index, 4) * 40} style={{ width: columns === 2 ? "48.8%" : "100%" }}>
+              <EventCard event={event} past={eventMatch(event).completed} />
+            </FadeIn>
+          ))}</View>
+        )}
+        {community.error && !visible.length && (
+          <ErrorNotice message={community.error} onRetry={community.reload} />
+        )}
+        <View style={s.sectionHead}>
+          <Text style={s.sectionTitle}>Your crews</Text>
+          <Touchable onPress={() => router.push("/groups")} style={s.clear}>
+            <Text style={s.link}>See all</Text>
+          </Touchable>
+        </View>
+        {groups.error ? (
+          <ErrorNotice message={groups.error} onRetry={groups.reload} />
+        ) : (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 12 }}
+          >
+            {(groups.data ?? []).map((group) => (
+              <Touchable
+                key={group.id}
+                onPress={() => router.push(`/groups/${group.id}/chat`)}
+                style={s.crew}
+              >
+                <Avatar name={group.name} url={group.avatar_url} size={46} />
+                <Text numberOfLines={1} style={s.rowTitle}>
+                  {group.name}
+                </Text>
+                <Text style={s.meta}>
+                  {group.member_count}{" "}
+                  {group.member_count === 1 ? "member" : "members"}
+                </Text>
+              </Touchable>
+            ))}
+            <Touchable
+              onPress={() => router.push("/groups/new")}
+              style={s.crew}
+            >
+              <View style={s.createIcon}>
+                <Ionicons name="add" size={26} color={t.violet} />
+              </View>
+              <Text style={s.rowTitle}>Your next crew</Text>
+              <Text style={s.meta}>Create a group</Text>
+            </Touchable>
+          </ScrollView>
+        )}
+        <Touchable
+          onPress={() => router.push("/matching/pool")}
+          style={s.result}
+        >
+          <Ionicons name="people-outline" size={25} color={t.violet} />
+          <View style={{ flex: 1 }}>
+            <Text style={s.rowTitle}>Meet new people</Text>
+            <Text style={s.meta}>Check matchmaking availability</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={t.muted} />
+        </Touchable>
+      </ScrollView>
     </Screen>
   );
 }
-const styles = makeStyles((t) => ({
-  header: {
-    padding: 20,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    maxWidth: 680,
-    width: "100%",
-    alignSelf: "center",
-  },
-  eyebrow: { ...type.micro, fontSize: 10, letterSpacing: 1.5, color: t.muted },
-  title: { ...type.display, color: t.text, fontSize: 30, marginTop: 4 },
+const activityIcons: Record<string, ComponentProps<typeof Ionicons>["name"]> = {
+  bowling: "bowling-ball-outline",
+  cycling: "bicycle-outline",
+  basketball: "basketball-outline",
+  futsal: "football-outline",
+  football: "football-outline",
+  dining: "restaurant-outline",
+  food: "restaurant-outline",
+  coffee: "cafe-outline",
+  hiking: "trail-sign-outline",
+  running: "walk-outline",
+  badminton: "fitness-outline",
+  tennis: "tennisball-outline",
+  music: "musical-notes-outline",
+  karaoke: "mic-outline",
+  photography: "camera-outline",
+  art: "color-palette-outline",
+};
+type Event = Awaited<ReturnType<typeof api.feed>>[number];
+function EventCard({ event, past }: { event: Event; past: boolean }) {
+  const s = useStyles();
+  const { t } = useTheme();
+  const [imageFailed, setImageFailed] = useState(false);
+  const photo = event.media[0]?.url;
+  const joined = event.viewer_joined || event.viewer_host;
+  return (
+    <Touchable
+      surfaceFeedback
+      accessibilityLabel={`View ${past ? "past " : ""}event: ${event.caption ?? event.activity_type ?? "Open event"}`}
+      onPress={() => router.push(`/feed/${event.id}`)}
+    >
+      <View style={s.event}>
+        <View style={s.eventArt}>
+          {photo && !imageFailed ? (
+            <Image
+              source={{ uri: photo }}
+              resizeMode="cover"
+              onError={() => setImageFailed(true)}
+              style={s.eventPhoto}
+            />
+          ) : (
+            <LinearGradient
+              colors={[t.violet, t.warmDeep]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={s.eventPhoto}
+            >
+              <View style={s.artCircle}>
+                <Ionicons
+                  name={
+                    activityIcons[(event.activity_type ?? "").toLowerCase()] ??
+                    "people-outline"
+                  }
+                  size={94}
+                  color="rgba(255,255,255,0.55)"
+                />
+              </View>
+            </LinearGradient>
+          )}
+          <LinearGradient
+            colors={[
+              "rgba(0,0,0,0.02)",
+              "rgba(0,0,0,0.35)",
+              "rgba(0,0,0,0.85)",
+            ]}
+            style={s.eventOverlay}
+          />
+          <View style={s.artTop}>
+            <View style={s.datePill}>
+              <Text style={s.datePillText}>
+                {past ? "Past · " : joined ? "Joined · " : "Upcoming · "}
+                {event.event_at ? sgDate(event.event_at) : "Date to be decided"}
+              </Text>
+            </View>
+            <Avatar
+              name={event.author_name}
+              url={event.author_avatar}
+              size={34}
+            />
+          </View>
+          <View style={s.artBottom}>
+            <Text style={s.artCategory}>
+              {event.activity_type ?? "GET TOGETHER"}
+            </Text>
+            <Text numberOfLines={3} style={s.eventTitle}>
+              {event.caption ?? event.activity_type ?? "Meet your next crew"}
+            </Text>
+            <Text style={s.artMeta}>
+              {event.interest_count + 1}
+              {event.capacity ? ` / ${event.capacity}` : ""} going · Hosted by{" "}
+              {event.author_name.split(" ")[0]}
+            </Text>
+          </View>
+        </View>
+        <View style={s.eventFooter}>
+          <Ionicons name="location-outline" size={20} color={t.violet} />
+          <Text numberOfLines={2} style={[s.body, { flex: 1 }]}>
+            {event.venue_name ??
+              event.neighbourhood ??
+              "Location to be confirmed"}
+          </Text>
+          <View style={s.eventButton}>
+            <Text style={s.eventButtonText}>View event</Text>
+            <Ionicons name="arrow-forward" size={16} color={t.text} />
+          </View>
+        </View>
+      </View>
+    </Touchable>
+  );
+}
+const useStyles = makeStyles((t) => ({
   content: {
-    paddingHorizontal: 20,
+    padding: 20,
     paddingBottom: 28,
-    gap: 20,
-    maxWidth: 680,
+    gap: 16,
     width: "100%",
+    maxWidth: 1180,
     alignSelf: "center",
   },
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 12,
-  },
-  section: { ...type.title, color: t.text, fontSize: 19 },
-  link: { ...type.smallMed, color: t.violet },
-  name: { ...type.smallMed, color: t.text },
-  meta: { ...type.micro, color: t.muted, letterSpacing: 0 },
-  post: {
-    backgroundColor: t.surface,
-    borderRadius: 30,
-    overflow: "hidden",
-    borderWidth: 1,
-    borderColor: t.border,
-  },
-  art: { height: 365, overflow: "hidden", borderRadius: 28 },
-  photo: { position: "absolute", width: "100%", height: "100%" },
-  fallback: {
-    flex: 1,
+  header: { flexDirection: "row", alignItems: "center", gap: 12 },
+  greeting: { ...type.display, color: t.text },
+  eventGrid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: 24 },
+  locationIcon: {
+    height: 44,
+    width: 44,
+    borderRadius: 22,
+    backgroundColor: t.violetSoft,
     alignItems: "center",
     justifyContent: "center",
-    gap: 16,
-    paddingBottom: 40,
   },
-  fallbackType: {
+  periodRow: { flexDirection: "row", gap: 8 },
+  period: {
+    minHeight: 44,
+    paddingHorizontal: 18,
+    borderRadius: 22,
+    justifyContent: "center",
+    backgroundColor: t.surface,
+  },
+  iconButton: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: t.violetSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  search: {
+    backgroundColor: t.surfaceAlt,
+    borderRadius: 18,
+    minHeight: 56,
+    flexDirection: "row",
+    gap: 10,
+    alignItems: "center",
+    paddingHorizontal: 16,
+  },
+  searchInput: { ...type.body, color: t.text, flex: 1, minWidth: 0 },
+  clear: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sectionHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    flexWrap: "wrap",
+  },
+  sectionTitle: {
     ...type.title,
-    fontSize: 28,
-    color: "rgba(255,255,255,0.6)",
-    textTransform: "capitalize",
+    fontSize: 22,
+    letterSpacing: -0.6,
+    color: t.text,
   },
-  top: { padding: 18, flexDirection: "row", justifyContent: "space-between" },
-  tag: {
-    backgroundColor: "rgba(0,0,0,0.5)",
+  day: {
+    minWidth: 54,
+    minHeight: 76,
+    paddingHorizontal: 10,
+    paddingVertical: 12,
+    borderRadius: 18,
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: t.surface,
+  },
+  dayActive: { backgroundColor: t.brandDeep },
+  dayName: { ...type.small, color: t.muted },
+  dayNumber: { ...type.title, fontSize: 21, color: t.text },
+  onActive: { color: t.onBrand },
+  category: {
+    minHeight: 46,
+    borderRadius: 24,
+    paddingHorizontal: 18,
+    justifyContent: "center",
+    backgroundColor: t.surface,
+  },
+  categoryActive: { backgroundColor: t.violetSoft },
+  categoryText: { ...type.smallMed, color: t.muted },
+  event: {
+    backgroundColor: t.surface,
+    borderRadius: 28,
+    padding: 0,
+    overflow: "hidden",
+  },
+  eventArt: {
+    minHeight: 304,
+    justifyContent: "space-between",
+    borderRadius: 28,
+    overflow: "hidden",
+    backgroundColor: t.violetSoft,
+  },
+  eventPhoto: { position: "absolute", width: "100%", height: "100%" },
+  eventOverlay: { position: "absolute", width: "100%", height: "100%" },
+  artCircle: {
+    position: "absolute",
+    right: -20,
+    top: 12,
+    width: 235,
+    height: 235,
+    borderRadius: 120,
+    alignItems: "center",
+    justifyContent: "center",
+    transform: [{ rotate: "-18deg" }],
+  },
+  artTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    padding: 16,
+    gap: 8,
+  },
+  datePill: {
+    backgroundColor: "rgba(0,0,0,0.58)",
+    borderRadius: 16,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    borderRadius: 18,
+    flexShrink: 1,
   },
-  whiteSmall: { ...type.micro, color: "#fff", letterSpacing: 0 },
-  caption: { position: "absolute", bottom: 24, left: 22, right: 22, gap: 12 },
-  captionText: {
+  datePillText: { ...type.micro, color: "#fff", letterSpacing: 0 },
+  artBottom: { paddingHorizontal: 20, paddingBottom: 22, paddingTop: 32, gap: 9 },
+  artCategory: {
+    ...type.micro,
+    color: "#F1D9FF",
+    textTransform: "uppercase",
+    letterSpacing: 1.8,
+  },
+  eventTitle: {
     ...type.title,
+    fontSize: 27,
+    lineHeight: 32,
+    letterSpacing: -0.6,
     color: "#fff",
-    fontSize: 25,
-    lineHeight: 30,
-    letterSpacing: -0.5,
   },
-  postFooter: {
-    padding: 12,
+  artMeta: { ...type.small, color: "#F5F0FA" },
+  eventFooter: {
     flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 12,
     alignItems: "center",
-    gap: 4,
   },
-  author: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 9,
-  },
-  action: {
+  detail: { flexDirection: "row", gap: 7, alignItems: "center", flexShrink: 1 },
+  body: { ...type.small, color: t.muted, lineHeight: 21, flexShrink: 1 },
+  meta: { ...type.micro, color: t.muted, letterSpacing: 0, lineHeight: 18 },
+  eventButton: {
     minHeight: 44,
-    minWidth: 44,
+    borderRadius: 22,
+    backgroundColor: t.violetSoft,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+  },
+  eventButtonText: { ...type.smallMed, color: t.violet },
+  rowTitle: { ...type.bodyMed, color: t.text },
+  crew: {
+    width: 160,
+    backgroundColor: t.surface,
+    borderRadius: 24,
+    padding: 18,
+    gap: 10,
+  },
+  createIcon: {
+    height: 46,
+    width: 46,
+    backgroundColor: t.violetSoft,
+    borderRadius: 23,
     alignItems: "center",
     justifyContent: "center",
-    gap: 3,
+  },
+  link: { ...type.smallMed, color: t.violet },
+  result: {
+    backgroundColor: t.surface,
+    padding: 16,
+    borderRadius: 20,
+    flexDirection: "row",
+    gap: 12,
+    alignItems: "center",
+    minHeight: 76,
   },
 }));

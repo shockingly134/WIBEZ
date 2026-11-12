@@ -17,3 +17,7 @@ export * from "./client";
 export * from "./text";
 export * from "./types";
 export * from "./money-input";
+export * from "./assistant";
+export * from "./notifications";
+export * from "./wallet-plus";
+export * from "./settlement-fx";

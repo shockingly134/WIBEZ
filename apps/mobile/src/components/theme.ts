@@ -2,6 +2,7 @@ import { createContext, createElement, useContext, useEffect, useMemo, useState 
 import type { ReactNode } from "react";
 import { StyleSheet, useColorScheme } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { applyBrowserTheme } from "@/lib/browser-theme";
 
 /**
  * The mobile app's visual language.
@@ -22,65 +23,68 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 type Palette = Record<
   | "bg" | "surface" | "surfaceAlt" | "border"
   | "text" | "muted" | "dim" | "onBrand"
-  | "brand" | "brandDeep" | "brandSoft"
+  | "brand" | "brandDeep" | "brandSoft" | "brandText"
   | "amber" | "amberSoft" | "green" | "greenSoft"
   | "red" | "redSoft" | "blue" | "blueSoft"
   | "shadow" | "violet" | "violetSoft" | "sun" | "onSun" | "warm" | "warmDeep"
-  | "walletStart" | "walletEnd" | "onWallet" | "walletMuted" | "qrInk",
+  | "walletStart" | "walletEnd" | "onWallet" | "walletMuted" | "qrInk" | "onViolet" | "focus",
   string
 >;
 
 const light: Palette = {
   /** The floor. Everything sits on this. */
-  bg:         "#FBFAFC",
+  bg:         "#F8F6FD",
   /** Cards, rows, bubbles. One step, not two tints stacked. */
   surface:    "#FFFFFF",
   /** Inputs, chips, pressed states. */
-  surfaceAlt: "#F1EFF4",
+  surfaceAlt: "#EEEAF7",
   /** Hairlines only. Spacing separates things first. */
-  border:     "#E6E3EC",
+  border:     "#DCD6EA",
 
-  text:       "#15131A",
+  text:       "#20162F",
   /** Secondary copy. Readable, not shouted. */
-  muted:      "#6B6777",
+  muted:      "#62596E",
   /** Timestamps, counts, the quiet layer. */
-  dim:        "#716A7E",
+  dim:        "#70647E",
   /** Anything sitting on the brand gradient. */
   onBrand:    "#FFFFFF",
 
-  brand:      "#D82F65",
-  brandDeep:  "#D01B54",
-  brandSoft:  "rgba(255,61,110,0.10)",
+  brand:      "#C83A4F",
+  brandDeep:  "#AC2444",
+  brandSoft:  "#FBE6EC",
+  brandText:  "#B72742",
 
-  amber:      "#B06A00",
+  amber:      "#8D5300",
   amberSoft:  "rgba(255,163,26,0.16)",
-  green:      "#0E8F5F",
+  green:      "#087848",
   greenSoft:  "rgba(24,190,128,0.14)",
-  red:        "#D9313B",
+  red:        "#C72935",
   redSoft:    "rgba(217,49,59,0.10)",
-  blue:       "#1B72C4",
+  blue:       "#145FAD",
   blueSoft:   "rgba(40,150,240,0.13)",
 
   /** Elevation. One soft shadow, used on cards that lift off the floor. */
   shadow:     "#2A1B3D",
-  violet: "#713DD5", violetSoft: "#EEE6FC", sun: "#FFDA72", onSun: "#36220A", warm: "#AF3D1F", warmDeep: "#84250F",
-  walletStart: "#7636C8", walletEnd: "#5D2BA8", onWallet: "#FFFFFF", walletMuted: "#F1E7FF", qrInk: "#34303B",
+  violet: "#6730CA", violetSoft: "#E9DDFB", onViolet: "#FFFFFF", focus: "#6730CA",
+  sun: "#FFE28A", onSun: "#36220A", warm: "#AF3D1F", warmDeep: "#84250F",
+  walletStart: "#6730CA", walletEnd: "#38206F", onWallet: "#FFFFFF", walletMuted: "#F1E7FF", qrInk: "#34303B",
 };
 
 const dark: Palette = {
-  bg:         "#08080A",
-  surface:    "#131318",
-  surfaceAlt: "#1C1C22",
-  border:     "#232329",
+  bg:         "#0D0A14",
+  surface:    "#181321",
+  surfaceAlt: "#251D32",
+  border:     "#3A2F4B",
 
-  text:       "#FFFFFF",
-  muted:      "#9A9AA5",
-  dim:        "#9B94A9",
+  text:       "#FCF8FF",
+  muted:      "#BBB0C8",
+  dim:        "#B0A1C2",
   onBrand:    "#FFFFFF",
 
-  brand:      "#DE356A",
-  brandDeep:  "#C9184A",
-  brandSoft:  "rgba(255,77,109,0.14)",
+  brand:      "#CE3453",
+  brandDeep:  "#B9254B",
+  brandSoft:  "#3B1929",
+  brandText:  "#FF8AA0",
 
   amber:      "#FFB020",
   amberSoft:  "rgba(255,176,32,0.14)",
@@ -92,8 +96,9 @@ const dark: Palette = {
   blueSoft:   "rgba(76,194,255,0.14)",
 
   shadow:     "#000000",
-  violet: "#B58AFF", violetSoft: "#29203C", sun: "#FFDA72", onSun: "#36220A", warm: "#AF3D1F", warmDeep: "#84250F",
-  walletStart: "#7636C8", walletEnd: "#5D2BA8", onWallet: "#FFFFFF", walletMuted: "#F1E7FF", qrInk: "#34303B",
+  violet: "#C2A2FF", violetSoft: "#342248", onViolet: "#211035", focus: "#C2A2FF",
+  sun: "#FFE28A", onSun: "#36220A", warm: "#AF3D1F", warmDeep: "#84250F",
+  walletStart: "#743AD6", walletEnd: "#39206E", onWallet: "#FFFFFF", walletMuted: "#F1E7FF", qrInk: "#34303B",
 };
 
 export const palettes = { light, dark } as const;
@@ -132,8 +137,8 @@ export const elevationFor = (p: Palette) => ({
  * system font's default spacing reads loose and cheap.
  */
 export const type = {
-  display: { fontSize: 30, fontWeight: "800" as const, letterSpacing: -0.7 },
-  title:   { fontSize: 22, fontWeight: "700" as const, letterSpacing: -0.4 },
+  display: { fontSize: 36, fontWeight: "800" as const, letterSpacing: -1.1 },
+  title:   { fontSize: 24, fontWeight: "700" as const, letterSpacing: -0.6 },
   heading: { fontSize: 17, fontWeight: "700" as const, letterSpacing: -0.2 },
   body:    { fontSize: 16, fontWeight: "400" as const, letterSpacing: -0.1 },
   bodyMed: { fontSize: 16, fontWeight: "600" as const, letterSpacing: -0.1 },
@@ -221,6 +226,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       },
     };
   }, [mode, system]);
+
+  useEffect(() => {
+    applyBrowserTheme({ focus: value.t.focus, text: value.t.text, surfaceAlt: value.t.surfaceAlt, violetSoft: value.t.violetSoft }, value.scheme);
+  }, [value.t, value.scheme]);
 
   return createElement(ThemeContext.Provider, { value }, children);
 }

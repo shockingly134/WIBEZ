@@ -1,4 +1,5 @@
 import type { LedgerEntry, Share, SplitErrorCode } from "@wibez/core";
+import type postgres from "postgres";
 import type { Actor } from "../middleware/auth";
 import { sql } from "../db";
 import { HttpError, badRequest, conflict, forbidden } from "../http";
@@ -32,7 +33,7 @@ export function toExpenseError(err: unknown): HttpError {
       return conflict("expense_is_immutable", message);
     case "23505": return conflict("expense_superseded", "That expense has already been corrected");
     default:
-      console.error("Expense write failed", err);
+      console.error("Expense write failed", { code: typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : "unhandled" });
       return new HttpError(500, "expense_error", "Could not save the expense. Please try again.");
   }
 }
@@ -40,6 +41,21 @@ export function toExpenseError(err: unknown): HttpError {
 /** The split errors are the client's mistake, not ours, so they are 400s. */
 export const toSplitError = (code: SplitErrorCode, detail: string) =>
   badRequest(code, detail);
+
+/** Every ledger mutation rechecks the actor, group and active membership while
+ * holding locks until commit. Existing debt still grants read/settle access,
+ * but cannot grant a departed member permission to write a new expense. */
+export async function requireExpenseWriteAccess(tx:postgres.TransactionSql,groupId:string,actorId:string,allowPlatformAdmin=false) {
+  const [user]=await tx`SELECT role FROM users WHERE id=${actorId} AND deleted_at IS NULL FOR SHARE`;
+  if(!user)throw forbidden("account_unavailable","This account cannot change expenses.");
+  const [group]=await tx`SELECT archived_at FROM groups WHERE id=${groupId}::uuid FOR SHARE`;
+  if(!group)throw forbidden("group_unavailable","This group is unavailable.");
+  const [membership]=await tx`SELECT role FROM group_members WHERE group_id=${groupId}::uuid AND user_id=${actorId} AND left_at IS NULL FOR SHARE`;
+  const platformAdmin=allowPlatformAdmin&&user.role==="admin";
+  if(!membership&&!platformAdmin)throw forbidden("not_a_member","Only active group members can change expenses. Your existing debts remain available to view and settle.");
+  if(group.archived_at&&!platformAdmin)throw forbidden("group_archived","This group is archived and read-only.");
+  return {role:membership?.role as string|undefined,platformAdmin};
+}
 
 export type SplitParticipant = "member" | "former_member" | "platform_admin";
 

@@ -5,6 +5,8 @@ import { sql } from "../db";
 import { badRequest, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
 import { isBlockedBetween } from "../services/blocks";
+import { purgeAccountPrivateData } from "../services/account-privacy";
+import { revokeDeletedCalendarGrant } from "../services/calendar";
 
 export const profileRoutes = new Hono();
 profileRoutes.use("*", requireAuth);
@@ -389,10 +391,31 @@ profileRoutes.delete("/me", async (c) => {
     );
   }
 
-  await sql.begin(async (tx) => {
+  const privacy=await sql.begin(async (tx) => {
+    // Same lock order as Google mutations: calendar operation, then account.
+    // A callback cannot attach another grant while deletion is committing.
+    await tx`SELECT pg_advisory_xact_lock(hashtext(${`calendar:${actor.id}`}))`;
+    const [account]=await tx`SELECT email FROM users WHERE id=${actor.id} AND deleted_at IS NULL FOR UPDATE`;
+    if(!account)throw forbidden("account_unavailable","This account is already unavailable.");
+    await tx`SELECT group_id FROM group_members WHERE user_id=${actor.id} AND left_at IS NULL FOR UPDATE`;
+    // Recheck money after the account/membership locks. A concurrent authorised
+    // expense that committed first must still block deletion if it left debt.
+    const pending=await tx`WITH entries AS (
+      SELECT e.group_id,coalesce(sum(CASE WHEN e.paid_by=${actor.id} THEN es.amount_cents ELSE 0 END),0)-coalesce(sum(CASE WHEN es.user_id=${actor.id} THEN es.amount_cents ELSE 0 END),0) AS net
+      FROM expenses e JOIN expense_shares es ON es.expense_id=e.id WHERE e.voided_at IS NULL AND e.collected_by='member' GROUP BY e.group_id
+      UNION ALL SELECT group_id,sum(CASE WHEN from_user_id=${actor.id} THEN amount_cents WHEN to_user_id=${actor.id} THEN -amount_cents ELSE 0 END) FROM settlements WHERE status='confirmed' GROUP BY group_id
+    ) SELECT group_id FROM entries GROUP BY group_id HAVING sum(net)<>0`;
+    if(pending.length)throw forbidden("has_unsettled_balance","Settle your outstanding balances before deleting your account.");
+    const unsettledClaims=await tx`SELECT id FROM settlements WHERE (from_user_id=${actor.id} OR to_user_id=${actor.id}) AND status IN('claimed','disputed') FOR UPDATE`;
+    if(unsettledClaims.length)throw forbidden("has_pending_settlements","Confirm, resolve or cancel pending payment claims before deleting your account.");
+    const ownership=await tx`SELECT gm.group_id FROM group_members gm JOIN groups g ON g.id=gm.group_id WHERE gm.user_id=${actor.id} AND gm.role='owner' AND gm.left_at IS NULL AND g.archived_at IS NULL AND EXISTS(SELECT 1 FROM group_members other WHERE other.group_id=g.id AND other.user_id<>${actor.id} AND other.left_at IS NULL)`;
+    if(ownership.length)throw forbidden("owns_active_groups","Hand over or archive the groups you own before deleting your account.");
+    const removed=await purgeAccountPrivateData(tx,actor.id);
+    if(account.email){await tx`DELETE FROM auth_codes WHERE lower(email)=lower(${account.email as string})`;await tx`DELETE FROM login_attempts WHERE lower(email)=lower(${account.email as string})`;}
     await tx`UPDATE users SET deleted_at = NOW(),
              display_name = 'Deleted user', avatar_url = NULL,
-             phone = NULL, email = NULL
+             phone = NULL, email = NULL,email_verified_at=NULL,
+             password_hash=NULL,password_changed_at=NULL,firebase_uid=NULL
              WHERE id = ${actor.id}`;
     await tx`UPDATE posts SET deleted_at = NOW()
              WHERE author_id = ${actor.id} AND deleted_at IS NULL`;
@@ -405,7 +428,9 @@ profileRoutes.delete("/me", async (c) => {
     await tx`DELETE FROM social_images WHERE owner_id=${actor.id}`;
     await tx`DELETE FROM user_follows WHERE follower_id=${actor.id} OR followed_id=${actor.id}`;
     await tx`DELETE FROM user_connections WHERE requester_id=${actor.id} OR recipient_id=${actor.id}`;
+    return removed;
   });
+  await revokeDeletedCalendarGrant(actor.id,privacy.googleTokenCipher);
 
   return ok(c, { deleted: true, attendance_retained: true });
 });

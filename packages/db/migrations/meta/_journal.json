@@ -134,6 +134,83 @@
       "when": 1792231606826,
       "tag": "0018_membership_removal_and_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1792399823650,
+      "tag": "0016_assistant_calendar",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1792399823651,
+      "tag": "0017_wallet_plus",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1792399823652,
+      "tag": "0018_notifications_jobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1792399900674,
+      "tag": "0019_plan_organisers",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1792403130802,
+      "tag": "0020_email_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1792403130803,
+      "tag": "0021_wallet_receipt_usage",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1792403130804,
+      "tag": "0022_private_owner_guards",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1792403130805,
+      "tag": "0023_deleted_user_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1792403130806,
+      "tag": "0024_settlement_currency",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1792600000000,
+      "tag": "0025_plan_selected_window",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1794528000000,
+      "tag": "0026_selected_window_guard",
+      "breakpoints": true
     }
   ]
 }

@@ -18,6 +18,8 @@ import { buildPayNowPayload } from "@wibez/core";
 import { api } from "@/lib/session";
 import { walletAmountCents, walletTotals } from "@/lib/wallet";
 import { useReducedMotion } from "@/lib/motion";
+import { useAdaptiveLayout } from "@/lib/adaptive-layout";
+import { SettlementConversion } from "@/components/settlement-conversion";
 import { Lottie } from "@/components/lottie";
 import { inviteAnimation } from "@/animations";
 import { useApi } from "@/lib/use-api";
@@ -76,6 +78,7 @@ type Activity = {
   title: string;
   date: string;
   amount: number | null;
+  foreign: import("@wibez/core").SettlementForeignPayment | null;
   type: "expense" | "in" | "out";
   status: string;
 };
@@ -85,6 +88,7 @@ export default function WalletScreen() {
   const reduced = useReducedMotion();
   const { t } = useTheme();
   const s = useStyles();
+  const { columns, gutter } = useAdaptiveLayout();
   const insets = useSafeAreaInsets();
   const wallet = useApi(loadWallet);
   const [hidden, setHidden] = useState(false);
@@ -108,6 +112,7 @@ export default function WalletScreen() {
             amount: e.your_share_cents,
             type: "expense" as const,
             status: "Your share",
+            foreign: null,
           })),
         ...group.settlements
           .filter(
@@ -124,6 +129,7 @@ export default function WalletScreen() {
                 : `From ${x.from_name ?? "a group member"}`,
             date: x.confirmed_at ?? x.claimed_at,
             amount: x.amount_cents,
+            foreign: x.foreign_payment,
             type:
               x.from_user_id === data.me.id
                 ? ("out" as const)
@@ -199,7 +205,7 @@ export default function WalletScreen() {
   return (
     <Screen>
       <ScrollView
-        contentContainerStyle={s.content}
+        contentContainerStyle={[s.content, { paddingHorizontal: gutter }]}
         refreshControl={
           <RefreshControl
             refreshing={wallet.loading}
@@ -210,7 +216,6 @@ export default function WalletScreen() {
       >
         <View style={s.header}>
           <View style={{ flex: 1 }}>
-            <Text style={s.eyebrow}>YOUR MONEY, TOGETHER</Text>
             <Text style={s.title}>Wallet</Text>
           </View>
           <Touchable
@@ -224,7 +229,9 @@ export default function WalletScreen() {
             />
           </Touchable>
         </View>
-        <Text style={s.greeting}>Good times. Clear tabs.</Text>
+        <Text style={s.greeting}>Group balances and payments</Text>
+        <View style={[s.dashboard, columns === 2 && { flexDirection: "row", alignItems: "flex-start" }]}>
+        <View style={[s.dashboardPane, columns === 2 && { flex: 1 }]}>
         <FadeIn>
           <View style={s.cardStack}>
             <View style={s.backCard}>
@@ -337,6 +344,9 @@ export default function WalletScreen() {
             <Ionicons name="chevron-forward" size={18} color={t.muted} />
           </Touchable>
         )}
+        <Button label="Money tools · Budgets, receipts & insights" variant="secondary" onPress={() => router.push("/wallet/tools")} />
+        </View>
+        <View style={[s.dashboardPane, columns === 2 && { flex: 1 }]}>
         <View style={s.rowBetween}>
           <Text style={s.sectionTitle}>Activity</Text>
           <Text style={s.meta}>Expenses & transfers</Text>
@@ -345,11 +355,13 @@ export default function WalletScreen() {
           {(["All", "Expenses", "Transfers"] as const).map((item) => (
             <View key={item} style={{ flex: 1 }}>
               <Touchable
+                selected={filter === item}
+                accessibilityRole="tab"
                 onPress={() => setFilter(item)}
                 style={[s.filter, filter === item && s.filterOn]}
               >
                 <Text
-                  style={[s.filterText, filter === item && { color: t.violet }]}
+                  style={[s.filterText, filter === item && { color: t.onViolet }]}
                 >
                   {item}
                 </Text>
@@ -360,9 +372,9 @@ export default function WalletScreen() {
         {shown.length === 0 ? (
           <View style={s.empty}>
             <Lottie source={inviteAnimation} size={86} />
-            <Text style={s.sectionTitle}>Start making memories.</Text>
+            <Text style={s.sectionTitle}>No transactions yet.</Text>
             <Text style={s.body}>
-              Your shared expenses and settlement history will appear here.
+              Shared expenses and payments appear here.
             </Text>
             <Button
               label="Add your first expense"
@@ -374,6 +386,7 @@ export default function WalletScreen() {
           shown.map((item, index) => (
             <FadeIn key={item.key} delay={Math.min(index, 4) * 25}>
               <Touchable
+                surfaceFeedback
                 onPress={() =>
                   router.push(
                     item.type === "expense"
@@ -411,6 +424,7 @@ export default function WalletScreen() {
                   <Text style={s.meta}>
                     {item.group} · {sgDate(item.date)}
                   </Text>
+                  {!hidden && item.foreign && <SettlementConversion payment={item.foreign} sgdCents={item.amount!} />}
                   <Text
                     style={[
                       s.status,
@@ -439,6 +453,8 @@ export default function WalletScreen() {
             </FadeIn>
           ))
         )}
+        </View>
+        </View>
       </ScrollView>
       <Modal
         visible={sheet !== null}
@@ -570,7 +586,7 @@ export default function WalletScreen() {
                         setSheet(null);
                         router.push(
                           sheet === "expense"
-                            ? `/groups/${group.id}/expenses/new`
+                            ? `/wallet/compose?group_id=${group.id}`
                             : `/groups/${group.id}/money`,
                         );
                       }}
@@ -622,11 +638,12 @@ const useStyles = makeStyles((t) => ({
     gap: 20,
     paddingBottom: 28,
     width: "100%",
-    maxWidth: 760,
+    maxWidth: 1180,
     alignSelf: "center",
   },
   header: { flexDirection: "row", alignItems: "center", gap: 12 },
-  eyebrow: { ...type.micro, fontSize: 10, letterSpacing: 1.4, color: t.muted },
+  dashboard: { gap: 32 },
+  dashboardPane: { minWidth: 0, gap: 20 },
   title: { ...type.display, fontSize: 34, color: t.text },
   greeting: { ...type.heading, color: t.muted, marginTop: -10 },
   cardStack: { paddingTop: 34 },
@@ -700,9 +717,9 @@ const useStyles = makeStyles((t) => ({
     borderRadius: 23,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: t.surfaceAlt,
+    backgroundColor: t.violetSoft,
   },
-  actionText: { ...type.micro, letterSpacing: 0, color: t.text },
+  actionText: { ...type.micro, letterSpacing: 0, color: t.text, textAlign: "center", flexShrink: 1 },
   pending: {
     flexDirection: "row",
     alignItems: "center",
@@ -727,7 +744,7 @@ const useStyles = makeStyles((t) => ({
     justifyContent: "center",
     borderRadius: 14,
   },
-  filterOn: { backgroundColor: t.violetSoft },
+  filterOn: { backgroundColor: t.violet },
   filterText: { ...type.smallMed, color: t.muted },
   activityRow: {
     flexDirection: "row",
@@ -744,7 +761,7 @@ const useStyles = makeStyles((t) => ({
     alignItems: "center",
     justifyContent: "center",
   },
-  activityAmount: { ...type.bodyMed, color: t.text, flexShrink: 1 },
+  activityAmount: { ...type.bodyMed, color: t.text, flexShrink: 1, fontVariant: ["tabular-nums"] },
   status: { ...type.micro, letterSpacing: 0, color: t.muted },
   empty: { alignItems: "center", gap: 14, paddingVertical: 28 },
   scrim: {

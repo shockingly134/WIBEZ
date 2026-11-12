@@ -8,6 +8,8 @@ import {
   settlementReference,
   simplifyDebts,
   splitExpense,
+  convertToSgd, SettlementCreateSchema,
+  type SettlementCreateInput, type SettlementForeignPayment, type WalletRate,
   type SplitInput,
 } from "@wibez/core";
 import { sql } from "../db";
@@ -15,10 +17,12 @@ import { badRequest, conflict, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
 import { membershipOf, requireGroupWritable } from "../services/groups";
 import { isBlockedBetween } from "../services/blocks";
+import { enqueueExpenseNotifications, enqueueSettlementNotification } from "../services/notification-reminders";
 import {
   forbiddenPairs,
   ledgerFor,
   requireSplitParticipant,
+  requireExpenseWriteAccess,
   toExpenseError,
   toSplitError,
 } from "../services/expenses";
@@ -174,6 +178,10 @@ async function insertExpense(args: {
 
   try {
     return await sql.begin(async (tx) => {
+      const access=await requireExpenseWriteAccess(tx,args.groupId,args.actorId,!!args.supersedes);
+      const people=[...new Set([...participantsOf(args.body.split),...(args.paidBy?[args.paidBy]:[])])];
+      const members=await tx`SELECT user_id FROM group_members WHERE group_id=${args.groupId}::uuid AND user_id=ANY(${people}::uuid[]) AND left_at IS NULL FOR SHARE`;
+      if(members.length!==people.length)throw badRequest("not_a_group_member","A selected participant or payer has left this group.");
       if (args.body.request_id) {
         const [request] = await tx`SELECT 1 FROM activity_requests
           WHERE id = ${args.body.request_id} AND group_id = ${args.groupId}`;
@@ -182,6 +190,10 @@ async function insertExpense(args: {
       if (args.supersedes) {
         const [original] = await tx`SELECT * FROM expenses WHERE id = ${args.supersedes} FOR UPDATE`;
         if (!original || original.voided_at) throw conflict("expense_already_voided", "That expense has already been removed");
+        if(original.group_id!==args.groupId)throw forbidden("expense_group_mismatch","That expense belongs to another group.");
+        if(original.collected_by!=="member")throw forbidden("managed_expense","Booking-collected expenses must be handled through the booking console.");
+        if(original.created_by!==args.actorId&&original.paid_by!==args.actorId&&!access.platformAdmin&&!['owner','admin'].includes(access.role??''))throw forbidden("not_your_expense","Only its creator, payer or a group admin can correct this expense.");
+        await tx`SELECT set_config('app.expense_correction_reason',${access.platformAdmin?"Platform administrator approved this expense correction.":"Expense correction approved by an authorised group member."},true)`;
         await tx`UPDATE expenses SET voided_at = NOW(), voided_by = ${args.actorId} WHERE id = ${args.supersedes}`;
       }
       const [expense] = await tx`
@@ -251,6 +263,7 @@ expenseRoutes.post("/groups/:groupId/expenses", async (c) => {
     groupId, actorId: actor.id, paidBy, collectedBy: "member", body,
     roundingOffset: await nextRoundingOffset(groupId),
   });
+  await enqueueExpenseNotifications(expense.id as string).catch(()=>console.error("Expense notification could not be queued"));
 
   return ok(c, { ...expense, shares: await withShares(expense.id as string) }, 201);
 });
@@ -331,6 +344,7 @@ expenseRoutes.post("/expenses/:id/revise", async (c) => {
     body, roundingOffset: await nextRoundingOffset(groupId),
     supersedes: original.id as string,
   });
+  await enqueueExpenseNotifications(revision.id as string).catch(()=>console.error("Expense revision notification could not be queued"));
 
   return ok(c, {
     ...revision,
@@ -350,9 +364,16 @@ expenseRoutes.post("/expenses/:id/void", async (c) => {
 
   // Voided, not deleted: the shares stay so anything already settled against
   // them still reconciles, and the balance simply moves.
-  const [row] = await sql`
-    UPDATE expenses SET voided_at = NOW(), voided_by = ${actor.id}
-    WHERE id = ${expense.id} AND voided_at IS NULL RETURNING *`;
+  const row=await sql.begin(async(tx)=>{
+    const access=await requireExpenseWriteAccess(tx,expense.group_id as string,actor.id,true);
+    const [original]=await tx`SELECT * FROM expenses WHERE id=${expense.id} FOR UPDATE`;
+    if(!original||original.voided_at)throw conflict("expense_already_voided","That expense has already been removed");
+    if(original.collected_by!=="member")throw forbidden("managed_expense","Booking-collected expenses must be handled through the booking console.");
+    if(original.created_by!==actor.id&&original.paid_by!==actor.id&&!access.platformAdmin&&!['owner','admin'].includes(access.role??''))throw forbidden("not_your_expense","Only its creator, payer or a group admin can remove this expense.");
+    await tx`SELECT set_config('app.expense_correction_reason',${access.platformAdmin?"Platform administrator approved removal of this expense.":"Expense removal approved by an authorised group member."},true)`;
+    const [updated]=await tx`UPDATE expenses SET voided_at=now(),voided_by=${actor.id} WHERE id=${expense.id} AND voided_at IS NULL RETURNING *`;
+    return updated;
+  });
   if (!row) throw conflict("expense_already_voided", "That expense has already been removed");
   return ok(c, row);
 });
@@ -409,13 +430,18 @@ expenseRoutes.get("/groups/:groupId/balances", async (c) => {
 
 /* ── settling up ──────────────────────────────────────────────────────────── */
 
-const SettlementSchema = z.object({
-  to_user_id:      uuid,
-  amount_cents:    z.number().int().positive().max(MAX_EXPENSE_CENTS),
-  method:          z.enum(["paynow", "cash", "other"]).default("paynow"),
-  note:            z.string().max(280).nullish(),
-  idempotency_key: z.string().min(8).max(64).nullish(),
-});
+function assertSameSettlement(existing: Record<string, unknown> | undefined, actorId: string, body: SettlementCreateInput) {
+  const fx = existing?.foreign_payment as SettlementForeignPayment | null;
+  if (!existing || existing.from_user_id !== actorId || existing.to_user_id !== body.to_user_id
+    || existing.amount_cents !== body.amount_cents || existing.method !== (body.method ?? "paynow")
+    || existing.note !== (body.note ?? null)
+    || (fx?.currency ?? null) !== (body.foreign?.currency ?? null)
+    || (fx?.amount_minor ?? null) !== (body.foreign?.amount_minor ?? null)
+    || (fx?.rate_id ?? null) !== (body.foreign?.rate_id ?? null)
+    || (fx?.payment_date ?? null) !== (body.foreign?.payment_date ?? null)) {
+    throw conflict("idempotency_conflict", "That payment reference has already been used for another payment");
+  }
+}
 
 /**
  * "I sent you S$12."
@@ -432,7 +458,7 @@ expenseRoutes.post("/groups/:groupId/settlements", async (c) => {
   const groupId = c.req.param("groupId");
   await requireSplitParticipant(groupId, actor);
 
-  const body = await parse(c, SettlementSchema);
+  const body = await parse(c, SettlementCreateSchema);
   if (body.to_user_id === actor.id) {
     throw badRequest("cannot_pay_yourself", "You cannot settle up with yourself");
   }
@@ -445,29 +471,68 @@ expenseRoutes.post("/groups/:groupId/settlements", async (c) => {
     throw badRequest("payee_not_in_group", "They are not part of this group's money");
   });
 
+  // A retry uses the saved snapshot even if a provider/cache rate later changes.
+  if (body.idempotency_key) {
+    const [existing] = await sql`SELECT * FROM settlements WHERE group_id=${groupId}::uuid AND idempotency_key=${body.idempotency_key}`;
+    if (existing) { assertSameSettlement(existing, actor.id, body); return ok(c, existing, 200); }
+  }
+  let foreignPayment: SettlementForeignPayment | null = null;
+  if (body.foreign) {
+    const fx = body.foreign;
+    const parsedDate = new Date(`${fx.payment_date}T00:00:00Z`);
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Singapore" });
+    if (!Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== fx.payment_date || fx.payment_date > today) {
+      throw badRequest("invalid_payment_date", "Choose a valid payment date today or earlier");
+    }
+    const [rate] = await sql`SELECT * FROM wallet_fx_rates WHERE id=${fx.rate_id}::uuid`;
+    if (!rate || rate.currency !== fx.currency || String(rate.requested_date) !== fx.payment_date) {
+      throw badRequest("rate_mismatch", "Get the published rate for this payment currency and date again");
+    }
+    let converted: number;
+    try { converted = convertToSgd(fx.amount_minor, rate as WalletRate); }
+    catch { throw badRequest("invalid_conversion", "The converted payment amount is out of range"); }
+    if (converted !== body.amount_cents) throw badRequest("conversion_mismatch", "The SGD amount does not match the saved exchange rate");
+    foreignPayment = {
+      currency: fx.currency, amount_minor: fx.amount_minor, rate_id: fx.rate_id, payment_date: fx.payment_date,
+      rate_date: String(rate.rate_date), numerator: String(rate.numerator), denominator: String(rate.denominator),
+      minor_digits: Number(rate.minor_digits), source: String(rate.source),
+    };
+  }
+
   const settlementId = crypto.randomUUID();
-  const [row] = await sql`
+  const row=await sql.begin(async(tx)=>{
+    const parties=[actor.id,body.to_user_id].sort();
+    const active=await tx`SELECT id FROM users WHERE id=ANY(${parties}::uuid[]) AND deleted_at IS NULL ORDER BY id FOR SHARE`;
+    if(active.length!==2)throw forbidden("account_unavailable","Both payment participants must have an active account.");
+    // Departed people with existing ledger records may settle their balance;
+    // a stale membership or platform role does not create a personal debt.
+    for(const party of parties){
+      const [eligible]=await tx`SELECT 1 WHERE EXISTS(SELECT 1 FROM group_members WHERE group_id=${groupId}::uuid AND user_id=${party} AND left_at IS NULL)
+        OR EXISTS(SELECT 1 FROM expenses e WHERE e.group_id=${groupId}::uuid AND (e.paid_by=${party} OR EXISTS(SELECT 1 FROM expense_shares es WHERE es.expense_id=e.id AND es.user_id=${party})))
+        OR EXISTS(SELECT 1 FROM settlements WHERE group_id=${groupId}::uuid AND (from_user_id=${party} OR to_user_id=${party}))`;
+      if(!eligible)throw forbidden("not_a_member","Both people need a membership or existing ledger relationship to settle this group.");
+    }
+    const [saved]=await tx`
     INSERT INTO settlements
-      (id, reference, group_id, from_user_id, to_user_id, amount_cents, method, note, idempotency_key)
+      (id, reference, group_id, from_user_id, to_user_id, amount_cents, method, note, idempotency_key, foreign_payment)
     VALUES (${settlementId}, ${settlementReference(settlementId)}, ${groupId}::uuid, ${actor.id}, ${body.to_user_id}::uuid, ${body.amount_cents},
-            ${body.method}, ${body.note ?? null}, ${body.idempotency_key ?? null})
+            ${body.method}, ${body.note ?? null}, ${body.idempotency_key ?? null}, ${foreignPayment ? JSON.stringify(foreignPayment) : null}::jsonb)
     ON CONFLICT (group_id, idempotency_key) WHERE idempotency_key IS NOT NULL
     DO NOTHING
     RETURNING *`;
+    return saved;
+  });
 
   // A repeated tap is the same settlement, not a second one.
   if (!row) {
     const [existing] = await sql`
       SELECT * FROM settlements
       WHERE group_id = ${groupId}::uuid AND idempotency_key = ${body.idempotency_key ?? null}`;
-    if (!existing || existing.from_user_id !== actor.id || existing.to_user_id !== body.to_user_id
-      || existing.amount_cents !== body.amount_cents || existing.method !== body.method
-      || existing.note !== (body.note ?? null)) {
-      throw conflict("idempotency_conflict", "That payment reference has already been used for another payment");
-    }
+    assertSameSettlement(existing, actor.id, body);
     return ok(c, existing, 200);
   }
 
+  await enqueueSettlementNotification(row.id as string).catch(()=>console.error("Settlement notification could not be queued"));
   return ok(c, { ...row, reference: settlementReference(row.id as string) }, 201);
 });
 
@@ -516,6 +581,7 @@ expenseRoutes.post("/settlements/:id/confirm", async (c) => {
     if (current.status === 'confirmed') return ok(c, current);
     throw conflict('settlement_cancelled', 'That payment was cancelled');
   }
+  await enqueueSettlementNotification(row.id as string).catch(()=>console.error("Settlement confirmation notification could not be queued"));
   return ok(c, row);
 });
 
@@ -538,6 +604,7 @@ expenseRoutes.post("/settlements/:id/dispute", async (c) => {
         note = coalesce(${body.reason ?? null}, note)
     WHERE id = ${settlement.id} AND status IN ('claimed', 'disputed') RETURNING *`;
   if (!row) throw conflict("settlement_terminal", "Cancelled or confirmed payments cannot be disputed");
+  await enqueueSettlementNotification(row.id as string).catch(()=>console.error("Settlement dispute notification could not be queued"));
   return ok(c, row);
 });
 
@@ -547,7 +614,7 @@ expenseRoutes.post("/settlements/:id/cancel", async (c) => {
   if (settlement.from_user_id !== actor.id) throw forbidden("not_the_payer", "Only the person who sent it can take it back");
   const [row] = await sql`UPDATE settlements SET status = 'cancelled'
     WHERE id = ${settlement.id} AND status IN ('claimed', 'disputed') RETURNING *`;
-  if (row) return ok(c, row);
+  if (row) {await enqueueSettlementNotification(row.id as string).catch(()=>console.error("Settlement cancellation notification could not be queued"));return ok(c, row);}
   const current = await loadSettlement(settlement.id as string);
   if (current.status === "cancelled") return ok(c, current);
   throw conflict("already_confirmed", "They have already confirmed this one");

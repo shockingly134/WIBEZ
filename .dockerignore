@@ -1,0 +1,27 @@
+**/node_modules
+**/.next
+**/.next-production
+**/.expo
+**/dist
+**/.turbo
+.git
+.env
+.env.*
+!.env.example
+.local
+**/coverage
+**/*.log
+.codex
+.agents
+docs/audit-main-app
+
+# Local provider credentials must never enter the build context.
+.aws
+.ssh
+**/*service-account*.json
+**/*serviceAccount*.json
+**/*firebase-adminsdk*.json
+**/*.pem
+**/*.key
+**/*.p8
+**/*.p12

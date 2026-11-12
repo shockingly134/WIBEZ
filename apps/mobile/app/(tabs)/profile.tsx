@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { Image, RefreshControl, ScrollView, Text, View } from "react-native";
+import { RefreshControl, ScrollView, Text, View } from "react-native";
 import { router } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
@@ -14,12 +13,13 @@ import {
   Screen,
   Touchable,
 } from "@/components/ui";
-import { CreateMenu, PersonCard, WibezMeter } from "@/components/social";
+import { CreateMenu, PersonCard } from "@/components/social";
 import { makeStyles, type, useTheme } from "@/components/theme";
+import { useAdaptiveLayout } from "@/lib/adaptive-layout";
 export default function ProfileScreen() {
   const { t } = useTheme();
   const s = styles();
-  const [tab, setTab] = useState<"moments" | "history">("moments");
+  const { split, gutter } = useAdaptiveLayout();
   const profile = useApi(() => api.myProfile()),
     social = useApi(async () => api.socialProfile((await api.me()).id)),
     suggestions = useApi(() => api.people()),
@@ -45,9 +45,8 @@ export default function ProfileScreen() {
   const p = profile.data!;
   return (
     <Screen>
-      <WibezMeter score={p.wibez_score} band={p.wibez_band} />
       <ScrollView
-        contentContainerStyle={s.content}
+        contentContainerStyle={[s.content, { paddingHorizontal: gutter }]}
         refreshControl={
           <RefreshControl
             refreshing={profile.loading}
@@ -56,10 +55,12 @@ export default function ProfileScreen() {
           />
         }
       >
-        <LinearGradient colors={[t.violetSoft, t.bg]} style={s.hero}>
+        <View style={[s.profileLayout, split && { flexDirection: "row", alignItems: "flex-start" }]}>
+        <LinearGradient colors={[t.violetSoft, t.surface]} style={[s.hero, { width: split ? 352 : "100%" }]}>
           <View style={s.heroTop}>
             <Touchable
               accessibilityLabel="Profile settings"
+              surfaceFeedback
               onPress={() => router.push("/profile/settings")}
               style={s.icon}
             >
@@ -79,8 +80,8 @@ export default function ProfileScreen() {
           )}
           <View style={s.stats}>
             <View style={s.stat}>
-              <Text style={s.number}>{social.data?.post_count ?? "—"}</Text>
-              <Text style={s.meta}>Moments</Text>
+              <Text style={s.number}>{p.history.length}</Text>
+              <Text style={s.meta}>Activities</Text>
             </View>
             <View style={{ flex: 1 }}>
               <Touchable
@@ -119,6 +120,7 @@ export default function ProfileScreen() {
             />
           </View>
         </LinearGradient>
+        <View style={[s.profileBody, split && { flex: 1 }]}>
         {social.error && (
           <ErrorNotice message={social.error} onRetry={social.reload} />
         )}
@@ -174,113 +176,20 @@ export default function ProfileScreen() {
             ))}
           </View>
         )}
-        <View style={s.tabs}>
-          {(["moments", "history"] as const).map((value) => (
-            <View key={value} style={{ flex: 1 }}>
-              <Touchable
-                selected={tab === value}
-                accessibilityRole="tab"
-                onPress={() => setTab(value)}
-                style={[
-                  s.tab,
-                  tab === value && { borderBottomColor: t.violet },
-                ]}
-              >
-                <Ionicons
-                  name={
-                    value === "moments" ? "grid-outline" : "calendar-outline"
-                  }
-                  size={20}
-                  color={tab === value ? t.violet : t.muted}
-                />
-                <Text
-                  style={[
-                    s.name,
-                    { color: tab === value ? t.violet : t.muted },
-                  ]}
-                >
-                  {value === "moments" ? "Moments" : "Been there"}
-                </Text>
-              </Touchable>
+        <View style={{ gap: 14 }}>
+          <Text style={s.section}>Activity history</Text>
+          {p.history.map((h) => (
+            <View key={`${h.id}-${h.recorded_at}`} style={s.history}>
+              <Ionicons name={h.outcome === "attended" ? "checkmark-circle-outline" : "calendar-outline"} size={24} color={t.violet} />
+              <View style={{ flex: 1, gap: 3 }}><Text style={s.name}>{h.title}</Text><Text style={s.meta}>{h.group_name} · {sgDate(h.recorded_at)} · {h.outcome.replace("_", " ")}</Text></View>
             </View>
           ))}
+          {!p.history.length && <Text style={s.body}>Events you attend appear here.</Text>}
         </View>
-        {tab === "moments" ? (
-          <View style={s.wrap}>
-            {(social.data?.posts ?? []).map((post) => (
-              <View key={post.id} style={{ width: "48%" }}>
-                <Touchable
-                  accessibilityLabel={`View ${post.caption ?? "your moment"}`}
-                  onPress={() => router.push(`/feed/${post.id}`)}
-                  style={s.tile}
-                >
-                  {post.image_url ? (
-                    <Image
-                      source={{ uri: post.image_url }}
-                      style={s.tileImage}
-                      resizeMode="cover"
-                    />
-                  ) : (
-                    <LinearGradient
-                      colors={[t.violet, t.warmDeep]}
-                      style={s.tileImage}
-                    >
-                      <Ionicons
-                        name="images-outline"
-                        size={38}
-                        color="rgba(255,255,255,0.5)"
-                      />
-                    </LinearGradient>
-                  )}
-                  <Text numberOfLines={2} style={s.tileCaption}>
-                    {post.caption ?? "A good time"}
-                  </Text>
-                </Touchable>
-              </View>
-            ))}
-            {!social.loading && !social.data?.posts.length && (
-              <View style={{ gap: 15, paddingVertical: 15 }}>
-                <Text style={s.body}>Your photos and memories live here.</Text>
-                <Button
-                  label="Share your first moment"
-                  onPress={() => router.push("/feed/new")}
-                />
-              </View>
-            )}
-          </View>
-        ) : (
-          <View style={{ gap: 12 }}>
-            {p.history.map((h) => (
-              <View key={`${h.id}-${h.recorded_at}`} style={s.history}>
-                <Ionicons
-                  name={
-                    h.outcome === "attended"
-                      ? "checkmark-circle-outline"
-                      : "calendar-outline"
-                  }
-                  size={24}
-                  color={t.violet}
-                />
-                <View style={{ flex: 1, gap: 3 }}>
-                  <Text style={s.name}>{h.title}</Text>
-                  <Text style={s.meta}>
-                    {h.group_name} · {sgDate(h.recorded_at)} ·{" "}
-                    {h.outcome.replace("_", " ")}
-                  </Text>
-                </View>
-              </View>
-            ))}
-            {!p.history.length && (
-              <Text style={s.body}>
-                Your activity history starts when you go to an event.
-              </Text>
-            )}
-          </View>
-        )}
         {(suggestions.data ?? []).length > 0 && (
           <View style={{ gap: 14 }}>
             <View style={s.row}>
-              <Text style={s.section}>Find your kind of people</Text>
+              <Text style={s.section}>Suggested people</Text>
               <Touchable onPress={() => router.push("/people")} style={s.icon}>
                 <Ionicons name="arrow-forward" size={22} color={t.violet} />
               </Touchable>
@@ -296,6 +205,8 @@ export default function ProfileScreen() {
             </ScrollView>
           </View>
         )}
+        </View>
+        </View>
       </ScrollView>
     </Screen>
   );
@@ -305,10 +216,12 @@ const styles = makeStyles((t) => ({
     padding: 20,
     paddingBottom: 32,
     gap: 22,
-    maxWidth: 700,
+    maxWidth: 1180,
     width: "100%",
     alignSelf: "center",
   },
+  profileLayout: { gap: 32 },
+  profileBody: { minWidth: 0, gap: 22 },
   hero: {
     borderRadius: 30,
     alignItems: "center",
@@ -336,7 +249,7 @@ const styles = makeStyles((t) => ({
     borderWidth: 2,
     borderColor: t.violet,
   },
-  title: { ...type.display, color: t.text, fontSize: 29, textAlign: "center" },
+  title: { ...type.display, color: t.text, fontSize: 32, textAlign: "center" },
   body: { ...type.small, color: t.muted, lineHeight: 21 },
   meta: { ...type.micro, color: t.muted, letterSpacing: 0 },
   stats: {

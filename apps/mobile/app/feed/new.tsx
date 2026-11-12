@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { router, useLocalSearchParams } from "expo-router";
+import { router } from "expo-router";
 import { PhotoPicker, type PickedPhoto } from "@/components/photo-picker";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
@@ -23,15 +23,12 @@ const defaultEventDay = () =>
     day: "2-digit",
   }).format(new Date(Date.now() + 7 * 86_400_000));
 
-/** Compose a community photo post or open event. */
+/** Compose an open event. Existing photo posts remain stored. */
 export default function NewPostScreen() {
   const { t } = useTheme();
   const styles = useStylesSheet();
   const groups = useApi(() => api.listGroups());
-  const params = useLocalSearchParams<{ kind?: string }>();
-  const [kind, setKind] = useState<"recap" | "open_event">(
-    params.kind === "open_event" ? "open_event" : "recap",
-  );
+  const kind = "open_event" as const;
   const [photo, setPhoto] = useState<PickedPhoto | null>(null);
   const [error, setError] = useState("");
   const [caption, setCaption] = useState("");
@@ -46,7 +43,7 @@ export default function NewPostScreen() {
   async function submit() {
     if (busy) return;
     let eventAt: string | undefined;
-    if (kind === "open_event") {
+    {
       if (
         !/^\d{4}-\d{2}-\d{2}$/.test(eventDay) ||
         !/^([01]\d|2[0-3]):[0-5]\d$/.test(eventTime)
@@ -91,7 +88,7 @@ export default function NewPostScreen() {
         activity_type: activity,
         group_id: groupId ?? undefined,
         event_at: eventAt,
-        capacity: kind === "open_event" ? Number(capacity) : undefined,
+        capacity: Number(capacity),
         media: uploaded
           ? [{ url: uploaded.url }]
           : mediaUrl.trim()
@@ -111,25 +108,10 @@ export default function NewPostScreen() {
   return (
     <Screen>
       <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.heading}>Post something</Text>
+        <Text style={styles.heading}>Create an event</Text>
 
-        <View style={styles.tabs}>
-          {(["recap", "open_event"] as const).map((k) => (
-            <Pressable
-              key={k}
-              onPress={() => setKind(k)}
-              style={[styles.tab, kind === k && styles.tabOn]}
-            >
-              <Text style={[styles.tabText, kind === k && styles.tabTextOn]}>
-                {k === "recap" ? "Recap" : "Open event"}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
         <Text style={styles.hint}>
-          {kind === "recap"
-            ? "Share a photo or memory with the Wibez community."
-            : "Invite people to an activity. You choose when to create its group chat."}
+          Invite people to an activity. You choose when to create its group chat.
         </Text>
 
         <PhotoPicker
@@ -168,11 +150,7 @@ export default function NewPostScreen() {
               value={caption}
               onChangeText={setCaption}
               multiline
-              placeholder={
-                kind === "recap"
-                  ? "Good turnout, same time next week."
-                  : "Two spots left, come along if you are free."
-              }
+              placeholder="Two spots left, come along if you are free."
               placeholderTextColor={t.dim}
               style={[styles.input, styles.multiline]}
               maxLength={2000}
@@ -195,7 +173,7 @@ export default function NewPostScreen() {
             />
           </View>
 
-          {kind === "recap" && (groups.data ?? []).length > 0 && (
+          {(groups.data ?? []).length > 0 && (
             <View>
               <Text style={styles.label}>Which group</Text>
               <View style={styles.chips}>
@@ -216,11 +194,11 @@ export default function NewPostScreen() {
                   </Pressable>
                 ))}
               </View>
-              <Text style={styles.hint}>Tagged group posts appear in the community feed.</Text>
+              <Text style={styles.hint}>Optionally link this event to one of your groups.</Text>
             </View>
           )}
 
-          {kind === "open_event" && (
+          {(
             <View style={{ gap: space.md }}>
               <View>
                 <Text style={styles.label}>How many can come</Text>

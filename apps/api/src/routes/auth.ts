@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { setCookie, deleteCookie, getCookie } from "hono/cookie";
 import { getConnInfo } from "@hono/node-server/conninfo";
-import { CODE_SENT_MESSAGE, CODE_TTL_MINUTES, PasswordSchema, RegisterUserSchema,
+import { CODE_SENT_MESSAGE, CODE_TTL_MINUTES, LOCAL_ADMIN_UID, PasswordSchema, RegisterUserSchema,
   looksLikeCode, looksLikeEmail, normaliseEmail } from "@wibez/core";
 import { sql } from "../db";
 import { HttpError, badRequest, conflict, notFound, ok, unauthorized } from "../http";
@@ -84,7 +84,8 @@ authRoutes.post("/login", async c => {
   if (!parsed.success || !looksLikeEmail(parsed.data.email)) throw invalidLogin();
   const email = normaliseEmail(parsed.data.email);
   await admitLogin(email, callerIp(c));
-  const [found] = await sql`SELECT id, password_hash FROM users WHERE lower(email) = ${email} AND deleted_at IS NULL`;
+  const [found] = await sql`SELECT id, password_hash, firebase_uid FROM users WHERE lower(email) = ${email} AND deleted_at IS NULL`;
+  if (found?.firebase_uid === LOCAL_ADMIN_UID && !devAuthAllowed()) throw invalidLogin();
   const valid = await verifyPassword(parsed.data.password, found?.password_hash as string | null ?? null);
   if (!valid || !found) throw invalidLogin();
   const result = await sql.begin(async tx => {
@@ -136,8 +137,8 @@ authRoutes.post("/register", async c => {
   try {
     result = await sql.begin(async tx => {
       await consumeTicket(tx, parsed.data.signup_ticket);
-      const [user] = await tx`INSERT INTO users(display_name, email, password_hash, password_changed_at)
-        VALUES (${parsed.data.display_name}, ${ticket.email}, ${passwordHash}, clock_timestamp())
+      const [user] = await tx`INSERT INTO users(display_name, email, password_hash, password_changed_at, email_verified_at)
+        VALUES (${parsed.data.display_name}, ${ticket.email}, ${passwordHash}, clock_timestamp(), clock_timestamp())
         RETURNING id, display_name, avatar_url, role, created_at, deleted_at, email, dob, phone`;
       await tx`INSERT INTO profiles(user_id) VALUES (${user!.id})`;
       await tx`INSERT INTO wibez_scores(user_id) VALUES (${user!.id})`;
@@ -167,7 +168,7 @@ authRoutes.post("/password/reset", async c => {
       WHERE lower(email) = ${ticket.email} AND deleted_at IS NULL FOR UPDATE`;
     if (user) {
       if (user.password_changed_at && new Date(user.password_changed_at).getTime() > ticket.issued) throw invalidTicket();
-      await tx`UPDATE users SET password_hash = ${passwordHash}, password_changed_at = clock_timestamp() WHERE id = ${user.id}`;
+      await tx`UPDATE users SET password_hash = ${passwordHash}, password_changed_at = clock_timestamp(), email_verified_at = clock_timestamp() WHERE id = ${user.id}`;
       await tx`UPDATE sessions SET revoked_at = NOW() WHERE user_id = ${user.id} AND revoked_at IS NULL`;
       await tx`UPDATE auth_codes SET consumed_at = NOW() WHERE email = ${ticket.email}
         AND purpose = 'recovery' AND consumed_at IS NULL`;
@@ -196,6 +197,7 @@ authRoutes.get("/dev/users", async (c) => {
 
   const rows = await sql`
     SELECT u.id, u.display_name, u.email, u.role, u.avatar_url,
+           (u.firebase_uid = ${LOCAL_ADMIN_UID}) IS TRUE AS local_admin,
            coalesce(w.score, 60) AS wibez_score,
            (SELECT count(*)::int FROM group_members m
              WHERE m.user_id = u.id AND m.left_at IS NULL) AS group_count

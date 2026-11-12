@@ -191,9 +191,9 @@ function Bubble({ row, mine, onLongPress, onToggleReaction }: {
         </View>
       )}
 
-      <View style={{ maxWidth: "76%" }}>
+      <View style={{ maxWidth: "80%", flexShrink: 1 }}>
         {!mine && firstOfBurst && (
-          <Text style={[styles.author, isHost && { color: t.brand }]}>
+          <Text style={[styles.author, isHost && { color: t.brandText }]}>
             {isHost ? `${message.author_name} · host` : message.author_name}
           </Text>
         )}
@@ -773,7 +773,7 @@ const useStylesSheet = makeStyles((t) => ({
     paddingLeft: 8, paddingVertical: 2, marginBottom: 5,
   },
   quoteMine: { borderLeftColor: "rgba(255,255,255,0.7)" },
-  quoteName: { ...type.micro, color: t.brand, letterSpacing: 0 },
+  quoteName: { ...type.micro, color: t.brandText, letterSpacing: 0 },
   quoteBody: { ...type.micro, color: t.dim, letterSpacing: 0, marginTop: 1 },
   tombstone: { fontStyle: "italic", opacity: 0.6 },
 
@@ -795,7 +795,7 @@ const useStylesSheet = makeStyles((t) => ({
     backgroundColor: t.surfaceAlt,
   },
   bannerBar: { width: 3, alignSelf: "stretch", borderRadius: 2, backgroundColor: t.brand },
-  bannerTitle: { ...type.micro, color: t.brand, letterSpacing: 0 },
+  bannerTitle: { ...type.micro, color: t.brandText, letterSpacing: 0 },
   bannerBody: { ...type.small, color: t.muted },
 
   pinnedBar: {

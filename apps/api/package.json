@@ -7,7 +7,10 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "lint": "echo 'lint: not configured'",
-    "test": "vitest run"
+    "test": "node ../../scripts/test.mjs --api",
+    "start": "tsx src/index.ts",
+    "start:worker": "tsx src/worker-entry.ts",
+    "dev:worker": "tsx watch src/worker-entry.ts"
   },
   "dependencies": {
     "@hono/node-server": "^1.13.4",
@@ -18,6 +21,7 @@
     "hono": "^4.6.14",
     "nodemailer": "^7.0.0",
     "postgres": "^3.4.5",
+    "tesseract.js": "^6.0.1",
     "zod": "^3.23.8"
   },
   "devDependencies": {

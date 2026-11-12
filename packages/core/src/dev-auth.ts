@@ -14,6 +14,9 @@ export type DevAuthContext = {
   flag: string | undefined;
 };
 
+/** Marker for the account provisioned by local setup; credentials cannot ship. */
+export const LOCAL_ADMIN_UID = "wibez-local-admin";
+
 export function devAuthAllowed({ isDevBuild, flag }: DevAuthContext): boolean {
   return isDevBuild && flag === "true";
 }

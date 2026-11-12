@@ -9,6 +9,10 @@ import { useEffect, useRef, type ComponentProps } from "react";
 import { useReducedMotion } from "@/lib/motion";
 import { Touchable } from "@/components/ui";
 import { makeStyles, type, useTheme } from "@/components/theme";
+import { WibezMeter } from "@/components/social";
+import { useApi } from "@/lib/use-api";
+import { api } from "@/lib/session";
+import { useAdaptiveLayout } from "@/lib/adaptive-layout";
 
 type BottomTabBarProps = Parameters<
   NonNullable<ComponentProps<typeof Tabs>["tabBar"]>
@@ -21,10 +25,10 @@ const tabs = [
     icon: "chatbubbles-outline",
     active: "chatbubbles",
   },
-  { name: "feed", label: "Feed", icon: "albums-outline", active: "albums" },
+  { name: "feed", label: "Explore", icon: "compass-outline", active: "compass" },
   {
     name: "discover",
-    label: "Explore",
+    label: "W Assistant",
     icon: "compass-outline",
     active: "compass",
   },
@@ -36,15 +40,17 @@ function NavigationBar({ state, navigation }: BottomTabBarProps) {
   const { t } = useTheme();
   const s = useStyles();
   const insets = useSafeAreaInsets();
+  const { rail, compactRail, railWidth, short } = useAdaptiveLayout();
   return (
-    <View style={[s.dock, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-      <View style={s.bar}>
+    <View style={[s.dock, rail && s.railDock, rail && { width: railWidth }, compactRail && { paddingHorizontal: 8, paddingTop: 8 }, { paddingBottom: Math.max(insets.bottom, 8) }]}>
+      {rail && !compactRail && <View style={s.railBrand}><Image source={require("../../assets/brand/explore-mark.png")} style={{ width: 52, height: 52 }} resizeMode="contain" /><Text style={s.railWordmark}>WIBEZ</Text></View>}
+      <View style={[s.bar, rail && s.railBar]}>
         {tabs.map((item) => {
           const route = state.routes.find((r) => r.name === item.name);
           if (!route) return null;
           const focused = state.routes[state.index]?.key === route.key;
           return (
-            <View key={item.name} style={{ flex: 1 }}>
+            <View key={item.name} style={!rail && { flex: 1 }}>
               <Touchable
                 accessibilityRole="tab"
                 selected={focused}
@@ -60,22 +66,24 @@ function NavigationBar({ state, navigation }: BottomTabBarProps) {
                 }}
                 style={[
                   s.item,
-                  focused && item.name !== "discover" && s.selected,
+                  rail && s.railItem,
+                  short && { minHeight: 48 },
+                  compactRail && { paddingHorizontal: 0, justifyContent: "center" },
+                  focused && (rail || item.name !== "discover") && s.selected,
                 ]}
               >
-                {item.name === "discover" ? (
-                  <ExploreMark focused={focused} />
+                {item.name === "discover" && !rail ? (
+                  <ExploreMark focused={focused} compact={short} />
                 ) : (
                   <Ionicons
-                    name={focused ? item.active : item.icon}
+                    name={item.name === "discover" ? "sparkles-outline" : focused ? item.active : item.icon}
                     size={23}
                     color={focused ? t.violet : t.muted}
                   />
                 )}
-                {item.name !== "discover" && (
+                {(item.name !== "discover" || rail) && !compactRail && !short && (
                   <Text
-                    numberOfLines={1}
-                    style={[s.label, focused && { color: t.violet }]}
+                    style={[s.label, rail && s.railLabel, focused && { color: t.violet }]}
                   >
                     {item.label}
                   </Text>
@@ -89,7 +97,7 @@ function NavigationBar({ state, navigation }: BottomTabBarProps) {
   );
 }
 
-function ExploreMark({ focused }: { focused: boolean }) {
+function ExploreMark({ focused, compact }: { focused: boolean; compact?: boolean }) {
   const s = useStyles();
   const reduced = useReducedMotion();
   const scale = useRef(new Animated.Value(1)).current;
@@ -109,11 +117,11 @@ function ExploreMark({ focused }: { focused: boolean }) {
     return () => animation.stop();
   }, [focused, reduced, scale]);
   return (
-    <Animated.View style={[s.exploreMark, { transform: [{ scale }] }]}>
+    <Animated.View style={[s.exploreMark, compact && { height: 48, width: 48 }, { transform: [{ scale }] }]}>
       <Image
         accessible={false}
         source={require("../../assets/brand/explore-mark.png")}
-        style={{ height: 72, width: 72 }}
+        style={{ height: compact ? 48 : 72, width: compact ? 48 : 72 }}
         resizeMode="contain"
       />
     </Animated.View>
@@ -122,16 +130,23 @@ function ExploreMark({ focused }: { focused: boolean }) {
 
 export default function TabLayout() {
   const { t } = useTheme();
+  const reduced = useReducedMotion();
+  const profile = useApi(() => api.myProfile());
+  const { rail } = useAdaptiveLayout();
   return (
     <SafeAreaView
       edges={["top", "left", "right"]}
       style={{ flex: 1, backgroundColor: t.bg }}
     >
+      {profile.data && <WibezMeter score={profile.data.wibez_score} band={profile.data.wibez_band} />}
       <Tabs
         tabBar={(props) => <NavigationBar {...props} />}
         screenOptions={{
           headerShown: false,
+          animation: reduced ? "none" : "shift",
+          transitionSpec: { animation: "timing", config: { duration: 220 } },
           sceneStyle: { backgroundColor: t.bg },
+          tabBarPosition: rail ? "left" : "bottom",
         }}
       >
         {tabs.map((tab) => (
@@ -147,6 +162,12 @@ export default function TabLayout() {
 }
 const useStyles = makeStyles((t) => ({
   dock: { backgroundColor: t.bg, paddingHorizontal: 12, paddingTop: 8 },
+  railDock: { width: 224, borderRightWidth: 1, borderColor: t.border, paddingHorizontal: 16, paddingTop: 24, gap: 36 },
+  railBrand: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8 },
+  railWordmark: { ...type.heading, color: t.text, letterSpacing: 1.2 },
+  railBar: { flexDirection: "column", borderWidth: 0, padding: 0, backgroundColor: "transparent", gap: 10, borderRadius: 0 },
+  railItem: { flexDirection: "row", justifyContent: "flex-start", paddingHorizontal: 18, minHeight: 60, gap: 14, borderRadius: 18 },
+  railLabel: { ...type.bodyMed, flexShrink: 1 },
   bar: {
     backgroundColor: t.surface,
     borderRadius: 30,
@@ -159,7 +180,7 @@ const useStyles = makeStyles((t) => ({
     alignSelf: "center",
   },
   item: {
-    minHeight: 68,
+    minHeight: 72,
     alignItems: "center",
     justifyContent: "center",
     gap: 3,
@@ -172,5 +193,5 @@ const useStyles = makeStyles((t) => ({
     alignItems: "center",
     justifyContent: "center",
   },
-  label: { ...type.micro, letterSpacing: 0, color: t.muted },
+  label: { ...type.micro, letterSpacing: 0, color: t.muted, textAlign: "center" },
 }));

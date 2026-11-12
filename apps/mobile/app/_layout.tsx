@@ -2,8 +2,9 @@ import { useReducedMotion } from "@/lib/motion";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Stack, router, useRootNavigationState, useSegments, useGlobalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { isSignedIn, loadSession, onSessionChange } from "@/lib/session";
+import { currentDevUser, currentSessionToken, isSignedIn, loadSession, onSessionChange } from "@/lib/session";
 import { ThemeProvider, useTheme } from "@/components/theme";
+import { listenForNotificationResponses, registerPushNotifications } from "@/lib/push-notifications";
 
 /**
  * Root stack. The tab bar lives in `app/(tabs)/_layout.tsx` — keeping Tabs at
@@ -58,6 +59,13 @@ function Navigation() {
   const reduced = useReducedMotion();
   const { t, scheme } = useTheme();
   useAuthGate();
+  const signedIn = useSyncExternalStore(onSessionChange, isSignedIn, isSignedIn);
+  const identity = useSyncExternalStore(onSessionChange, () => currentSessionToken() ?? currentDevUser(), () => null);
+  useEffect(() => {
+    if (!signedIn) return;
+    void registerPushNotifications({ askPermission: false }).catch(() => undefined);
+    return listenForNotificationResponses(() => router.push("/settings/notifications"));
+  }, [signedIn, identity]);
 
   return (
     <>
@@ -101,11 +109,14 @@ function Navigation() {
         <Stack.Screen name="requests/[id]" options={{ title: "" }} />
         <Stack.Screen name="requests/pay" options={{ title: "Pay" }} />
         <Stack.Screen name="feed/[postId]" options={{ title: "" }} />
-        <Stack.Screen name="feed/new" options={{ title: "New post", presentation: "modal" }} />
+        <Stack.Screen name="feed/new" options={{ title: "Create an event", presentation: "modal" }} />
         <Stack.Screen name="matching/quiz" options={{ title: "Quiz" }} />
         <Stack.Screen name="matching/pool" options={{ title: "Meet new people" }} />
         <Stack.Screen name="profile/edit" options={{ title: "Edit profile" }} />
         <Stack.Screen name="profile/settings" options={{ title: "Settings" }} />
+        <Stack.Screen name="settings/assistant" options={{ title: "Your assistant" }} />
+        <Stack.Screen name="settings/notifications" options={{ title: "Notifications" }} />
+        <Stack.Screen name="wallet" options={{ headerShown: false }} />
       </Stack>
     </>
   );

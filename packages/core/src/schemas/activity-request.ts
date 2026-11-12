@@ -52,6 +52,7 @@ export const ActivityRequestSchema = z.object({
   /** Material version. Votes are about one version; the database bumps it. */
   version:               z.number().int().positive(),
   client_intent_id:      z.string().uuid().nullable(),
+  selected_window_index: z.number().int().nonnegative().default(0),
 });
 
 /** What a client may send. Everything else is server-owned. */

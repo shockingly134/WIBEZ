@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { logger } from "hono/logger";
+import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { HttpError, fail } from "./http";
 import { isProduction } from "./env";
@@ -17,10 +17,22 @@ import { searchRoutes } from "./routes/search";
 import { matchingRoutes } from "./routes/matching";
 import { paymentRoutes } from "./routes/payments";
 import { expenseRoutes } from "./routes/expenses";
+import { assistantRoutes, calendarCallbackRoutes } from "./routes/assistant";
+import { notificationRoutes } from "./routes/notifications";
+import { walletPlusRoutes } from "./routes/wallet-plus";
 
 export function createApp() {
   const app = new Hono();
-  app.use(logger());
+  app.use("*", async (c, next) => {
+    const start = Date.now();
+    c.header("Cache-Control", "no-store");
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("Referrer-Policy", "no-referrer");
+    await next();
+    // OAuth codes, search terms and all other query parameters stay out of logs.
+    console.info(`${c.req.method} ${c.req.path} ${c.res.status} ${Date.now() - start}ms`);
+  });
+  app.use("*", bodyLimit({ maxSize: 7_100_000, onError: c => c.json({ error: { code: "body_too_large", message: "That upload is too large" } }, 413) }));
 
   /**
    * Browser clients need this: the Expo app running on web and, later, any
@@ -50,6 +62,7 @@ export function createApp() {
     c.json({ data: { status: "ok", timestamp: new Date().toISOString() } }));
 
   app.route("/", socialImageRoutes);
+  app.route("/", calendarCallbackRoutes);
   app.route("/auth", authRoutes);
   app.route("/groups", groupRoutes);
   app.route("/invites", inviteRoutes);
@@ -63,6 +76,9 @@ export function createApp() {
   app.route("/", matchingRoutes);
   app.route("/", paymentRoutes);
   app.route("/", expenseRoutes);
+  app.route("/", assistantRoutes);
+  app.route("/", notificationRoutes);
+  app.route("/", walletPlusRoutes);
   app.route("/admin", adminRoutes);
 
   /** Every thrown HttpError becomes `{ error: { code, message } }`. */
@@ -76,6 +92,7 @@ export function createApp() {
      * response either.
      */
     const code = (err as { code?: string })?.code;
+    if (code === "P0022") return fail(c, new HttpError(403, "account_unavailable", "This account is no longer available"));
     if (code === "P0014") return fail(c, new HttpError(403, "group_archived", "This group is archived and read-only"));
     // Plan identity and money association — migration 0016.
     if (code === "P0015") return fail(c, new HttpError(409, "stale_plan_version", "This plan has changed since you loaded it. Reload it and try again."));
@@ -86,7 +103,7 @@ export function createApp() {
       return fail(c, new HttpError(400, "invalid_id", "That is not a valid id"));
     }
 
-    console.error(err);
+    console.error("API request failed", { path: c.req.path, code: code ?? "unhandled" });
     return fail(c, new HttpError(500, "internal_error", "Something went wrong"));
   });
 

@@ -50,7 +50,7 @@ beforeAll(async () => {
          headcount_confirmed, budget_per_head_cents, preferred_windows, queued_at, status)
       VALUES (${groupId}, ${userId}, ${["badminton", "kayaking"][i % 2]!},
               ${"Store " + status}, ${4 + i}, ${2 + i}, ${(10 + i) * 100},
-              ${JSON.stringify([{
+              ${sql.json([{
                 start: new Date(NOW.getTime() + (i + 3) * 86_400_000).toISOString(),
                 end: new Date(NOW.getTime() + (i + 3) * 86_400_000 + 7_200_000).toISOString(),
               }])},
@@ -71,6 +71,28 @@ afterAll(async () => {
 });
 
 describe("bulk rescore", () => {
+  it("stores time options as an array, not a JSON-encoded string", async () => {
+    const rows = await sql`SELECT jsonb_typeof(preferred_windows) AS kind
+      FROM activity_requests WHERE id = ANY(${ids}::uuid[])`;
+    expect(rows.every(row => row.kind === "array")).toBe(true);
+  });
+
+  it("allows unrelated updates on legacy scalar windows and validates selection edits", async () => {
+    const [row] = await sql`INSERT INTO activity_requests
+      (group_id,created_by,activity_type,title,headcount_requested,preferred_windows)
+      VALUES (${groupId},${userId},'food','Legacy window JSON',2,${sql.json("[]")}) RETURNING id`;
+    await sql`UPDATE activity_requests SET priority_score=0.25 WHERE id=${row!.id}`;
+    expect(Number((await sql`SELECT priority_score FROM activity_requests WHERE id=${row!.id}`)[0]!.priority_score)).toBe(0.25);
+    await expect(sql`UPDATE activity_requests SET selected_window_index=1 WHERE id=${row!.id}`)
+      .rejects.toMatchObject({ code: "23514" });
+    await sql`UPDATE activity_requests SET preferred_windows='[]'::jsonb WHERE id=${row!.id}`;
+    await expect(sql`UPDATE activity_requests SET selected_window_index=1 WHERE id=${row!.id}`)
+      .rejects.toMatchObject({ code: "23514" });
+    await expect(sql`UPDATE activity_requests SET preferred_windows='{}'::jsonb WHERE id=${row!.id}`)
+      .rejects.toMatchObject({ code: "23514" });
+    await sql`DELETE FROM activity_requests WHERE id=${row!.id}`;
+  });
+
   it("produces exactly the same scores as scoring one row at a time", async () => {
     await sql`UPDATE activity_requests SET priority_score = 0 WHERE id = ANY(${ids}::uuid[])`;
     for (const id of ids) await recomputePriority(sql, id, NOW);

@@ -23,9 +23,12 @@ export default function SignInScreen() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [devUsers, setDevUsers] = useState<{ id: string; display_name: string; role: string }[]>([]);
+  const [devUsers, setDevUsers] = useState<{ id: string; display_name: string; role: string; local_admin: boolean }[]>([]);
+  const [devError, setDevError] = useState<string | null>(null);
   useEffect(() => {
-    if (DEV_AUTH_ENABLED) void api.devUsers().then(setDevUsers).catch(() => undefined);
+    if (DEV_AUTH_ENABLED) void api.devUsers().then(users => {
+      setDevUsers([...users].sort((a, b) => Number(b.role === "admin") - Number(a.role === "admin")));
+    }).catch(() => setDevError("Test accounts unavailable. Check that the local API is running on port 3001."));
   }, []);
   function restart(next: Step = "login", mode: "registration" | "recovery" = purpose) {
     setStep(next); setPurpose(mode); setPassword("");
@@ -35,7 +38,9 @@ export default function SignInScreen() {
     if (busy) return;
     setBusy(true); setError(null); setMessage(null);
     try { await action(); }
-    catch (e) { setError(e instanceof Error ? e.message : "Could not complete this step. Try again."); }
+    catch (e) { setError(DEV_AUTH_ENABLED && e instanceof TypeError
+      ? "Cannot reach the local API. Run ./dev from the WIBEZ folder, wait for WIBEZ ready, then try again."
+      : e instanceof Error ? e.message : "Could not complete this step. Try again."); }
     finally { setBusy(false); }
   }
   async function finish(token: string) {
@@ -68,6 +73,17 @@ export default function SignInScreen() {
           : step === "sent" ? `Open the verification link sent to ${email.trim()}. Finish in your browser, then sign in here.`
           : purpose === "recovery" ? "Verify your email in the browser to reset your password."
           : "Verify your email in the browser, then choose your name and password."}</Text>
+        {step === "login" && DEV_AUTH_ENABLED && devUsers.some(u => u.local_admin) && (
+          <Card tone="amber">
+            <Text style={styles.sub}>Local testing · open the app without an email verification step.</Text>
+            <Button label="Continue as local test admin" disabled={busy}
+              onPress={() => void run(async () => {
+                const admin = devUsers.find(u => u.local_admin)!;
+                await setDevUser(admin.id);
+                router.replace(destination as Href);
+              })} />
+          </Card>
+        )}
         {(step === "login" || step === "email") && <>
           <Text style={styles.label}>Email</Text>
           <TextInput accessibilityLabel="Email" style={styles.input} value={email} onChangeText={setEmail}
@@ -94,8 +110,10 @@ export default function SignInScreen() {
           {step !== "email" && <Button label="Use a different email" variant="ghost" onPress={() => restart("email")} disabled={busy} />}
           <Button label="Back to sign in" variant="ghost" onPress={() => restart()} disabled={busy} />
         </>}
-        {step === "login" && devUsers.length > 0 && <>
+        {step === "login" && DEV_AUTH_ENABLED && <>
           <Text style={styles.devTitle}>Development: sign in as</Text>
+          {devError && <Text accessibilityRole="alert" style={styles.error}>{devError}</Text>}
+          {!devError && devUsers.length === 0 && <Text style={styles.sub}>No test accounts loaded. Check the local database seed.</Text>}
           {devUsers.slice(0, 8).map(u => <Button key={u.id} variant="secondary" disabled={busy}
             label={`${u.display_name}${u.role === "admin" ? " · admin" : ""}`}
             onPress={() => void run(async () => { await setDevUser(u.id); router.replace(destination as Href); })} />)}
@@ -106,7 +124,7 @@ export default function SignInScreen() {
 }
 
 const useStylesSheet = makeStyles((t) => ({
-  fill:      { flex: 1 },
+  fill:      { flex: 1, minHeight: 0 },
   content:   { width: "100%", maxWidth: 520, alignSelf: "center", padding: space.xl, gap: space.sm, flexGrow: 1, justifyContent: "center" },
   brand:     { marginBottom: space.xl },
   heading:   { ...type.title, color: t.text },

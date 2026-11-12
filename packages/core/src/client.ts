@@ -11,6 +11,9 @@ import type { GroupMember } from "./schemas/group-member";
 import type { ActivityRequest, CreateActivityRequest, Vote } from "./schemas/activity-request";
 import type { PrivateUser, RegisterUser, UserRole } from "./schemas/user";
 import type { ChatMessage } from "./chat";
+import { createAssistantClient } from "./assistant";
+import { createNotificationsClient } from "./notifications";
+import { createWalletPlusClient } from "./wallet-plus";
 
 export type ApiEnvelope<T> =
   | { data: T; error?: never }
@@ -154,6 +157,7 @@ export type SettlementRow = {
   method: string; reference: string | null; note: string | null;
   claimed_at: string; confirmed_at: string | null; disputed_at: string | null;
   from_name?: string; to_name?: string;
+  foreign_payment: import("./settlement-fx").SettlementForeignPayment | null;
 };
 
 export function createClient(opts: ClientOptions) {
@@ -176,13 +180,20 @@ export function createClient(opts: ClientOptions) {
     if (sentAs?.scheme === "Dev") headers["x-dev-user-id"] = sentAs.value;
     else if (sentAs) headers.authorization = `${sentAs.scheme} ${sentAs.value}`;
 
-    const res = await doFetch(`${base}${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-
-    const payload = (await res.json().catch(() => ({}))) as ApiEnvelope<T>;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30_000);
+    let res: Response;
+    let payload: ApiEnvelope<T>;
+    try {
+      res = await doFetch(`${base}${path}`, {
+        method, headers, signal: controller.signal,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      payload = (await res.json().catch(() => ({}))) as ApiEnvelope<T>;
+    } catch (error) {
+      if (controller.signal.aborted) throw new ApiClientError(0, "request_timeout", "The connection timed out. Check your connection and retry. A submitted change may already have been saved.");
+      throw error;
+    } finally { clearTimeout(timeout); }
     if (!res.ok || payload.error) {
       const code = payload.error?.code;
       // `unauthenticated` means the identity is gone. Every other 401 — a wrong
@@ -207,6 +218,9 @@ export function createClient(opts: ClientOptions) {
 
   return {
     request,
+    assistant: createAssistantClient(request),
+    notifications: createNotificationsClient(request),
+    walletPlus: createWalletPlusClient(request),
 
     health: () => request<{ status: string; timestamp: string }>("GET", "/health"),
 
@@ -267,9 +281,10 @@ export function createClient(opts: ClientOptions) {
     cancelRequest: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/cancel`),
     acceptQuote: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/accept-quote`),
     /** Sets the plan for the group rather than waiting for a quorum to vote. */
-    decideRequest: (id: string) =>
+    transferPlanOrganiser: (id: string, userId: string) => request<ActivityRequest>("POST", `/requests/${id}/organiser`, { user_id: userId }),
+    decideRequest: (id: string, windowIndex = 0) =>
       request<{ request: ActivityRequest; decided_by: string }>(
-        "POST", `/requests/${id}/decide`),
+        "POST", `/requests/${id}/decide`, { window_index: windowIndex }),
     /** Who has not answered yet, and whether they have already been chased. */
     pendingVoters: (id: string) =>
       request<{
@@ -470,6 +485,7 @@ export function createClient(opts: ClientOptions) {
     /** Development only — 404s unless the API has ALLOW_DEV_AUTH set. */
     devUsers: () => request<{
       id: string; display_name: string; email: string | null; role: string;
+      local_admin: boolean;
       avatar_url: string | null; wibez_score: number; group_count: number;
     }[]>("GET", "/auth/dev/users"),
     logout: () => request<{ signed_out: true }>("POST", "/auth/logout"),
@@ -507,10 +523,7 @@ export function createClient(opts: ClientOptions) {
 
       settlements: (groupId: string) => request<SettlementRow[]>(
         "GET", `/groups/${groupId}/settlements`),
-      settle: (groupId: string, body: {
-        to_user_id: string; amount_cents: number;
-        method?: "paynow" | "cash" | "other"; note?: string; idempotency_key?: string;
-      }) => request<SettlementRow>("POST", `/groups/${groupId}/settlements`, body),
+      settle: (groupId: string, body: import("./settlement-fx").SettlementCreateInput) => request<SettlementRow>("POST", `/groups/${groupId}/settlements`, body),
       confirmSettlement: (id: string) =>
         request<SettlementRow>("POST", `/settlements/${id}/confirm`),
       disputeSettlement: (id: string, reason?: string) =>

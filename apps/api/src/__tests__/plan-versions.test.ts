@@ -81,12 +81,12 @@ describe("stale edits and votes", () => {
       budget_per_head_cents: 2000, expected_version: 1,
     })).status).toBe(200);
 
-    const stale = await patch(m2, `/requests/${plan.id}`, { title: "Mine", expected_version: 1 });
+    const stale = await patch(owner, `/requests/${plan.id}`, { title: "Mine", expected_version: 1 });
     expect(stale.status).toBe(409);
     expect(stale.body.error.code).toBe("stale_plan_version");
     expect((await get(owner, `/requests/${plan.id}`)).body.data.title).toBe("Edited twice");
 
-    expect((await patch(m2, `/requests/${plan.id}`, { title: "Mine", expected_version: 2 })).status)
+    expect((await patch(owner, `/requests/${plan.id}`, { title: "Mine", expected_version: 2 })).status)
       .toBe(200);
   });
 
