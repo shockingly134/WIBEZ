@@ -24,8 +24,11 @@ export default function SignInScreen() {
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [devUsers, setDevUsers] = useState<{ id: string; display_name: string; role: string; local_admin: boolean }[]>([]);
+  const [devError, setDevError] = useState<string | null>(null);
   useEffect(() => {
-    if (DEV_AUTH_ENABLED) void api.devUsers().then(setDevUsers).catch(() => undefined);
+    if (DEV_AUTH_ENABLED) void api.devUsers().then(users => {
+      setDevUsers([...users].sort((a, b) => Number(b.role === "admin") - Number(a.role === "admin")));
+    }).catch(() => setDevError("Test accounts unavailable. Check that the local API is running on port 3001."));
   }, []);
   function restart(next: Step = "login", mode: "registration" | "recovery" = purpose) {
     setStep(next); setPurpose(mode); setPassword("");
@@ -107,8 +110,10 @@ export default function SignInScreen() {
           {step !== "email" && <Button label="Use a different email" variant="ghost" onPress={() => restart("email")} disabled={busy} />}
           <Button label="Back to sign in" variant="ghost" onPress={() => restart()} disabled={busy} />
         </>}
-        {step === "login" && devUsers.length > 0 && <>
+        {step === "login" && DEV_AUTH_ENABLED && <>
           <Text style={styles.devTitle}>Development: sign in as</Text>
+          {devError && <Text accessibilityRole="alert" style={styles.error}>{devError}</Text>}
+          {!devError && devUsers.length === 0 && <Text style={styles.sub}>No test accounts loaded. Check the local database seed.</Text>}
           {devUsers.slice(0, 8).map(u => <Button key={u.id} variant="secondary" disabled={busy}
             label={`${u.display_name}${u.role === "admin" ? " · admin" : ""}`}
             onPress={() => void run(async () => { await setDevUser(u.id); router.replace(destination as Href); })} />)}
@@ -119,7 +124,7 @@ export default function SignInScreen() {
 }
 
 const useStylesSheet = makeStyles((t) => ({
-  fill:      { flex: 1 },
+  fill:      { flex: 1, minHeight: 0 },
   content:   { width: "100%", maxWidth: 520, alignSelf: "center", padding: space.xl, gap: space.sm, flexGrow: 1, justifyContent: "center" },
   brand:     { marginBottom: space.xl },
   heading:   { ...type.title, color: t.text },

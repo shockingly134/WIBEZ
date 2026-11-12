@@ -4,7 +4,7 @@
   "private": true,
   "main": "expo-router/entry",
   "scripts": {
-    "dev": "expo start",
+    "dev": "node --env-file=../../.env ./node_modules/expo/bin/cli start",
     "build": "expo export",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
