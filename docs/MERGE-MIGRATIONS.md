@@ -26,6 +26,11 @@ hashes and the reason for each substitution.
 from the proposed options. Finalising no longer deletes votes. Editing the
 schedule still supersedes old votes; reminders require renewed consent.
 
+`0026_selected_window_guard` fixes priority rescoring on legacy rows whose time
+options were stored as a JSON string. Unrelated updates leave that value alone;
+time or selection edits require an array and a valid option index. The priority
+test fixtures now use `sql.json()` to store actual arrays without double encoding.
+
 `meta/0028_snapshot.json` is the merged schema baseline, generated from the
 merged TypeScript schema. Its generated duplicate DDL was discarded because
 the historical SQL already creates those tables. Future schema generation

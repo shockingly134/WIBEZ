@@ -51,12 +51,12 @@ async function check() {
           assert.equal((await db`SELECT organiser_id FROM activity_requests WHERE id=${preservedPlan}`)[0].organiser_id, preservedOrganiser);
         }
         const first = await db`SELECT hash FROM drizzle.__drizzle_migrations`;
-        assert.equal(first.length, 29);
+        assert.equal(first.length, 30);
         await Promise.all([migrateDatabase(target.toString(), directory), migrateDatabase(target.toString(), directory)]);
-        assert.equal((await db`SELECT hash FROM drizzle.__drizzle_migrations`).length, 29);
+        assert.equal((await db`SELECT hash FROM drizzle.__drizzle_migrations`).length, 30);
         assert.equal((await db`SELECT to_regclass('public.host_runs') AS name`)[0].name, "host_runs");
         assert.equal((await db`SELECT to_regclass('public.plan_organiser_transfers') AS name`)[0].name, "plan_organiser_transfers");
-        console.log(`PASS ${ref ?? "fresh"}: 29 migrations, repeat and concurrent runs`);
+        console.log(`PASS ${ref ?? "fresh"}: 30 migrations, repeat and concurrent runs`);
       } finally {
         await db.end();
         await admin.unsafe(`DROP DATABASE "${name}"`);
