@@ -178,3 +178,32 @@ describe("which credential goes on the wire", () => {
     expect(headers["x-dev-user-id"]).toBeUndefined();
   });
 });
+
+describe("vote", () => {
+  const castVote = async (windowPrefs?: number[], planVersion?: number) => {
+    const fetch = vi.fn(async (_url: unknown, _init?: unknown) => ({
+      ok: true, status: 200, json: async () => ({ data: {} }),
+    }));
+    const api = createClient({
+      baseUrl: "http://test", fetch: fetch as unknown as typeof globalThis.fetch,
+      getSessionToken: () => "t",
+    });
+    await api.vote("req-1", "in", windowPrefs, planVersion);
+    const [url, init] = fetch.mock.calls[0]!;
+    const request = init as RequestInit;
+    return { url: String(url), method: request.method, body: JSON.parse(String(request.body)) };
+  };
+
+  it("sends the plan version the voter saw when it is provided", async () => {
+    const sent = await castVote([0], 3);
+    expect(sent.url).toBe("http://test/requests/req-1/vote");
+    expect(sent.method).toBe("PUT");
+    expect(sent.body).toEqual({ vote: "in", window_prefs: [0], plan_version: 3 });
+  });
+
+  it("omits plan_version entirely when none is provided", async () => {
+    const { body } = await castVote([0]);
+    expect(body).toEqual({ vote: "in", window_prefs: [0] });
+    expect("plan_version" in body).toBe(false);
+  });
+});

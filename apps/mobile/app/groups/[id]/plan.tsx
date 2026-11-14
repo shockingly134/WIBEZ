@@ -84,7 +84,7 @@ export default function PlanScreen() {
         budget_per_head_cents: needsBooking ? budgetCents ?? undefined : undefined,
         needs_booking: needsBooking,
       });
-      await api.vote(request.id, "in", [0]);
+      await api.vote(request.id, "in", [0], request.version);
       router.replace(`/requests/${request.id}`);
     } catch (e) {
       Alert.alert("Could not save it", e instanceof Error ? e.message : "Try again");
