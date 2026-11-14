@@ -21,3 +21,4 @@ export * from "./assistant";
 export * from "./notifications";
 export * from "./wallet-plus";
 export * from "./settlement-fx";
+export * from "./planning";

@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "WIBEZ – Find Your Crew in Singapore",
-  description: "A group chat that can actually book things.",
+  title: "WIBEZ",
+  description: "Group chat and activity planning for friend groups in Singapore.",
 };
 
 export default function RootLayout({
