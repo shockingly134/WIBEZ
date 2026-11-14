@@ -7,6 +7,7 @@ import { api } from "@/lib/session";
 import { Button, Card, Screen } from "@/components/ui";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 import { sgDate } from "@/lib/format";
+import { parseBudgetCents } from "@/lib/plan-budget";
 
 /**
  * The manual request composer. The AI host automates this in Sprint 3 — the
@@ -62,6 +63,11 @@ export default function PlanScreen() {
       Alert.alert("When?", "Pick at least one window.");
       return;
     }
+    const budgetCents = parseBudgetCents(budget);
+    if (needsBooking && budgetCents === null) {
+      Alert.alert("Check the budget", "Enter an amount like 15 or 12.50.");
+      return;
+    }
 
     setBusy(true);
     try {
@@ -75,9 +81,7 @@ export default function PlanScreen() {
         })),
         headcount_requested: heads,
         // Integer cents, always — CLAUDE.md rule 2.
-        budget_per_head_cents: needsBooking
-          ? Math.round(Number(budget || "0") * 100)
-          : undefined,
+        budget_per_head_cents: needsBooking ? budgetCents ?? undefined : undefined,
         needs_booking: needsBooking,
       });
       await api.vote(request.id, "in", [0]);
