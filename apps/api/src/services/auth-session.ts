@@ -221,6 +221,8 @@ export async function createSession(
   return { token, expires_at: expires };
 }
 
+const LAST_SEEN_THROTTLE_MS = 60_000;
+
 /**
  * The user behind a session token, or null.
  *
@@ -240,8 +242,12 @@ export async function userForSession(
       AND u.deleted_at IS NULL`;
   if (!row) return null;
 
+  // At most once a minute per session: the sessions list only needs to be
+  // roughly right, and a write on every authenticated request is wasted work.
   await sql`
-    UPDATE sessions SET last_seen_at = ${now.toISOString()} WHERE id = ${row.session_id}`;
+    UPDATE sessions SET last_seen_at = ${now.toISOString()}
+    WHERE id = ${row.session_id}
+      AND (last_seen_at IS NULL OR last_seen_at < ${new Date(now.getTime() - LAST_SEEN_THROTTLE_MS).toISOString()})`;
   return row;
 }
 

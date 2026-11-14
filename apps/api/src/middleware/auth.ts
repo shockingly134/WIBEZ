@@ -72,6 +72,12 @@ export async function resolveFirebaseUid(c: Context): Promise<string | null> {
  * the `users` row.
  */
 export const requireAuth: MiddlewareHandler = async (c, next) => {
+  // Several routers are mounted at "/" with their own `use("*", requireAuth)`,
+  // so this can run more than once per request. `actor` is a server-side
+  // context variable that only this function sets, after the lookup below —
+  // nothing in the request can pre-set it — so a second run can reuse it.
+  if (c.get("actor")) return next();
+
   const devUserId = c.req.header("x-dev-user-id");
   const token = sessionToken(c);
   let row: Record<string, unknown> | undefined;
