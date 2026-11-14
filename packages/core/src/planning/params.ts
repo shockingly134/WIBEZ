@@ -1,0 +1,91 @@
+/**
+ * Planning engine parameters — docs/PLANNING-ENGINE.md.
+ *
+ * Every number here is an uncalibrated default. They are reasoned from the
+ * brainstorm (docs/WIBEZ hidden constraint decision matrix.md) and the
+ * literature it cites, not fitted to any WIBEZ data. Bump `version` whenever a
+ * value changes so a stored trace can be replayed against the params that
+ * produced it.
+ */
+
+import type { Vote } from "../schemas/activity-request";
+
+/** One row of the size-scaled compromise-cost table. */
+export interface CompromiseThreshold {
+  /** Applies to groups of at least this many members, until the next row. */
+  readonly minMembers: number;
+  readonly lower: number;
+  readonly upper: number;
+}
+
+export interface PlanningParams {
+  readonly version: number;
+  /** Floor for every soft factor, so a bad factor drags a cell down without zeroing it. */
+  readonly eps: number;
+  /** Minimum cell for a member to count as able to attend an option. */
+  readonly theta: number;
+  /** Exponent on Fun in W = Fun^alpha · Fit^(1−alpha). */
+  readonly alpha: number;
+  /** Prior mean that Fun shrinks toward, worth `funPriorWeight` pseudo-votes. */
+  readonly funPriorMean: number;
+  readonly funPriorWeight: number;
+  /** Logistic steepness of the travel curve, in minutes. */
+  readonly travelK: number;
+  /** Budget fit exactly at the member's limit. */
+  readonly budgetFloorAtLimit: number;
+  /** Time-of-week factor for a late weekday finish when the member is not ok with it. */
+  readonly lateWeekdayPenalty: number;
+  readonly voteScore: Readonly<Record<Vote, number>>;
+  /** Middle band flips to include when an excluded member has at least this debt… */
+  readonly middleBandDebtTrigger: number;
+  /** …or at least this many consecutive exclusions. */
+  readonly middleBandExclusionTrigger: number;
+  /** Consecutive exclusions at which the dry-spell guard protects a member. */
+  readonly drySpellExclusions: number;
+  /** Sorted ascending by `minMembers`; the first row must start at 2. */
+  readonly compromiseThresholds: readonly CompromiseThreshold[];
+}
+
+/**
+ * Version 1 defaults.
+ *
+ * The compromise thresholds follow the brainstorm's table, which sits near the
+ * Bertsimas–Farias–Trichakis price-of-fairness bounds for each group size.
+ * n = 2 reuses the n = 3 row. It is never decisive: in a pair a majority
+ * (|A| > 1) is everyone, so o_maj is also inclusive, CC is 0 and the decision
+ * is always `include` when any viable option exists.
+ */
+export const PLANNING_PARAMS: PlanningParams = Object.freeze({
+  version: 1,
+  eps: 0.05,
+  theta: 0.35,
+  alpha: 0.5,
+  funPriorMean: 0.5,
+  funPriorWeight: 1,
+  travelK: 7,
+  budgetFloorAtLimit: 0.3,
+  lateWeekdayPenalty: 0.6,
+  voteScore: Object.freeze({ in: 1, maybe: 0.5, out: 0 }),
+  middleBandDebtTrigger: 0.5,
+  middleBandExclusionTrigger: 2,
+  drySpellExclusions: 3,
+  compromiseThresholds: Object.freeze([
+    Object.freeze({ minMembers: 2, lower: 0.2, upper: 0.3 }),
+    Object.freeze({ minMembers: 4, lower: 0.25, upper: 0.4 }),
+    Object.freeze({ minMembers: 5, lower: 0.3, upper: 0.5 }),
+    Object.freeze({ minMembers: 6, lower: 0.35, upper: 0.55 }),
+    Object.freeze({ minMembers: 8, lower: 0.4, upper: 0.6 }),
+  ]),
+});
+
+/** Lower/upper compromise thresholds for a group of `n` members. */
+export function compromiseThresholds(
+  n: number,
+  params: PlanningParams = PLANNING_PARAMS,
+): { lower: number; upper: number } {
+  let row = params.compromiseThresholds[0]!;
+  for (const t of params.compromiseThresholds) {
+    if (n >= t.minMembers) row = t;
+  }
+  return { lower: row.lower, upper: row.upper };
+}
