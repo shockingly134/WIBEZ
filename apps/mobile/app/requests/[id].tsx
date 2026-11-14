@@ -3,6 +3,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { useState } from "react";
+import { ApiClientError } from "@wibez/core";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { REQUEST_STATUS_COPY, money, sgTime as sgDate } from "@/lib/format";
@@ -57,9 +58,12 @@ export default function RequestScreen() {
 
   async function cast(vote: "in" | "out" | "maybe") {
     try {
-      await api.vote(id!, vote);
+      // Send the version on screen so a vote on a superseded plan is refused.
+      await api.vote(id!, vote, [], r.version);
       await reload();
     } catch (e) {
+      // The plan changed under the voter: show the new one before they vote again.
+      if (e instanceof ApiClientError && e.code === "stale_plan_version") await reload();
       Alert.alert("Couldn't save your vote", e instanceof Error ? e.message : "Try again");
     }
   }

@@ -23,6 +23,22 @@
     "turbo": "^2.3.3",
     "typescript": "^5.6.3"
   },
+  "pnpm": {
+    "overrides": {
+      "@grpc/grpc-js@^1": "^1.14.5",
+      "brace-expansion@^1": "^1.1.20",
+      "brace-expansion@^2": "^2.1.6",
+      "compression@^1": "^1.8.2",
+      "js-yaml@^3": "^3.15.2",
+      "js-yaml@^4": "^4.3.2",
+      "node-forge@^1": "^1.4.1",
+      "postcss@^8": "^8.5.18",
+      "re2js@^2": "^2.8.7",
+      "shell-quote@^1": "^1.11.0",
+      "source-map-js@^1": "^1.2.2",
+      "undici@^6": "^6.29.1"
+    }
+  },
   "packageManager": "pnpm@9.14.4",
   "engines": {
     "node": ">=20"
