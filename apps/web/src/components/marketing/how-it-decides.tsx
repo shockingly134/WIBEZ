@@ -74,33 +74,33 @@ export function HowItDecides() {
             <GlyphLimits />
             <span className="wz-stage-n wz-mono">01</span>
             <h3>Private limits</h3>
-            <p>Each person tells WIBEZ their budget, diet and distance on their own. Nobody else sees them.</p>
+            <p>This is how it will work: each person tells WIBEZ their budget, diet and distance on their own, and nobody else sees them.</p>
           </li>
           <li className="wz-stage">
             <GlyphSolver />
             <span className="wz-stage-n wz-mono">02</span>
             <h3>Deterministic solver</h3>
-            <p>Plain arithmetic scores every option against every limit. Same inputs, same answer.</p>
+            <p>The solver is built: plain arithmetic scores every option against every limit. Same inputs, same answer.</p>
           </li>
           <li className="wz-stage">
             <GlyphCheck />
             <span className="wz-stage-n wz-mono">03</span>
             <h3>Attribution check</h3>
-            <p>The result is checked so that it does not point at a person.</p>
+            <p>Designed, not built yet: the result will be checked so that it does not point at a person.</p>
           </li>
           <li className="wz-stage wz-stage--wall">
             <GlyphGroup />
             <span className="wz-wall-label wz-mono">No private records past this line</span>
             <span className="wz-stage-n wz-mono">04</span>
             <h3>The group</h3>
-            <p>The group sees a plan, and nothing about who shaped it.</p>
+            <p>The group will see a plan, and nothing about who shaped it.</p>
           </li>
         </ol>
 
         <div className="wz-how-foot">
           <p>
-            The assistant that talks to the group is only ever handed the plan. It is never given
-            private records, so it has nothing to repeat.
+            The design: the assistant that talks to the group is only ever handed the plan. It is
+            never given private records, so it has nothing to repeat.
           </p>
         </div>
       </div>

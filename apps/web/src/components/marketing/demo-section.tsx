@@ -16,7 +16,7 @@ export function DemoSection() {
           <div className="wz-b">
             <span className="wz-tag wz-mono">In development</span>
             <p className="wz-demo-note">
-              A simplified preview of the planning engine, with fictional people. Change a limit or a
+              A simplified preview of the planning solver, with fictional people. Change a limit or a
               vote and the result updates.
             </p>
           </div>

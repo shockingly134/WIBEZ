@@ -47,7 +47,7 @@ export function Fairness() {
               <span className="wz-key">
                 <i style={{ background: "var(--sun)" }} /> the plan fits it
               </span>
-              <span>Illustration. Held by the engine, never shown to the group.</span>
+              <span>Illustration of the design. The group would never see it.</span>
             </figcaption>
           </figure>
 
@@ -57,9 +57,9 @@ export function Fairness() {
               It remembers who <span className="wz-serif">gave way</span> last time.
             </h2>
             <p>
-              Someone takes the pricier option, or the long trip, so the plan works. That is counted.
-              The next time options are close, the weight tips towards them, and the group never has to
-              keep score out loud.
+              Someone takes the pricier option, or the long trip, so the plan works. The design is for
+              that to be counted. The next time options are close, the weight would tip towards them,
+              so the group never has to keep score out loud. This part is not built yet.
             </p>
           </div>
         </div>

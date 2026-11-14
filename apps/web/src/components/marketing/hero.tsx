@@ -18,7 +18,7 @@ export function Hero() {
             <div className="wz-hero-actions">
               <span className="wz-tag wz-mono">In development</span>
               <span className="wz-mono" style={{ fontSize: "0.8rem", color: "var(--muted)" }}>
-                The planning engine is a tested library, not yet in the app. Try a simplified preview below.
+                The solver is built and tested but not yet in the app. The preview below is a simplified version of it.
               </span>
             </div>
           </div>
@@ -48,7 +48,7 @@ export function Hero() {
                   </dd>
                 </div>
               </dl>
-              <p>Seen by the engine. Not seen by the group.</p>
+              <p>The design: seen by the engine only.</p>
             </div>
           </aside>
         </div>

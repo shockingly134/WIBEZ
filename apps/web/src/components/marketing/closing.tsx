@@ -14,7 +14,7 @@ export function Closing() {
           <div className="wz-b">
             {/* Placeholder: the capture endpoint does not exist yet, so there is no form. */}
             <div id="waitlist" className="wz-waitlist">
-              <p className="wz-kicker wz-mono">Placeholder</p>
+              <p className="wz-kicker wz-mono">Soon</p>
               <strong>The waitlist opens soon.</strong>
               <p>WIBEZ is an invite-only beta in Singapore for now.</p>
             </div>

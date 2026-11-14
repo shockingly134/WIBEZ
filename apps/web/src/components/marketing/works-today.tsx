@@ -10,19 +10,22 @@ const LIVE: readonly Row[] = [
     title: "Plans inside a group",
     note: "Everyone votes in, maybe or out. The plan's organiser finalises it.",
   },
-  { title: "Several plans in one group", note: "Run them side by side." },
+  { title: "More than one plan per group", note: "Each has its own votes and organiser." },
   {
     title: "Expense splitting and settle-up",
     note: "Settle with PayNow QR codes. WIBEZ does not hold member-to-member money.",
   },
-  { title: "W, a personal assistant", note: "It drafts things only when a person asks." },
+  { title: "W, a personal assistant", note: "Drafts when you ask. You approve before anything is posted to a group." },
 ];
 
-const LAB: readonly Row[] = [
-  { title: "Private limits", note: "Budget, diet and distance, told to WIBEZ alone." },
-  { title: "Fair decisions", note: "A plan the whole group can attend, when one exists." },
-  { title: "Non-attribution", note: "The result never says whose limit shaped it." },
-  { title: "Fairness memory", note: "It remembers who gave way last time." },
+const BUILT: readonly Row[] = [
+  { title: "Private limits scoring", note: "Budget, diet and distance, scored against every option." },
+  { title: "The include or majority decision", note: "A plan the whole group can attend, when one exists." },
+];
+
+const DESIGNED: readonly Row[] = [
+  { title: "Attribution check", note: "Designed so that a result never says whose limit shaped it." },
+  { title: "Fairness memory", note: "Designed to remember who gave way last time." },
 ];
 
 export function WorksToday() {
@@ -62,18 +65,31 @@ export function WorksToday() {
             <h3>
               In the lab <span className="wz-tag wz-mono">In development</span>
             </h3>
+            <h4 className="wz-group-title wz-mono">Built and tested, not yet in the app</h4>
             <ul>
-              {LAB.map((r) => (
+              {BUILT.map((r) => (
                 <li key={r.title}>
                   <div>
                     <strong>{r.title}</strong>
-                    {r.note ? <span>{r.note}</span> : null}
+                    <span>{r.note}</span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <h4 className="wz-group-title wz-group-title--design wz-mono">Designed, not built yet</h4>
+            <ul className="wz-designed">
+              {DESIGNED.map((r) => (
+                <li key={r.title}>
+                  <div>
+                    <strong>{r.title}</strong>
+                    <span>{r.note}</span>
                   </div>
                 </li>
               ))}
             </ul>
             <p className="wz-ledger-foot">
-              A tested library, not yet in the app. The preview above runs a simplified version of it.
+              The first group is a tested library. The preview above runs a simplified version of it.
+              The second group is design only.
             </p>
           </div>
         </div>
