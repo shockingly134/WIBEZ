@@ -47,12 +47,14 @@ export function Card({
 
 /** A press that acknowledges itself. Scale plus a light tap, nothing more. */
 export function Touchable({
-  children, onPress, style, haptic = "light", disabled, accessibilityLabel, accessibilityHint, selected, expanded, surfaceFeedback = false, accessibilityRole = "button", checked, accessibilityValue,
+  children, onPress, style, haptic = "light", disabled, accessibilityLabel, accessibilityHint, selected, expanded, surfaceFeedback = false, accessibilityRole = "button", checked, accessibilityValue, focusable,
 }: {
   children: ReactNode; onPress: () => void; style?: StyleProp<ViewStyle>;
   haptic?: "light" | "medium" | "none"; disabled?: boolean; accessibilityLabel?: string; accessibilityHint?: string; selected?: boolean; expanded?: boolean; surfaceFeedback?: boolean; accessibilityRole?: AccessibilityRole;
   /** For radio and checkbox roles: announced as checked rather than selected. */
   checked?: boolean; accessibilityValue?: { text: string };
+  /** Pass false to leave a control out of the Tab order (roving focus). Omit to keep the default. */
+  focusable?: boolean;
 }) {
   const scale = useRef(new Animated.Value(1)).current;
   const selection = useRef(new Animated.Value(1)).current;
@@ -112,6 +114,7 @@ export function Touchable({
       // so the browser needs the ARIA spelling as well.
       aria-checked={checked}
       aria-valuetext={accessibilityValue?.text}
+      {...(focusable === undefined ? {} : { focusable, tabIndex: focusable ? 0 : -1 })}
       disabled={disabled}
       // Browsers activate a radio or checkbox with Space as well as Enter;
       // react-native-web only maps Space for buttons.

@@ -1,14 +1,13 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { Animated, Easing, Text, View, useWindowDimensions } from "react-native";
+import { Animated, Easing, Platform, Text, View, useWindowDimensions } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import type { Vote } from "@wibez/core";
-import { money } from "@/lib/format";
 import { useReducedMotion } from "@/lib/motion";
 import {
-  STALE_PLAN_NOTICE, canChangeTimes, computeTally, displayChoice, displayVotes, isVotable,
-  optionCounts, settledWindow, statusCopy, statusTone, tallySentence, tallyText,
-  votingClosedReason, windowLabel, type CardEntry, type Me,
+  STALE_PLAN_NOTICE, canChangeTimes, closedCardLabel, closedSummary, computeTally, displayChoice, displayVotes, isVotable,
+  optionCounts, planMoney, settledWindow, statusCopy, statusTone, tallySentence, tallyText,
+  windowLabel, type CardEntry, type Me,
 } from "@/lib/plan-card";
 import { AvatarStack, Pill, Touchable } from "./ui";
 import { makeStyles, radius, space, type, useTheme } from "./theme";
@@ -82,7 +81,8 @@ export const PlanCard = memo(function PlanCard({
   const tally = computeTally(votes, memberCount, { open: votable });
   const counts = optionCounts(votes, plan.preferred_windows.length);
   const settled = settledWindow(plan);
-  const closedReason = readOnlyReason ?? votingClosedReason(plan.status);
+  // The status pill already says why a plan is closed; only an archived group adds news.
+  const closedReason = readOnlyReason ?? null;
   const timesEditable = votable && canChangeTimes(plan.status);
   const stacked = fontScale >= 1.4;
 
@@ -101,14 +101,52 @@ export const PlanCard = memo(function PlanCard({
   }, [highlight, reduced, tint]);
 
   const meta = [
-    plan.budget_per_head_cents != null ? `${money(plan.budget_per_head_cents)} per person` : null,
-    plan.organiser_name ? `Organised by ${plan.organiser_name}` : null,
+    plan.budget_per_head_cents != null ? `${planMoney(plan.budget_per_head_cents)} each` : null,
+    plan.organiser_name ? `by ${plan.organiser_name}` : null,
   ].filter(Boolean).join(" · ");
 
   const timeHint = !timesEditable || plan.preferred_windows.length === 0 ? null
     : choice.vote === null && choice.prefs.length > 0 ? "Vote to save these times."
     : choice.vote === "out" ? "Times count once you're in or maybe."
     : "Tap the times you can make, best first.";
+
+  if (!votable) {
+    const summary = closedSummary(plan, choice, tally);
+    return (
+      <Animated.View
+        style={[s.card, s.cardCompact, { backgroundColor: tint.interpolate({ inputRange: [0, 1], outputRange: [t.surface, t.violetSoft] }) }]}
+      >
+        <View style={s.head}>
+          <View accessible accessibilityLabel={closedCardLabel(plan.title, plan.status, summary)} style={s.compactBody}>
+            <Text accessibilityRole="header" style={s.compactTitle}>{plan.title}</Text>
+            <Text style={s.tallyText}>{summary}</Text>
+            {closedReason && <Text style={s.hint}>{closedReason}</Text>}
+          </View>
+          <Pill label={statusCopy(plan.status)} tone={statusTone(plan.status)} />
+        </View>
+        <Touchable surfaceFeedback accessibilityLabel={`Details for ${plan.title}`}
+          onPress={() => router.push(`/requests/${plan.id}`)} style={s.details}>
+          <View style={s.detailsInner}>
+            <Text style={s.detailsText}>Details</Text>
+            <Ionicons name="arrow-forward" size={16} color={t.violet} />
+          </View>
+        </Touchable>
+      </Animated.View>
+    );
+  }
+
+  const tabbable = Math.max(0, CHIPS.findIndex((c) => c.vote === choice.vote));
+  // Web only: arrow keys move focus between the answers; Space or Enter picks one.
+  const onGroupKeyDown = (e: { key: string; target: unknown; currentTarget: unknown; preventDefault: () => void }) => {
+    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+    if (!step) return;
+    const group = e.currentTarget as HTMLElement;
+    const radios = Array.from(group.querySelectorAll<HTMLElement>('[role="radio"]'));
+    const at = radios.findIndex((r) => r === e.target || r.contains(e.target as Node));
+    if (at < 0 || radios.length === 0) return;
+    e.preventDefault();
+    radios[(at + step + radios.length) % radios.length]!.focus();
+  };
 
   return (
     <Animated.View
@@ -150,7 +188,9 @@ export const PlanCard = memo(function PlanCard({
                   <Ionicons name={picked ? "checkbox" : "square-outline"} size={22} color={picked ? t.violet : t.muted} />
                   <Text style={s.optionText}>{label}</Text>
                   {/* Same width picked or not, so the count never moves. */}
-                  <Text style={[s.rank, !picked && { opacity: 0 }]}>{picked ? `#${rank + 1}` : "#0"}</Text>
+                  <Text aria-hidden importantForAccessibility="no-hide-descendants" selectable={false} style={s.rank}>
+                    {picked ? `#${rank + 1}` : ""}
+                  </Text>
                   <Crossfade value={String(counts[i])} style={s.count} />
                 </View>
               </Touchable>
@@ -162,14 +202,16 @@ export const PlanCard = memo(function PlanCard({
       )}
 
       <View accessibilityRole="radiogroup" accessibilityLabel={`Your answer for ${plan.title}`}
-        style={[s.chips, stacked && s.chipsStacked]}>
-        {CHIPS.map((c) => {
+        style={[s.chips, stacked && s.chipsStacked]}
+        {...(Platform.OS === "web" ? { onKeyDown: onGroupKeyDown } : {})}>
+        {CHIPS.map((c, ci) => {
           const on = choice.vote === c.vote;
           return (
             // The wrapper takes the row's share: Touchable styles its inner view, not its hit area.
             <View key={c.vote} style={!stacked && s.chipFlex}>
               <Touchable accessibilityRole="radio" checked={on} selected={on} haptic="medium"
                 accessibilityLabel={c.label} disabled={!votable}
+                {...(Platform.OS === "web" ? { focusable: ci === tabbable } : {})}
                 onPress={() => onVote(plan.id, c.vote)} style={[s.chip, on && s.chipOn]}>
                 <View style={s.chipInner}>
                   <Ionicons name={c.icon} size={16} color={on ? t.onViolet : t.text} />
@@ -180,7 +222,6 @@ export const PlanCard = memo(function PlanCard({
           );
         })}
       </View>
-      {closedReason && <Text style={s.hint}>{closedReason}</Text>}
 
       <View style={s.tally} accessible accessibilityLabel={tallySentence(tally)}>
         {tally.inPeople.length > 0 && (
@@ -212,6 +253,9 @@ export const PlanCard = memo(function PlanCard({
 
 const useStyles = makeStyles((t) => ({
   card: { width: "100%", maxWidth: 560, alignSelf: "center", marginVertical: space.md, padding: space.lg, gap: space.md, borderRadius: radius.lg, borderWidth: 1, borderColor: t.border },
+  cardCompact: { gap: space.xs, paddingVertical: space.md },
+  compactBody: { gap: space.xs, flexGrow: 1, flexShrink: 1, flexBasis: 160 },
+  compactTitle: { ...type.heading, color: t.text },
   head: { flexDirection: "row", alignItems: "flex-start", flexWrap: "wrap", gap: space.sm },
   title: { ...type.heading, color: t.text, flexGrow: 1, flexShrink: 1, flexBasis: 160 },
   meta: { ...type.small, color: t.muted, fontVariant: ["tabular-nums"] },
@@ -224,7 +268,7 @@ const useStyles = makeStyles((t) => ({
   optionBody: { flex: 1, gap: 2 },
   optionText: { ...type.small, color: t.text, flex: 1 },
   optionNote: { ...type.micro, color: t.violet, letterSpacing: 0 },
-  rank: { ...type.micro, color: t.violet, letterSpacing: 0, fontVariant: ["tabular-nums"] },
+  rank: { ...type.micro, color: t.violet, letterSpacing: 0, fontVariant: ["tabular-nums"], minWidth: 22, textAlign: "right" },
   count: { ...type.smallMed, color: t.muted, fontVariant: ["tabular-nums"], minWidth: 20, textAlign: "right" },
   hint: { ...type.micro, color: t.muted, letterSpacing: 0, lineHeight: 17 },
   chips: { flexDirection: "row", gap: space.sm },

@@ -18,7 +18,7 @@ export function ElectricBackground() {
         start={{ x: 0, y: 0 }} end={{ x: .9, y: 1 }}
         style={StyleSheet.absoluteFill}
       />
-      <Svg accessible={false} aria-hidden width="100%" height="100%" viewBox="0 0 600 1000" preserveAspectRatio="none">
+      <Svg width="100%" height="100%" viewBox="0 0 600 1000" preserveAspectRatio="none">
         <Defs>
           <SvgGradient id={cyanId} x1="0%" y1="0%" x2="85%" y2="100%">
             <Stop offset="0" stopColor="#11C8F0" stopOpacity={dark ? .3 : .15} />

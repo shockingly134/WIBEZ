@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { GroupPlanCards, PlanCard, PlanCardVote } from "@wibez/core";
 import { REQUEST_STATUS_COPY } from "./format";
 import {
-  STALE_PLAN_NOTICE, VOTABLE_STATUSES, canChangeTimes, cardsReducer, choiceOf, computeTally,
+  STALE_PLAN_NOTICE, VOTABLE_STATUSES, closedCardLabel, closedSummary, planMoney, canChangeTimes, cardsReducer, choiceOf, computeTally,
   displayChoice, displayVotes, initialCardsState, isVotable, mergePlanCards, optionCounts,
   prefsIntent, settledWindow, statusCopy, windowLabel, statusTone, tallySentence, tallyText, togglePref,
   voteIntent, votingClosedReason, withChoice, type CardsState, type Me,
@@ -379,3 +379,49 @@ describe("merging cards into the message stream", () => {
     expect(m2!.type === "message" && m2!.row.dayBreak).toBe(false);
   });
 });
+
+describe("planMoney", () => {
+  it("drops cents only when they are zero", () => {
+    expect(planMoney(0)).toBe("S$0");
+    expect(planMoney(1400)).toBe("S$14");
+    expect(planMoney(1250)).toBe("S$12.50");
+    expect(planMoney(100000)).toBe("S$1,000");
+    expect(planMoney(5)).toBe("S$0.05");
+    expect(planMoney(1999)).toBe("S$19.99");
+  });
+});
+
+describe("closedSummary", () => {
+  const tally = { in: 5, maybe: 0, out: 0, toVote: 2, inPeople: [] };
+  const closed = (over: Partial<PlanCard> = {}) => plan("c", { status: "expired", ...over });
+
+  it("says what the member did, then the count", () => {
+    expect(closedSummary(closed(), { vote: "in", prefs: [] }, tally)).toBe("You were in · 5 in");
+    expect(closedSummary(closed(), { vote: "maybe", prefs: [] }, { ...tally, in: 4, maybe: 1 })).toBe("You said maybe · 4 in · 1 maybe");
+    expect(closedSummary(closed(), { vote: "out", prefs: [] }, { ...tally, in: 3 })).toBe("You couldn't make it · 3 in");
+    expect(closedSummary(closed(), { vote: null, prefs: [] }, tally)).toBe("You didn't vote · 5 in");
+  });
+
+  it("never says anyone is still to vote", () => {
+    expect(closedSummary(closed(), NO_CHOICE_FOR_TEST, tally)).not.toContain("to vote");
+  });
+
+  it("appends the chosen time in Singapore time", () => {
+    const booked = closed({ status: "booked", selected_window_index: 1 });
+    const line = closedSummary(booked, { vote: "in", prefs: [] }, tally);
+    expect(line.startsWith("You were in · 5 in · ")).toBe(true);
+    expect(line).toMatch(/Wed.*2 Dec.*7:00 pm/);
+  });
+
+  it("adds no time when nothing was chosen", () => {
+    expect(closedSummary(closed({ status: "cancelled" }), { vote: "in", prefs: [] }, tally)).toBe("You were in · 5 in");
+  });
+});
+
+describe("closedCardLabel", () => {
+  it("reads as one sentence", () => {
+    expect(closedCardLabel("Bowling", "expired", "You were in · 5 in")).toBe(`Bowling. ${statusCopy("expired")}. You were in, 5 in.`);
+  });
+});
+
+const NO_CHOICE_FOR_TEST = { vote: null, prefs: [] };

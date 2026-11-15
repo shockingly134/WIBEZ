@@ -75,6 +75,47 @@ export function votingClosedReason(status: string): string | null {
   }
 }
 
+/* ── closed cards ───────────────────────────────────────────────────────── */
+
+/**
+ * Whole dollars drop the cents ("S$14"); anything else keeps them ("S$12.50").
+ * Display only: the amount stays integer cents everywhere else.
+ */
+export function planMoney(cents: number): string {
+  const whole = Math.trunc(cents);
+  const abs = Math.abs(whole);
+  const dollars = String(Math.floor(abs / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const rest = abs % 100;
+  return `${whole < 0 ? "-" : ""}S$${dollars}${rest === 0 ? "" : `.${String(rest).padStart(2, "0")}`}`;
+}
+
+/**
+ * The one quiet line on a closed plan's card: what this member said, then the
+ * group's count, then the chosen time if there is one. A time is never
+ * described as booked here; the status pill carries that.
+ */
+export function closedSummary(
+  plan: Pick<PlanCard, "status" | "selected_window_index" | "preferred_windows">,
+  choice: MemberChoice,
+  tally: Tally,
+): string {
+  const mine = choice.vote === "in" ? "You were in"
+    : choice.vote === "maybe" ? "You said maybe"
+    : choice.vote === "out" ? "You couldn't make it"
+    : "You didn't vote";
+  const parts = [mine, tallyText({ ...tally, toVote: 0 })];
+  const at = settledWindow(plan);
+  if (at !== null) {
+    parts.push(sgTime(plan.preferred_windows[at]!.start, { weekday: "short" }).replace(/[  ]/g, " "));
+  }
+  return parts.join(" · ");
+}
+
+/** One readable sentence for a compact card: title, status, then the summary. */
+export function closedCardLabel(title: string, status: string, summary: string): string {
+  return `${title}. ${statusCopy(status)}. ${summary.split(" · ").join(", ")}.`;
+}
+
 /* ── one member's choice ────────────────────────────────────────────────── */
 
 /** A member's answer: a vote (or none yet) and their times, first choice first. */
