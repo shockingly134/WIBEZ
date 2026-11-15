@@ -207,3 +207,48 @@ describe("vote", () => {
     expect("plan_version" in body).toBe(false);
   });
 });
+
+describe("planning constraints and waitlist", () => {
+  const recorder = (data: unknown = {}) => vi.fn(async (_url: unknown, _init?: unknown) => ({
+    ok: true, status: 200, json: async () => ({ data }),
+  }));
+  const sent = (fetch: ReturnType<typeof recorder>, i = 0) => {
+    const [url, init] = fetch.mock.calls[i]!;
+    const request = init as RequestInit;
+    return {
+      url: String(url), method: request.method,
+      body: request.body === undefined ? undefined : JSON.parse(String(request.body)),
+      headers: request.headers as Record<string, string>,
+    };
+  };
+
+  it("reads, replaces and deletes only the caller's own row, under /me", async () => {
+    const fetch = recorder({ exists: false });
+    const api = createClient({ baseUrl: "http://test", fetch: fetch as unknown as typeof globalThis.fetch, getSessionToken: () => "t" });
+    await api.getMyPlanningConstraints("g1");
+    await api.putMyPlanningConstraints("g1", { halal_required: true, budget_limit_cents: 4000 });
+    await api.deleteMyPlanningConstraints("g1");
+    expect(sent(fetch, 0)).toMatchObject({ url: "http://test/groups/g1/planning-constraints/me", method: "GET", body: undefined });
+    expect(sent(fetch, 1)).toMatchObject({ url: "http://test/groups/g1/planning-constraints/me", method: "PUT",
+      body: { halal_required: true, budget_limit_cents: 4000 } });
+    expect(sent(fetch, 2)).toMatchObject({ url: "http://test/groups/g1/planning-constraints/me", method: "DELETE" });
+  });
+
+  it("surfaces the comfort-above-limit code as an ApiClientError", async () => {
+    const api = createClient({ baseUrl: "http://test", getSessionToken: () => "t",
+      fetch: stubFetch(400, { error: { code: "budget_comfort_above_limit", message: "Your comfortable budget cannot be above your limit" } }) });
+    await expect(api.putMyPlanningConstraints("g1", { budget_limit_cents: 1, budget_comfort_cents: 2 }))
+      .rejects.toMatchObject({ status: 400, code: "budget_comfort_above_limit" });
+  });
+
+  it("posts the waitlist body as given and works with no identity at all", async () => {
+    const fetch = recorder({ ok: true });
+    const api = createClient({ baseUrl: "http://test", fetch: fetch as unknown as typeof globalThis.fetch });
+    await expect(api.joinWaitlist({ email: "a@example.com", consent: true, source: "landing" })).resolves.toEqual({ ok: true });
+    const request = sent(fetch);
+    expect(request).toMatchObject({ url: "http://test/waitlist", method: "POST",
+      body: { email: "a@example.com", consent: true, source: "landing" } });
+    expect(request.headers.authorization).toBeUndefined();
+    expect(request.headers["x-dev-user-id"]).toBeUndefined();
+  });
+});

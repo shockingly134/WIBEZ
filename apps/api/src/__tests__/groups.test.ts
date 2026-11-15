@@ -104,8 +104,45 @@ describe("updating a group", () => {
 
   it("can toggle the AI host per group", async () => {
     const g = await newGroup();
+    const on = await patch(owner, `/groups/${g.id}`, { host_enabled: true });
+    expect(on.body.data.host_enabled).toBe(true);
     const r = await patch(owner, `/groups/${g.id}`, { host_enabled: false });
     expect(r.body.data.host_enabled).toBe(false);
+  });
+
+  it("starts a new group with the AI host off (0029)", async () => {
+    const g = await newGroup();
+    expect(g.host_enabled).toBe(false);
+    expect((await get(owner, `/groups/${g.id}`)).body.data.host_enabled).toBe(false);
+  });
+
+  it("lets a group admin turn the AI host on", async () => {
+    const g = await newGroup();
+    await sql`INSERT INTO group_members (group_id, user_id, role) VALUES (${g.id}, ${friend}, 'admin')`;
+    const r = await patch(friend, `/groups/${g.id}`, { host_enabled: true });
+    expect(r.status).toBe(200);
+    expect(r.body.data.host_enabled).toBe(true);
+  });
+
+  it("refuses the AI host switch to a plain member, an outsider and a platform admin", async () => {
+    const g = await newGroup();
+    await sql`INSERT INTO group_members (group_id, user_id, role) VALUES (${g.id}, ${friend}, 'member')`;
+    const asMember = await patch(friend, `/groups/${g.id}`, { host_enabled: true });
+    expect(asMember.status).toBe(403);
+    expect(asMember.body.error.code).toBe("group_admin_required");
+    const asStranger = await patch(stranger, `/groups/${g.id}`, { host_enabled: true });
+    expect(asStranger.status).toBe(403);
+    expect(asStranger.body.error.code).toBe("not_a_member");
+    const asPlatformAdmin = await patch(platformAdmin, `/groups/${g.id}`, { host_enabled: true });
+    expect(asPlatformAdmin.status).toBe(403);
+    const [row] = await sql`SELECT host_enabled FROM groups WHERE id = ${g.id}`;
+    expect(row!.host_enabled).toBe(false);
+  });
+
+  it("refuses a non-boolean host switch", async () => {
+    const g = await newGroup();
+    const r = await patch(owner, `/groups/${g.id}`, { host_enabled: "yes" });
+    expect(r.status).toBe(400);
   });
 
   it("rejects an empty update rather than silently doing nothing", async () => {

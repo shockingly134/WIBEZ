@@ -137,12 +137,447 @@ someone else with no debt. A worked counterexample is pinned in
 `planning.test.ts`. The property was corrected rather than the definition,
 because protecting the debtor is what debt is for.
 
+## Attribution gate
+
+Status: a pure TypeScript library in `packages/core/src/planning/attribution/`
+with unit and property tests. Like the solver, nothing in the app calls it: no
+route, screen, table or model prompt. Its parameters live in the frozen,
+versioned `ATTRIBUTION_PARAMS` (version 1). They are kept apart from
+`PLANNING_PARAMS` because they do not change what the solver decides, so the
+solver's `paramsVersion` and stored traces are unaffected. Every number in
+this section is an uncalibrated, designer-set default.
+
+The gate replaces the brainstorm's "release iff max_i R_i ≤ 0.5". That rule
+thresholded absolute belief, so a member whose constraint was already openly
+known (prior 0.9) blocked every release, including releases that revealed
+nothing. It ignored that the attacker is a member who knows their own record.
+It also held other constraint types at their true values, which the attacker
+does not know, and it did no accounting across repeated releases.
+
+### Threat model
+
+The attacker is any single group member j. They know the algorithm and every
+parameter, the candidate options and their public attributes (price, halal,
+late finish), every member's explicit votes, their own private record, and
+whatever is released. To be conservative they are also assumed to know every
+member's debt, exclusion streak, travel minutes, travel comfort, budget
+comfort, workload, availability and time-of-week preference.
+
+What is protected: each other member's hard-gate facts. These are (a) whether
+they require halal, and (b) their budget ceiling relative to the options on
+the table, meaning which of the round's distinct prices are above it.
+
+What is not protected:
+
+- Soft preferences: travel comfort, budget comfort, late-weekday preference,
+  workload, availability and "matters most". The model assumes the attacker
+  already knows them.
+- The exact ceiling within a tier. Within a tier the exact value only moves
+  the soft budget factor (the curve between comfort and limit). The gate fixes
+  it at one representative value per tier: the member's real ceiling in their
+  real tier, so the real world is reproduced exactly, and otherwise the real
+  ceiling clamped into the tier. Comfort is lowered to the ceiling when it
+  would sit above it. How the decision depends on the exact ceiling through
+  the soft curve is a channel this version does not measure.
+- The gate's own choice of view. See "What the guarantee does not cover".
+- Collusion between members. Each attacker is one member.
+
+### Types, worlds and priors
+
+Let q_1 > … > q_D be the round's distinct option prices. A member's protected
+type is (halal required ∈ {no, yes}) × (budget tier t ∈ 0..D), where tier t
+means priced out of exactly q_1..q_t. Tier D is impossible when some option
+is free. A world gives every member other than the attacker a type. Its input
+is the real `PlanRoundInput` with only those members' halal flag and ceiling
+changed (`worldInput`). The solver, run on that input, gives the view the
+group would see in that world.
+
+The caller supplies a prior per member: P(halal) and a distribution over
+tiers. Types are independent across members, and halal is independent of
+tier. `budgetTierPrior(p, prices, decay)` builds a tier distribution from one
+number, the probability that the ceiling binds on at least the most expensive
+option. That mass is spread over the deeper tiers geometrically, each tier
+getting `decay` (0.5) times the previous tier's mass. `defaultRoundPriors`
+gives every member the same neutral prior: halal 0.15, which is roughly
+Singapore's Muslim resident share and not a friend-group statistic, and
+binding 0.3. These priors are designer-set and uncalibrated. If a member has
+said something in chat that sharpens what others believe ("I'm broke this
+month"), the caller must pass that sharper prior. The gate is only as good as
+its priors. A prior that gives a member's real type probability 0 is
+rejected, because the round then contradicts it.
+
+### Lift
+
+For attacker j, a view V and its released value v, the attacker's posterior
+is the prior over the other members' types restricted to the worlds whose
+view equals v. Attacker j's own record is held at its real value. For each
+other member i and each protected predicate c (requires halal; priced out of
+q_s, for each distinct price q_s):
+
+    lift = | logit P(c | V = v, own record) − logit P(c) |
+
+A posterior of exactly 0 or 1, from a prior strictly between, is infinite
+lift. A predicate with prior 0 or 1 cannot move and has lift 0. Because types
+are independent, the attacker's own record does not change the prior on
+anyone else, so P(c) is the designer prior. A view passes when the largest
+lift over every attacker, target and predicate is at most `liftMax` = ln 2:
+from one release, no member's odds on any protected fact about another member
+more than double or halve.
+
+This measures what a release adds, not the absolute belief. A member whose
+halal requirement is believed at 0.9 does not block a release that does not
+depend on it: their posterior stays 0.9 and their lift is 0 (tested). The
+brainstorm's closed form for an outsider, p / (1 − (1 − p)^n), is reproduced
+exactly: 0.588, 0.457, 0.361 and 0.318 for p = 0.3 and n = 2, 3, 5, 8. With
+the attacker conditioning on their own record, the numbers are 1.0, 0.588 and
+0.395 for n = 2, 3, 5. Both sets are built from first principles in the
+tests. A pair with one binding constraint can release only `none`.
+
+### Lift direction
+
+Every protected predicate is phrased as "has the constraint": requires halal,
+or is priced out of price q_s. The lift above is symmetric. Learning that a
+member does *not* have a constraint counts as much as learning that they do,
+and a posterior of exactly 0 is infinite lift. So choosing an expensive option
+everyone can attend "reveals" that nobody is priced out of it, and the release
+is blocked. The harm the product cares about is one member coming to believe
+that another *has* a limit. `ATTRIBUTION_PARAMS.liftDirection` chooses which
+movement counts:
+
+- `"both"` (the default): lift = |shift|, where shift = logit(posterior) −
+  logit(prior). This is the gate described above, unchanged.
+- `"increase"`: lift = max(0, shift). A posterior of 1 is still infinite lift.
+  A posterior of 0 is lift 0. Only this upward lift is checked against
+  `liftMax`, reported as the release's `maxLift`, and charged to the ledger.
+  Downward movement is measured separately as `maxDecreaseLift` on each view
+  evaluation. It is checked against `decreaseLiftMax`, which defaults to
+  Infinity (uncapped). Under `"both"`, `decreaseLiftMax` is ignored, because
+  downward movement is already part of the lift.
+
+The defaults (`"both"`, Infinity) reproduce version 1 exactly, so
+`ATTRIBUTION_PARAMS.version` is still 1. The tests check this: explicit
+`"both"` gives results deep-equal to the default call on random rounds, and
+the version-1 tests pass unchanged. Under `"increase"`, upward inferences are
+bounded exactly as before. The "at least one is priced out" closed forms give
+the same lift, witness and ledger charge under both settings. Pairs still
+release only `none`, because the unconstrained member learns for certain
+that the other is priced out. A brute-force oracle over raw types confirms
+the directed lifts.
+
+`"increase"` lets a member learn, with certainty, that another member does
+*not* have a constraint. Through the other members, that can still point
+toward a third member. The gate measures that joint movement: the posterior
+on the third member rises, and that rise is upward lift. Whether a member
+should be able to learn "Alice can afford this" from a plan is a product
+question. A finite `decreaseLiftMax` brings back a cap on that direction
+without charging it to the ledger.
+
+### Views
+
+Most to least informative:
+
+1. `full`: mode word, chosen option and shortlist in order.
+2. `chosen_and_shortlist`: the same without the mode word.
+3. `chosen_only`: the chosen option alone.
+4. `shortlist_set`: the shortlist as a set sorted by id, with no marker of
+   which option the solver chose. This is the brainstorm's "widen to a few
+   options" fallback. It is coarser than (2) but not comparable with (3),
+   since neither can be computed from the other. It sits after (3) because a
+   single plan is more useful to a group than a list.
+5. `none`: nothing this round. It always passes with lift 0.
+
+The mode word is the most revealing part of a release. `include` means every
+member can attend the chosen option, so the posterior on "priced out of that
+price" becomes exactly 0 for everyone. Whenever the prior gives any member
+positive mass on that, `full` with `include` has infinite lift under
+`"both"`. That is the brainstorm's banned line "this plan fits everyone"
+showing up as arithmetic. Under `"increase"` that downward certainty costs
+nothing (see "Lift direction").
+The ordered shortlist also reveals which options a majority can afford.
+
+`chooseRelease(input, decision, priors, ledger?, options?)` returns the most
+informative view that passes the lift check and the ledger check below. It
+throws `decision_mismatch` if `decision` is not the solver's decision for
+`input`. Its result has two parts:
+
+- `release`: the view name, the payload (option ids and the mode word only,
+  never a member id), the largest lift, and the method. This is the only part
+  that may be handed to code that talks to the group.
+- `privateDiagnostics`: which (attacker, target, predicate) attained the
+  largest lift, the ledger delta and the next ledger, every view's
+  evaluation, the world count, and the pivotal members. It names members and
+  falls under the same rule as the solver trace: logs and admin only, never
+  members or the group-facing model.
+
+### Computing it
+
+Enumeration is exact. For each member, every type with positive prior becomes
+a row of cells through the solver's own `memberCell`. Types whose rows the
+solver cannot tell apart are merged into one class. The decision depends on a
+row only through which options are attendable and the cell value where they
+are, so merging is exact and never an approximation. Halal collapses to one
+class wherever every option is halal-ok, and tiers collapse where an extra
+gate changes nothing. Worlds are enumerated over classes. Each world is
+decided by the solver's own `scoreOption` and `decideFromOptionTraces`, the
+two stages `decidePlan` runs. `scoreOption` is memoised per distinct column
+of cells, which is about 4× faster than replaying the whole aggregation per
+world. The tests compare this fast path with `decidePlan(worldInput(...))` on
+more than 3,000 random worlds, drawing a random type inside each class. They
+also compare the gate's lifts with an independent brute-force enumeration
+over raw types on 40 random rounds.
+
+The work grows as Σ_j Π_{i≠j} (classes of i), up to n · (2(D + 1))^(n−1).
+The gate enumerates only when that count is at most `maxExactWorlds` =
+60,000. Above it the gate does not sample: it releases `none` with method
+`over_limit`. Monte Carlo was rejected for this version. The failures that
+matter most are posteriors of exactly 0 or 1 (infinite lift), and a finite
+sample cannot tell those apart from small but nonzero ones. Certifying a pass
+by sampling would need a confidence bound plus a margin, and would still only
+hold with some probability. Method `trivial` means no member's type can
+change any cell, so every lift is 0 without enumeration.
+
+`pivotalMembers(input)` lists members whose hard-gate facts alone change the
+`full` view when replaced by "no halal requirement, can afford everything",
+with others at their real types (leave-one-out). It is reported in the
+private diagnostics. It is a diagnostic, not a certificate, and it does not
+short-cut the lift check. Two members can each be non-pivotal and jointly
+decisive: both priced out of the favourite, so the view changes only if both
+are removed. The release still carries lift about them (tested). The only
+fast path that is sound is the class merge above, which is stronger than
+leave-one-out because it means non-pivotal in every world.
+
+Measured CPU time (`process.cpuUsage`, Node 22, compiled with tsc, on the
+development laptop). Each cell is up to 5 random rounds (one for 7 × 5,
+three for 8 × 4) with the default prior and the exact limit removed. The machine was heavily loaded by other work during
+measurement (load average 120–250), so treat these as pessimistic:
+
+| n \ m | 3 | 4 | 5 |
+|---|---|---|---|
+| 3 | 6 ms (75 worlds) | 4 ms (75) | 24 ms (192) |
+| 4 | 10 ms (256) | 17 ms (1,372) | 19 ms (864) |
+| 5 | 35 ms (1,280) | 48 ms (6,480) | 62 ms (12,005) |
+| 6 | 51 ms (6,144) | 191 ms (46,656) | 404 ms (100,842) |
+| 7 | 304 ms (109,375) | 1.3 s (326,592) | 7.4 s (1,835,008) |
+| 8 | 413 ms (131,072) | 2.2 s (625,000) | not measured |
+
+Values are medians with median world counts. The cost per replay is about
+3–4 µs, and the fixed overhead dominates small rounds. 8 × 5 would need up
+to ~3 × 10^8 replays, which is minutes. With the default limit over 30
+random rounds per size, the slowest gate call was 103 ms. A 6 × 4 round at
+the median runs exactly in about 190 ms. Half of the 6 × 4 rounds, most
+7-member rounds and every 8-member round exceeded the limit and released
+`none`.
+
+### Cumulative leakage budget
+
+Repeated releases to the same group compose. `LeakLedger` holds accumulated
+lift per (member, predicate). There are two predicates per member: `halal`,
+and `budget` as a single entry per member. Budget predicates are defined
+relative to each round's prices, which change between rounds, so a key per
+price would never accumulate. Each release charges the budget entry the
+largest lift over all of that round's price predicates, taken over every
+attacker. Under `"increase"` the charge is the directed lift, so downward
+movement never spends budget (tested). `applyLedgerDelta` returns the updated ledger. `chooseRelease`
+refuses a view that would take any entry above `leakBudget` = ln 4 and falls
+back to a less informative one. A view that adds nothing to an entry is never
+refused because of it. `none` adds nothing, so the ledger never exceeds the
+budget (tested). The ledger is private.
+
+What the sum guarantees. For one release the lift is exact: the posterior
+log-odds shift equals the log likelihood ratio log P(v | c) / P(v | ¬c),
+computed under the prior. Over releases v_1..v_R, Bayes gives a cumulative
+shift of Σ_r log P(v_r | c, v_<r) / P(v_r | ¬c, v_<r). This equals the sum
+of per-release log likelihood ratios only if the releases are conditionally
+independent given c:
+
+> **Statement.** Fix an attacker j, a target i and a predicate c that is
+> defined identically in every round (halal; or "ceiling below x" for a price
+> x that appears in every round). Assume (A1) the attacker's prior is the
+> supplied prior and the supplied priors in every round are marginals of one
+> fixed distribution of the target's type; (A2) the attacker knows nothing
+> beyond the threat model; (A3) the attacker uses only the released
+> payloads, not which view the gate chose; and (A4) given c, the releases are
+> independent: P(v_1..v_R | c) = Π_r P(v_r | c), and likewise given ¬c. Then
+> |logit P(c | v_1..v_R) − logit P(c)| ≤ Σ_r lift_r(i, c) ≤ the ledger entry
+> ≤ leakBudget.
+
+Under those assumptions this is a sound upper bound. It follows from the
+triangle inequality on the sum of log likelihood ratios. (A4) does not hold
+for a stable friend group. The same other members' types and the target's
+other facts feed every round, so releases are correlated through them. A
+later release can "explain away" an earlier one. For example, round 1 is
+consistent with "m1 or m2 is priced out", and a later round makes m2 being
+priced out unlikely, which together point at m1 more than either release did
+alone. The combined shift can then exceed the sum. For a real group, the
+ledger is therefore a heuristic rate limiter, not a bound. It caps how much
+any single release and the running total can move any one fact. It does not
+cap what an attacker can infer by combining releases. A budget predicate
+whose threshold is not a price in every round is covered by neither
+statement.
+
+A formulation with a real cumulative guarantee: keep the group's release
+history (each round's public inputs and released view) and compute the
+cumulative posterior exactly. A world is one fixed type per member on the
+union of all rounds' price grids, and it is kept only if every past round's
+solver run reproduces every past release. Check that posterior's lift
+against `leakBudget` directly. It needs stable constraints across rounds,
+and the cost grows with the history: each world replays R rounds, and the
+tier grid grows. It is not implemented.
+
+### What the guarantee does not cover
+
+The gate's choice of view is itself a signal, and the lift above does not
+measure it. Releasing `chosen_only` tells everyone that `full` and
+`chosen_and_shortlist` failed. Whether they failed depends on every
+attacker's real record. In a trio, a release of `none` can tell the two
+unconstrained members that the third member had a constraint the solver
+used. "`none` has lift 0" is true of its content, not of the fact that it was
+chosen. An exact treatment needs view selection to depend only on public
+information. One way: evaluate views from finest to coarsest, require each
+check to pass for every record an attacker could have rather than only the
+real ones, and compute each view's posterior conditioned on the finer views
+having failed. All of this is a function of public information, so it can be
+computed exactly in one enumeration of all T^n joint worlds. That is about
+T/n times the current cost. It is not implemented. It would also be stricter
+than the current check, which already releases rarely (below), so it needs
+calibration work before it is useful.
+
+This leak is live in most rounds, not a corner case. It was measured on trios
+only (300 seeded rounds each for 3 and 4 options; larger groups were not
+measured). For each attacker, every world consistent with the released content
+and their own record was enumerated and the gate re-run on it. Under the
+default setting ("both", ln 2), some attacker considers possible a world in
+which the gate would have chosen a different view in 81% of 3×3 rounds and 62%
+of 3×4 rounds; averaged over attackers, the probability they assign to "a
+different view would have been chosen" is 0.18 and 0.10. Under "increase",
+ln 2, it is live in 84% and 88% of rounds, with averages of 0.45 and 0.42:
+every `none` and `shortlist_set` release was live, and 96–100% of
+`chosen_only` releases. So until view selection is made a function of public
+information, the per-release lift bound describes the released content only,
+and must not be presented as a bound on everything a member can infer.
+
+### What the defaults do, and what is uncalibrated
+
+The release rates below come from the property tests' seeded generator
+(`genRound` in `attribution/__tests__/helpers.ts`), with n and m fixed and
+300 rounds per cell. The answer depends on that generator, and it has
+frequent real constraints:
+
+- Each member requires halal with probability 0.25 (24.2% sampled). They have
+  a ceiling with probability 0.6 (59.0% sampled), drawn uniformly from $10 to
+  $60 in $1 steps. Comfort is set half the time, at or below the ceiling.
+- Option prices are drawn uniformly from {$0, $5, …, $60}, so 7.5% of
+  options are free. An option is halal-ok with probability 0.6 (58.9%).
+- 32.3% of (member, option) pairs are gated out: 24.7% by price and 9.9% by
+  halal. 95.1% of rounds have at least one member gated out of at least one
+  option. That is the "binding" split below.
+- Votes: each (member, option) pair is voted on with probability 0.6, uniform
+  over in, maybe and out. Debt, streak and travel are random. The gate uses
+  `defaultRoundPriors` (halal 0.15, binding 0.3, decay 0.5), empty ledger,
+  exact method only.
+
+Cells are percentages of the exact rounds, binding first, then non-binding.
+The counts in brackets are binding / non-binding rounds. In 6 × 4, 88 of
+300 rounds exceeded `maxExactWorlds` and released `none` (`over_limit`).
+They are left out. No other cell had an over-limit round. The non-binding
+samples are small (3 to 32 rounds per cell).
+
+| n × m | setting | binding: full | c+s | chosen | set | none | non-binding: full | c+s | chosen | set | none |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 3 × 3 (277 / 23) | (a) both, ln 2 | 1 | 0 | 13 | 0 | 85 | 0 | 4 | 9 | 83 | 4 |
+|  | (b) increase, ln 2 | 13 | 2 | 30 | 13 | 42 | 100 | 0 | 0 | 0 | 0 |
+|  | (c) increase, ln 3 | 16 | 3 | 32 | 12 | 38 | 100 | 0 | 0 | 0 | 0 |
+|  | (d) increase, ln 4 | 22 | 4 | 34 | 12 | 29 | 100 | 0 | 0 | 0 | 0 |
+|  | (e) both, ln 4 | 1 | 2 | 24 | 3 | 70 | 0 | 4 | 13 | 78 | 4 |
+| 3 × 4 (285 / 15) | (a) both, ln 2 | 0 | 0 | 16 | 1 | 82 | 0 | 0 | 27 | 20 | 53 |
+|  | (b) increase, ln 2 | 11 | 3 | 34 | 11 | 41 | 100 | 0 | 0 | 0 | 0 |
+|  | (c) increase, ln 3 | 13 | 3 | 34 | 11 | 39 | 100 | 0 | 0 | 0 | 0 |
+|  | (d) increase, ln 4 | 15 | 4 | 39 | 11 | 32 | 100 | 0 | 0 | 0 | 0 |
+|  | (e) both, ln 4 | 0 | 0 | 24 | 4 | 73 | 0 | 0 | 33 | 27 | 40 |
+| 4 × 3 (268 / 32) | (a) both, ln 2 | 0 | 0 | 13 | 1 | 85 | 9 | 6 | 12 | 44 | 28 |
+|  | (b) increase, ln 2 | 14 | 5 | 37 | 9 | 35 | 100 | 0 | 0 | 0 | 0 |
+|  | (c) increase, ln 3 | 21 | 7 | 35 | 8 | 29 | 100 | 0 | 0 | 0 | 0 |
+|  | (d) increase, ln 4 | 27 | 10 | 32 | 7 | 25 | 100 | 0 | 0 | 0 | 0 |
+|  | (e) both, ln 4 | 1 | 3 | 25 | 3 | 68 | 9 | 9 | 16 | 62 | 3 |
+| 4 × 4 (288 / 12) | (a) both, ln 2 | 0 | 0 | 11 | 2 | 86 | 0 | 0 | 8 | 0 | 92 |
+|  | (b) increase, ln 2 | 13 | 1 | 40 | 5 | 40 | 100 | 0 | 0 | 0 | 0 |
+|  | (c) increase, ln 3 | 19 | 1 | 45 | 5 | 30 | 100 | 0 | 0 | 0 | 0 |
+|  | (d) increase, ln 4 | 24 | 2 | 45 | 2 | 26 | 100 | 0 | 0 | 0 | 0 |
+|  | (e) both, ln 4 | 0 | 0 | 26 | 8 | 65 | 0 | 0 | 17 | 17 | 67 |
+| 5 × 3 (290 / 10) | (a) both, ln 2 | 1 | 0 | 18 | 2 | 79 | 20 | 0 | 10 | 60 | 10 |
+|  | (b) increase, ln 2 | 15 | 4 | 36 | 10 | 34 | 100 | 0 | 0 | 0 | 0 |
+|  | (c) increase, ln 3 | 23 | 7 | 36 | 7 | 26 | 100 | 0 | 0 | 0 | 0 |
+|  | (d) increase, ln 4 | 32 | 8 | 35 | 5 | 19 | 100 | 0 | 0 | 0 | 0 |
+|  | (e) both, ln 4 | 6 | 4 | 27 | 31 | 32 | 20 | 0 | 20 | 60 | 0 |
+| 5 × 4 (297 / 3) | (a) both, ln 2 | 0 | 0 | 15 | 5 | 80 | 33 | 0 | 0 | 33 | 33 |
+|  | (b) increase, ln 2 | 9 | 2 | 38 | 9 | 41 | 100 | 0 | 0 | 0 | 0 |
+|  | (c) increase, ln 3 | 13 | 4 | 50 | 7 | 26 | 100 | 0 | 0 | 0 | 0 |
+|  | (d) increase, ln 4 | 19 | 5 | 52 | 6 | 18 | 100 | 0 | 0 | 0 | 0 |
+|  | (e) both, ln 4 | 1 | 1 | 29 | 16 | 53 | 33 | 0 | 0 | 67 | 0 |
+| 6 × 3 (289 / 11) | (a) both, ln 2 | 0 | 0 | 25 | 2 | 72 | 0 | 0 | 27 | 73 | 0 |
+|  | (b) increase, ln 2 | 18 | 7 | 38 | 9 | 28 | 100 | 0 | 0 | 0 | 0 |
+|  | (c) increase, ln 3 | 34 | 11 | 33 | 7 | 15 | 100 | 0 | 0 | 0 | 0 |
+|  | (d) increase, ln 4 | 45 | 13 | 27 | 4 | 10 | 100 | 0 | 0 | 0 | 0 |
+|  | (e) both, ln 4 | 5 | 13 | 34 | 27 | 21 | 0 | 18 | 36 | 45 | 0 |
+| 6 × 4 (204 / 8) | (a) both, ln 2 | 0 | 0 | 23 | 3 | 74 | 0 | 0 | 12 | 0 | 88 |
+|  | (b) increase, ln 2 | 15 | 3 | 37 | 11 | 33 | 100 | 0 | 0 | 0 | 0 |
+|  | (c) increase, ln 3 | 29 | 3 | 42 | 9 | 17 | 100 | 0 | 0 | 0 | 0 |
+|  | (d) increase, ln 4 | 38 | 4 | 36 | 10 | 12 | 100 | 0 | 0 | 0 | 0 |
+|  | (e) both, ln 4 | 1 | 4 | 38 | 21 | 35 | 0 | 0 | 25 | 25 | 50 |
+| all (2198 / 114) | (a) both, ln 2 | 0 | 0 | 17 | 2 | 81 | 5 | 3 | 14 | 45 | 33 |
+|  | (b) increase, ln 2 | 13 | 3 | 36 | 10 | 37 | 100 | 0 | 0 | 0 | 0 |
+|  | (c) increase, ln 3 | 21 | 5 | 38 | 8 | 28 | 100 | 0 | 0 | 0 | 0 |
+|  | (d) increase, ln 4 | 27 | 6 | 38 | 7 | 22 | 100 | 0 | 0 | 0 | 0 |
+|  | (e) both, ln 4 | 2 | 4 | 28 | 14 | 52 | 5 | 5 | 20 | 52 | 18 |
+
+What this shows, on this generator only:
+
+- With the defaults, (a), the gate releases `none` in 81% of binding rounds
+  and `full` in 0.2%. It also releases `none` in a third of the rounds where
+  nobody is gated out of anything. That is the symmetric definition at work:
+  "everyone can attend" is a posterior of 0.
+- `"increase"`, (b), releases `full` in every non-binding round (114 of 114)
+  and cuts `none` in binding rounds from 81% to 37%. Raising liftMax to ln 4
+  under `"both"`, (e), only gets to 52%.
+- Under (b), the remaining `none` rounds (817 of 2,198 binding rounds) mostly
+  come from finite upward lifts above ln 2. In 186 of them (23%) the solver
+  found no plan (`insufficient_options`). Every view of "no plan" is blocked
+  in all 186 under (a) and (b), and in 184 under (d). The smallest lift over
+  the informative views is infinite in only 62 rounds, and 61 of those are
+  trios. Of the 631 `none` rounds with a plan, 209 would pass at ln 3, 133
+  more at ln 4, and 268 need more than ln 4. `none` rises with the number of
+  members gated out of the chosen option: 25% with none excluded (`include`),
+  40% in majority mode with exactly one excluded, 60% with two. So it is not
+  specific to one excluded member. Trios are slightly worse (35% `none` with
+  a plan, against 26–33% for 4–6 members).
+
+That says nothing yet about real WIBEZ groups. Real groups probably have far
+fewer binding rounds than 95%. Choosing `liftDirection` and `liftMax` is a
+product decision. It trades release rate against what a member can infer
+about another member from one plan. `"increase"` with ln 2 still bounds how
+far any member's belief that another *has* a limit can move, exactly as
+before, but it lets members learn freely that others do *not*. The defaults
+are unchanged: `"both"`, ln 2. The other levers are coarser default framings
+(halal-ok-by-default venues remove the halal channel entirely) and fewer
+revealing views. None of `liftMax` (ln 2), `leakBudget` (ln 4), the priors
+(halal 0.15, binding 0.3, decay 0.5), `maxExactWorlds` (60,000) or the
+direction is fitted to data.
+
+### Changes to the solver files
+
+`decidePlan` was split into its two existing stages, both exported without
+changing behaviour. `scoreOption` computes A(o), Fun, Fit and W for one
+option, and `decideFromOptionTraces` makes the decision. `decideFromCells`
+runs both on given cells, and `cellInputFor` is the per-cell lookup. The 66
+existing solver tests pass unchanged.
+
 ## Deliberately deferred, in order
 
 1. Storage for constraints, plus the private form members fill in. Debt and
    streaks are inputs until then, and zero.
-2. The attribution gate with a leakage budget, which checks that a released
-   plan does not point at whoever caused it.
+2. Wiring the attribution gate into the release path, persisting its ledger
+   per group, and calibrating its priors and thresholds (see "Attribution
+   gate"; the library exists, nothing calls it).
 3. The fairness ledger (debt update after each round), meeting-point choice
    and the simulator used to tune parameters.
 4. Split plans (a core part for everyone plus an extension for some). The

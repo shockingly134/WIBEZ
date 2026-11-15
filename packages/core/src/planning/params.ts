@@ -78,6 +78,62 @@ export const PLANNING_PARAMS: PlanningParams = Object.freeze({
   ]),
 });
 
+/**
+ * Attribution gate parameters — docs/PLANNING-ENGINE.md, "Attribution gate".
+ *
+ * Kept apart from PLANNING_PARAMS on purpose: none of these change what the
+ * solver decides, so adding them must not change the solver's
+ * `paramsVersion` or invalidate stored solver traces. The gate carries its own
+ * `version`, bumped whenever one of these values changes. Every value is an
+ * uncalibrated, designer-set default.
+ */
+export interface AttributionParams {
+  readonly version: number;
+  /** Largest allowed |Δ logit| on any protected fact from one release. ln 2: odds at most double or halve. */
+  readonly liftMax: number;
+  /** Largest accumulated lift per (member, predicate) ledger entry across releases. ln 4. */
+  readonly leakBudget: number;
+  /**
+   * Exact enumeration runs only when the number of solver replays (summed over
+   * attackers) is at most this. Above it the gate releases nothing and says so.
+   */
+  readonly maxExactWorlds: number;
+  /** Default P(member requires halal). Roughly Singapore's Muslim resident share; not fitted to WIBEZ. */
+  readonly defaultHalalPrior: number;
+  /** Default P(member's ceiling binds on at least the most expensive option). */
+  readonly defaultBindingPrior: number;
+  /** Default tier shape: each deeper budget tier gets this fraction of the previous tier's mass. */
+  readonly tierDecay: number;
+  /**
+   * Which belief shifts count as lift. Every protected predicate is phrased
+   * as "has the constraint" (requires halal; priced out of price p).
+   * - "both": |Δ logit|; learning that someone does NOT have a constraint
+   *   counts the same as learning that they do.
+   * - "increase": max(0, Δ logit); only movement toward "has the constraint"
+   *   counts against liftMax and the ledger. Downward movement is capped
+   *   separately by decreaseLiftMax.
+   */
+  readonly liftDirection: "both" | "increase";
+  /** Under "increase", the cap on max(0, −Δ logit) from one release. Infinity = uncapped. Ignored under "both". */
+  readonly decreaseLiftMax: number;
+}
+
+export const ATTRIBUTION_PARAMS: AttributionParams = Object.freeze({
+  version: 1,
+  liftMax: Math.LN2,
+  leakBudget: Math.log(4),
+  // ~4 µs of CPU per solver replay was measured (docs/PLANNING-ENGINE.md), so
+  // 60k replays is roughly 250 ms; a median 6-member, 4-option round needs ~47k.
+  maxExactWorlds: 60_000,
+  defaultHalalPrior: 0.15,
+  defaultBindingPrior: 0.3,
+  tierDecay: 0.5,
+  // Added after version 1 shipped as a library; the defaults reproduce version 1
+  // exactly, so the version is unchanged. Choosing "increase" is a product decision.
+  liftDirection: "both",
+  decreaseLiftMax: Number.POSITIVE_INFINITY,
+});
+
 /** Lower/upper compromise thresholds for a group of `n` members. */
 export function compromiseThresholds(
   n: number,

@@ -208,7 +208,13 @@ export default function RequestScreen() {
                 <Text style={styles.expiry}>
                   Holds until {sgDate(quote.expires_at)}. After that the slot goes.
                 </Text>
-                <Button label="Accept and pay" onPress={acceptQuote} />
+                {/* The API also allows group owners and admins; this screen does
+                    not load the caller's group role, so only the organiser sees it. */}
+                {canDecide ? (
+                  <Button label="Accept and pay" onPress={acceptQuote} />
+                ) : (
+                  <Text style={styles.expiry}>The plan organiser accepts this quote for the group.</Text>
+                )}
               </>
             )}
           </LinearGradient>

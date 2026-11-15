@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { AssistantActionKindSchema, AssistantActionPayloadSchemas } from "@wibez/core";
 import type { AssistantActionKind, AssistantReference } from "@wibez/core";
 import { sql } from "../db";
@@ -148,10 +148,30 @@ export async function sendAssistantMessage(actor:Actor,conversationId:string,bod
   });
   return assistantThread(actor.id,conversationId);
 }
+/** A stable UUID per (run, group), so a retried job maps to the same notice row. */
+const noticeNonce=(messageId:string,groupId:string)=>{
+  const h=createHash("sha256").update(`assistant-context-notice:${messageId}:${groupId}`).digest("hex");
+  return `${h.slice(0,8)}-${h.slice(8,12)}-4${h.slice(13,16)}-8${h.slice(17,20)}-${h.slice(20,32)}`;
+};
+/**
+ * Tells each group whose chat is about to be sent to the model provider. It is a
+ * 'system' message in the group's thread attributed to the sharing member, and
+ * its client_nonce is derived from the run (the user message id) so the unique
+ * (thread, author, nonce) index makes retries idempotent. No count or content.
+ */
+async function postContextNotices(actor:Actor,messageId:string,groupIds:string[]) {
+  for(const groupId of new Set(groupIds)) {
+    const [thread]=await sql`SELECT id FROM threads WHERE group_id=${groupId}::uuid`;
+    if(!thread)continue;
+    await sql`INSERT INTO dev_messages(thread_id,author_id,body,kind,meta,client_nonce) VALUES(${thread.id},${actor.id},${`${actor.display_name} shared recent messages from this chat with the W assistant.`},'system',${JSON.stringify({assistant_context_notice:true,run_id:messageId})},${noticeNonce(messageId,groupId)}) ON CONFLICT(thread_id,author_id,client_nonce) WHERE client_nonce IS NOT NULL DO NOTHING`;
+  }
+}
 async function generateAssistantReply(actor:Actor,conversationId:string,messageId:string,body:{content:string;group_ids:string[]}) {
   assertProvider();
   await ownConversation(actor.id,conversationId);
   const groupContext=await selectedGroupContext(actor,body.group_ids);
+  // Rule 7: the group is told before its messages leave for the provider.
+  await postContextNotices(actor,messageId,groupContext.map(g=>g.group_id));
   const overview=await assistantOverview(actor);
   {
     const [settings,history]=await Promise.all([assistantSettings(actor.id),sql`SELECT role,content FROM assistant_messages WHERE conversation_id=${conversationId}::uuid AND id<>${messageId} AND generation_status='complete' ORDER BY created_at DESC LIMIT 12`]);

@@ -26,6 +26,9 @@ export async function purgeAccountPrivateData(tx:postgres.TransactionSql,userId:
   await tx`DELETE FROM wallet_split_templates WHERE user_id=${userId}`;
   await tx`DELETE FROM wallet_receipts WHERE user_id=${userId}`;
   await tx`DELETE FROM wallet_receipt_usage WHERE user_id=${userId}`;
+  // Also deleted by the 0027 trigger when the memberships are ended below; explicit
+  // here so the purge does not depend on statement order.
+  await tx`DELETE FROM member_planning_constraints WHERE user_id=${userId}`;
   await tx`DELETE FROM sessions WHERE user_id=${userId}`;
   await tx`DELETE FROM payout_proxies WHERE user_id=${userId}`;
   await tx`DELETE FROM personality WHERE user_id=${userId}`;

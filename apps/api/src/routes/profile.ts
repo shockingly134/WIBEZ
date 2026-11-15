@@ -244,6 +244,14 @@ profileRoutes.get("/me/export", async (c) => {
     FROM user_stories WHERE author_id = ${me} ORDER BY created_at`;
   const photos = await sql`
     SELECT id, mime, base64, created_at FROM social_images WHERE owner_id = ${me} ORDER BY created_at`;
+  // Your own private planning limits, per group you are still in. Nobody
+  // else's: these are never returned to anyone but their owner.
+  const planning_constraints = await sql`
+    SELECT g.name AS group_name, p.group_id, p.halal_required, p.budget_limit_cents,
+           p.budget_comfort_cents, p.has_car, p.home_station, p.travel_comfort_min,
+           p.weekday_late_ok, p.priority_factor, p.created_at, p.updated_at
+    FROM member_planning_constraints p JOIN groups g ON g.id = p.group_id
+    WHERE p.user_id = ${me} ORDER BY g.name`;
 
   return ok(c, {
     exported_at: new Date().toISOString(),
@@ -251,7 +259,7 @@ profileRoutes.get("/me/export", async (c) => {
     user, profile, wibez_score: wibez ?? null, verifications, sessions,
     personality: personality ?? null, match_pool: match_pool ?? null,
     payout_proxy: payout_proxy ?? null,
-    groups, invites_created, messages, reactions,
+    groups, planning_constraints, invites_created, messages, reactions,
     plans, votes, nudges, attendance,
     payments, expenses, expense_shares, settlements,
     posts, comments, likes, event_interests,

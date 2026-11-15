@@ -224,6 +224,9 @@ async function main() {
         name, kind: "invite" as const,
         created_by: rand(members).id,
         neighbourhood: rand(NEIGHBOURHOODS),
+        // Explicit since 0029 made new groups default to off: the seed below
+        // writes host-sourced plans and host actions for these groups.
+        host_enabled: true,
       })),
     )} RETURNING id, created_by`;
 

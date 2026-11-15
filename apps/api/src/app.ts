@@ -20,6 +20,7 @@ import { expenseRoutes } from "./routes/expenses";
 import { assistantRoutes, calendarCallbackRoutes } from "./routes/assistant";
 import { notificationRoutes } from "./routes/notifications";
 import { walletPlusRoutes } from "./routes/wallet-plus";
+import { waitlistRoutes } from "./routes/waitlist";
 
 export function createApp() {
   const app = new Hono();
@@ -63,6 +64,8 @@ export function createApp() {
 
   app.route("/", socialImageRoutes);
   app.route("/", calendarCallbackRoutes);
+  // Public. Must stay above every "/"-mounted router that uses `use("*", requireAuth)`.
+  app.route("/", waitlistRoutes);
   app.route("/auth", authRoutes);
   app.route("/groups", groupRoutes);
   app.route("/invites", inviteRoutes);
@@ -98,6 +101,9 @@ export function createApp() {
     if (code === "P0015") return fail(c, new HttpError(409, "stale_plan_version", "This plan has changed since you loaded it. Reload it and try again."));
     if (code === "P0016") return fail(c, new HttpError(403, "not_a_member", "Only members of the group can vote on its plans"));
     if (code === "P0017") return fail(c, new HttpError(400, "organiser_not_member", "A plan's organiser has to be a current member of the group"));
+    // A planning-constraints write that raced the member leaving (0027): the
+    // same answer a non-member gets from requireMember.
+    if (code === "P0023") return fail(c, new HttpError(403, "not_a_member", "You are not a member of this group"));
     if (code === "P0019") return fail(c, new HttpError(409, "payment_plan_mismatch", "That payment belongs to another member or plan"));
     if (code === "22P02") {
       return fail(c, new HttpError(400, "invalid_id", "That is not a valid id"));

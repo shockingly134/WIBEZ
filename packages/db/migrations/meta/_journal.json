@@ -211,6 +211,27 @@
       "when": 1794528000000,
       "tag": "0026_selected_window_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1794715200000,
+      "tag": "0027_member_planning_constraints",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1794715200001,
+      "tag": "0028_waitlist_signups",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1794715200002,
+      "tag": "0029_group_host_default_off",
+      "breakpoints": true
     }
   ]
 }
