@@ -11,6 +11,8 @@ import { memberCell } from "./cells";
 import { compromiseThresholds, PLANNING_PARAMS, type PlanningParams } from "./params";
 import type {
   CandidateOption,
+  CellInput,
+  CellResult,
   CellTrace,
   CompromiseBand,
   DecisionReason,
@@ -39,37 +41,36 @@ function best(options: readonly OptionTrace[]): OptionTrace | null {
   return top;
 }
 
-function scoreOption(
+/**
+ * A(o), Fun, Fit and W for one option. `cells` (when not null) receives the
+ * option's cell traces. Exported for the attribution gate, which calls it
+ * once per distinct column of cells instead of once per world.
+ */
+export function scoreOption(
   option: CandidateOption,
+  optionIndex: number,
   members: readonly MemberInput[],
-  input: PlanRoundInput,
+  votesTable: PlanRoundInput["votes"],
+  cellAt: CellLookup,
   params: PlanningParams,
-  cells: CellTrace[],
+  cells: CellTrace[] | null,
 ): OptionTrace {
   const attendable: MemberId[] = [];
   const votes: Vote[] = [];
   const fitEntries: FitEntry[] = [];
 
-  for (const m of members) {
-    const result = memberCell(
-      m.constraints,
-      {
-        pricePerHeadCents: option.pricePerHeadCents,
-        halalOk: option.halalOk,
-        endsLateOnWeekday: option.endsLateOnWeekday,
-        travelMin: own(own(input.travelMin, option.id), m.id)!,
-        available: own(own(input.available, option.id), m.id) ?? true,
-        workload: own(own(input.workload, option.id), m.id) ?? 1,
-      },
-      params,
-    );
+  for (let memberIndex = 0; memberIndex < members.length; memberIndex += 1) {
+    const m = members[memberIndex]!;
+    const result = cellAt(optionIndex, memberIndex);
     const isAttendable = result.cell >= params.theta;
-    cells.push({ memberId: m.id, optionId: option.id, ...result, attendable: isAttendable });
+    if (cells !== null) {
+      cells.push({ memberId: m.id, optionId: option.id, ...result, attendable: isAttendable });
+    }
     fitEntries.push({ debt: m.debt, cell: result.cell, attendable: isAttendable });
 
     if (isAttendable) {
       attendable.push(m.id);
-      const vote = own(own(input.votes, option.id), m.id);
+      const vote = own(own(votesTable, option.id), m.id);
       if (vote !== undefined) votes.push(vote);
     }
   }
@@ -131,6 +132,25 @@ function drySpellGuard(
   };
 }
 
+/** The cell for (options[optionIndex], members[memberIndex]) in the id-sorted arrays. */
+export type CellLookup = (optionIndex: number, memberIndex: number) => CellResult;
+
+/** The per-cell facts memberCell reads, looked up from the round's tables. */
+export function cellInputFor(
+  input: PlanRoundInput,
+  option: CandidateOption,
+  memberId: MemberId,
+): CellInput {
+  return {
+    pricePerHeadCents: option.pricePerHeadCents,
+    halalOk: option.halalOk,
+    endsLateOnWeekday: option.endsLateOnWeekday,
+    travelMin: own(own(input.travelMin, option.id), memberId)!,
+    available: own(own(input.available, option.id), memberId) ?? true,
+    workload: own(own(input.workload, option.id), memberId) ?? 1,
+  };
+}
+
 export function decidePlan(
   input: PlanRoundInput,
   params: PlanningParams = PLANNING_PARAMS,
@@ -139,11 +159,55 @@ export function decidePlan(
 
   const members = [...input.members].sort(byId);
   const options = [...input.options].sort(byId);
+  return decideFromCells(
+    members,
+    options,
+    input.votes,
+    (oi, mi) =>
+      memberCell(members[mi]!.constraints, cellInputFor(input, options[oi]!, members[mi]!.id), params),
+    params,
+  );
+}
+
+/**
+ * Everything decidePlan does after the cells: A(o), Fun, Fit, W, the
+ * include/majority decision, the dry-spell guard and the shortlist.
+ *
+ * Exported so the attribution gate can replay the solver on hypothetical
+ * cells without re-validating the round and recomputing every cell. It is the
+ * code path decidePlan itself runs, not a copy. Callers must pass members and
+ * options already sorted by id, and tables from a round that passed
+ * validatePlanRound; nothing is re-checked here.
+ */
+export function decideFromCells(
+  members: readonly MemberInput[],
+  options: readonly CandidateOption[],
+  votesTable: PlanRoundInput["votes"],
+  cellAt: CellLookup,
+  params: PlanningParams = PLANNING_PARAMS,
+): PlanDecision {
+  const cells: CellTrace[] = [];
+  const traces = options.map((o, oi) =>
+    scoreOption(o, oi, members, votesTable, cellAt, params, cells),
+  );
+  return decideFromOptionTraces(members, traces, params, cells);
+}
+
+/**
+ * The decision stage alone: from per-option traces (as scoreOption returns
+ * them, in id-sorted option order) to mode, chosen option and shortlist.
+ * Reads `traces` and never mutates them, so a caller may reuse one trace
+ * object across many calls. `cells` only fills `trace.cells`.
+ */
+export function decideFromOptionTraces(
+  members: readonly MemberInput[],
+  traces: readonly OptionTrace[],
+  params: PlanningParams = PLANNING_PARAMS,
+  cells: CellTrace[] = [],
+): PlanDecision {
   const n = members.length;
   const thresholds = compromiseThresholds(n, params);
 
-  const cells: CellTrace[] = [];
-  const traces = options.map((o) => scoreOption(o, members, input, params, cells));
   const byOption = new Map(traces.map((t) => [t.optionId, t] as const));
 
   const inclusive = best(traces.filter((t) => t.inclusive));
@@ -226,7 +290,7 @@ export function decidePlan(
       memberCount: n,
       thresholds,
       cells,
-      options: traces,
+      options: [...traces],
       inclusiveBest: inclusive?.optionId ?? null,
       majorityBest: majority?.optionId ?? null,
       compromiseCost,
