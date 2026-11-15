@@ -78,6 +78,46 @@ export const PLANNING_PARAMS: PlanningParams = Object.freeze({
   ]),
 });
 
+/**
+ * Attribution gate parameters — docs/PLANNING-ENGINE.md, "Attribution gate".
+ *
+ * Kept apart from PLANNING_PARAMS on purpose: none of these change what the
+ * solver decides, so adding them must not change the solver's
+ * `paramsVersion` or invalidate stored solver traces. The gate carries its own
+ * `version`, bumped whenever one of these values changes. Every value is an
+ * uncalibrated, designer-set default.
+ */
+export interface AttributionParams {
+  readonly version: number;
+  /** Largest allowed |Δ logit| on any protected fact from one release. ln 2: odds at most double or halve. */
+  readonly liftMax: number;
+  /** Largest accumulated lift per (member, predicate) ledger entry across releases. ln 4. */
+  readonly leakBudget: number;
+  /**
+   * Exact enumeration runs only when the number of solver replays (summed over
+   * attackers) is at most this. Above it the gate releases nothing and says so.
+   */
+  readonly maxExactWorlds: number;
+  /** Default P(member requires halal). Roughly Singapore's Muslim resident share; not fitted to WIBEZ. */
+  readonly defaultHalalPrior: number;
+  /** Default P(member's ceiling binds on at least the most expensive option). */
+  readonly defaultBindingPrior: number;
+  /** Default tier shape: each deeper budget tier gets this fraction of the previous tier's mass. */
+  readonly tierDecay: number;
+}
+
+export const ATTRIBUTION_PARAMS: AttributionParams = Object.freeze({
+  version: 1,
+  liftMax: Math.LN2,
+  leakBudget: Math.log(4),
+  // ~4 µs of CPU per solver replay was measured (docs/PLANNING-ENGINE.md), so
+  // 60k replays is roughly 250 ms; a median 6-member, 4-option round needs ~47k.
+  maxExactWorlds: 60_000,
+  defaultHalalPrior: 0.15,
+  defaultBindingPrior: 0.3,
+  tierDecay: 0.5,
+});
+
 /** Lower/upper compromise thresholds for a group of `n` members. */
 export function compromiseThresholds(
   n: number,

@@ -12,4 +12,12 @@ export * from "./errors";
 export * from "./cells";
 export * from "./aggregate";
 export { validatePlanRound } from "./validate";
-export { decidePlan } from "./decide";
+export {
+  decidePlan,
+  decideFromCells,
+  decideFromOptionTraces,
+  scoreOption,
+  cellInputFor,
+  type CellLookup,
+} from "./decide";
+export * from "./attribution";
