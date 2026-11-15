@@ -26,6 +26,7 @@ let groupId: string;
 const created: string[] = [];
 
 beforeAll(async () => {
+  process.env.PLANNING_LIMITS_ENABLED = "true";
   owner = await makeUser(); member = await makeUser(); other = await makeUser();
   outsider = await makeUser(); platformAdmin = await makeUser({ role: "admin" });
   created.push(owner, member, other, outsider, platformAdmin);
@@ -36,6 +37,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  delete process.env.PLANNING_LIMITS_ENABLED;
   await sql`DELETE FROM member_planning_constraints WHERE user_id = ANY(${created}::uuid[])`;
   await cleanupUsers(created);
   await sql.end();
@@ -238,5 +240,45 @@ describe("the row ends with the membership", () => {
     await post(solo, `/groups/${g.body.data.id}/archive`);
     expect((await put(solo, path(g.body.data.id), { has_car: false })).body.error.code).toBe("group_archived");
     expect((await del(solo, path(g.body.data.id))).body.data).toEqual({ deleted: true });
+  });
+});
+
+describe("the feature flag", () => {
+  const flagged = async (value: string | undefined, fn: () => Promise<void>) => {
+    const before = process.env.PLANNING_LIMITS_ENABLED;
+    if (value === undefined) delete process.env.PLANNING_LIMITS_ENABLED; else process.env.PLANNING_LIMITS_ENABLED = value;
+    try { await fn(); } finally { process.env.PLANNING_LIMITS_ENABLED = before; }
+  };
+
+  it.each([[undefined], ["false"], ["1"], ["TRUE"], [""]])("refuses GET, PUT and DELETE for a real member when it is %j", async (value) => {
+    await put(member, path(), secret);
+    await flagged(value, async () => {
+      for (const r of [await get(member, path()), await put(member, path(), { has_car: false }), await del(member, path())]) {
+        expect(r.status).toBe(403);
+        expect(r.body.error.code).toBe("planning_limits_closed");
+      }
+    });
+    // Nothing was read, changed or deleted while it was off.
+    const [row] = await sql`SELECT home_station, has_car FROM member_planning_constraints WHERE group_id = ${groupId} AND user_id = ${member}`;
+    expect(row).toMatchObject({ home_station: SECRET_STATION, has_car: true });
+  });
+
+  it("refuses before authentication and before looking at the group", async () => {
+    await flagged(undefined, async () => {
+      expect((await get(null, path())).body.error.code).toBe("planning_limits_closed");
+      expect((await get(outsider, path("00000000-0000-0000-0000-000000000000"))).body.error.code).toBe("planning_limits_closed");
+    });
+  });
+
+  it("closes only these routes, not the rest of the group API", async () => {
+    await flagged(undefined, async () => {
+      expect((await get(member, `/groups/${groupId}`)).status).toBe(200);
+      expect((await get(member, `/groups/${groupId}/members`)).status).toBe(200);
+    });
+  });
+
+  it("behaves as before when it is \"true\"", async () => {
+    expect((await get(member, path())).status).toBe(200);
+    expect((await put(member, path(), secret)).status).toBe(200);
   });
 });

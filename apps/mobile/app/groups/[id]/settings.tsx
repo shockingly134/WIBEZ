@@ -3,6 +3,7 @@ import { ScrollView, Switch, Text, TextInput, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { confirmAction, notify } from "@/lib/dialog";
 import { api } from "@/lib/session";
+import { planningLimitsEnabled } from "@/lib/planning-limits";
 import { useApi } from "@/lib/use-api";
 import { Button, Card, ErrorNotice, Loading, Screen } from "@/components/ui";
 import { makeStyles, space, type, useTheme } from "@/components/theme";
@@ -229,6 +230,13 @@ export default function GroupSettingsScreen() {
             variant="secondary"
             onPress={() => router.push(`/groups/${id}/members`)}
           />
+          {planningLimitsEnabled() && (
+            <Button
+              label="My private limits"
+              variant="secondary"
+              onPress={() => router.push(`/groups/${id}/limits`)}
+            />
+          )}
           <Button label="Leave group" variant="danger" onPress={confirmLeave} />
           {g.my_role === "owner" && !g.archived_at && (
             <Button

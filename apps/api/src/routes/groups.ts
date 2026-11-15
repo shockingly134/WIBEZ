@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { BUDGET_COMFORT_ABOVE_LIMIT, PlanningConstraintsInputSchema, text } from "@wibez/core";
 import { sql } from "../db";
+import { planningLimitsEnabled } from "../env";
 import { badRequest, conflict, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
 import {
@@ -13,6 +14,23 @@ import {
 } from "../services/planning-constraints";
 
 export const groupRoutes = new Hono();
+
+/**
+ * Private planning limits are off unless PLANNING_LIMITS_ENABLED=true. Checked
+ * before authentication and before any query, like the matchmaking gate, so a
+ * switched-off feature touches no data and reveals nothing about membership.
+ * Scoped to its own path: `use("*")` here would close every group route.
+ */
+groupRoutes.use("/:id/planning-constraints/*", async (_c, next) => {
+  if (!planningLimitsEnabled()) {
+    throw forbidden(
+      "planning_limits_closed",
+      "Private planning limits aren't available yet.",
+    );
+  }
+  await next();
+});
+
 groupRoutes.use("*", requireAuth);
 
 const CreateGroup = z.object({

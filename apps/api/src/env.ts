@@ -63,6 +63,17 @@ export function matchmakingEnabled(): boolean {
   return process.env.MATCHMAKING_ENABLED === "true";
 }
 
+/**
+ * Private planning limits (halal, budget, travel, ...). Nothing reads them yet:
+ * the planning solver is not wired to any route. Collecting sensitive personal
+ * data before something uses it is not acceptable by default, so the three
+ * `/groups/:id/planning-constraints/me` routes refuse unless this is "true".
+ * Allowed in production; it is a launch switch, not a development shortcut.
+ */
+export function planningLimitsEnabled(): boolean {
+  return process.env.PLANNING_LIMITS_ENABLED === "true";
+}
+
 export function devAuthAllowed(): boolean {
   return allowed({ isDevBuild: !isProduction(), flag: process.env.ALLOW_DEV_AUTH });
 }

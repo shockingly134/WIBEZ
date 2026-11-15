@@ -99,6 +99,7 @@ function Navigation() {
         <Stack.Screen name="groups/[id]/members" options={{ title: "Members" }} />
         <Stack.Screen name="groups/[id]/plan" options={{ title: "Plan something" }} />
         <Stack.Screen name="groups/[id]/settings" options={{ title: "Group settings" }} />
+        <Stack.Screen name="groups/[id]/limits" options={{ title: "My private limits" }} />
         <Stack.Screen name="groups/[id]/money" options={{ title: "Money" }} />
         <Stack.Screen
           name="groups/[id]/expenses/new"
