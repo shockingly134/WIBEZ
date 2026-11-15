@@ -41,7 +41,7 @@ export const bookingStatusEnum = pgEnum("booking_status", [
 ]);
 
 export const paymentKindEnum = pgEnum("payment_kind", ["deposit", "booking_fee", "activity"]);
-export const paymentRailEnum = pgEnum("payment_rail", ["card_hold", "paynow"]);
+export const paymentRailEnum = pgEnum("payment_rail", ["card_hold", "paynow", "card"]);
 export const paymentStatusEnum = pgEnum("payment_status", [
   "pending", "authorized", "captured", "failed", "refunded", "cancelled",
 ]);
@@ -495,6 +495,7 @@ export const payments = pgTable("payments", {
   request_id:   uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
   kind:         paymentKindEnum("kind").notNull(),
   rail:         paymentRailEnum("rail").notNull(),
+  collection_mode: text("collection_mode").notNull().default("single"),
   amount_cents: integer("amount_cents").notNull(),
   stripe_ref:   varchar("stripe_ref", { length: 255 }),
   status:       paymentStatusEnum("status").notNull().default("pending"),
@@ -515,6 +516,23 @@ export const payments = pgTable("payments", {
   reference_key:  uniqueIndex("payments_reference_key").on(t.reference)
                     .where(sql`reference IS NOT NULL`),
 }));
+
+/** Payment instructions and provider checkout state are separate from the ledger. */
+export const peerPaymentIntents = pgTable("peer_payment_intents", {
+  id: uuid("id").primaryKey(), group_id: uuid("group_id").notNull().references(()=>groups.id,{onDelete:"cascade"}),
+  from_user_id: uuid("from_user_id").notNull().references(()=>users.id), to_user_id: uuid("to_user_id").notNull().references(()=>users.id),
+  amount_cents: integer("amount_cents").notNull(), reference: varchar("reference",{length:25}).notNull().unique(),
+  created_at: timestamp("created_at",{withTimezone:true}).notNull().defaultNow(), expires_at: timestamp("expires_at",{withTimezone:true}).notNull().default(sql`now()+interval '24 hours'`),
+},t=>({lookup:index("peer_payment_intents_lookup").on(t.group_id,t.from_user_id,t.to_user_id,t.amount_cents)}));
+export const paymentCustomers = pgTable("payment_customers", {
+  user_id: uuid("user_id").primaryKey().references(()=>users.id), stripe_customer_id: text("stripe_customer_id").notNull().unique(), created_at: timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
+});
+export const merchantCheckouts = pgTable("merchant_checkouts", {
+  id: uuid("id").primaryKey(), payment_id: uuid("payment_id").notNull().references(()=>payments.id,{onDelete:"cascade"}),
+  user_id: uuid("user_id").notNull().references(()=>users.id), quote_id: uuid("quote_id").notNull().references(()=>quotes.id),
+  idempotency_key: varchar("idempotency_key",{length:100}).notNull(), stripe_session_id: text("stripe_session_id").unique(), url:text("url"),
+  status:text("status").notNull().default("creating"),amount_cents:integer("amount_cents").notNull(),created_at:timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
+},t=>({key:uniqueIndex("merchant_checkouts_user_id_idempotency_key_key").on(t.user_id,t.idempotency_key),active:uniqueIndex("merchant_checkout_active_payment").on(t.payment_id).where(sql`status IN ('creating','open')`)}));
 
 // ─────────────────────────────────────────────────────────────────────────────
 // THE SPLITTER
@@ -593,6 +611,7 @@ export const settlements = pgTable("settlements", {
   from_user_id:    uuid("from_user_id").notNull().references(() => users.id),
   to_user_id:      uuid("to_user_id").notNull().references(() => users.id),
   amount_cents:    integer("amount_cents").notNull(),
+  intent_id: uuid("intent_id").unique().references(() => peerPaymentIntents.id),
   foreign_payment: jsonb("foreign_payment").$type<import("@wibez/core").SettlementForeignPayment | null>(),
   status:          settlementStatusEnum("status").notNull().default("claimed"),
   method:          varchar("method", { length: 20 }).notNull().default("paynow"),

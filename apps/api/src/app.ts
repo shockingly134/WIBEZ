@@ -1,3 +1,4 @@
+import { paymentMethodRoutes, stripeWebhookRoutes } from "./routes/payment-methods";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
@@ -65,6 +66,7 @@ export function createApp() {
   app.route("/", socialImageRoutes);
   app.route("/", calendarCallbackRoutes);
   // Public. Must stay above every "/"-mounted router that uses `use("*", requireAuth)`.
+  app.route("/", stripeWebhookRoutes);
   app.route("/", waitlistRoutes);
   app.route("/auth", authRoutes);
   app.route("/groups", groupRoutes);
@@ -77,6 +79,7 @@ export function createApp() {
   app.route("/", chatRoutes);
   app.route("/", searchRoutes);
   app.route("/", matchingRoutes);
+  app.route("/", paymentMethodRoutes);
   app.route("/", paymentRoutes);
   app.route("/", expenseRoutes);
   app.route("/", assistantRoutes);

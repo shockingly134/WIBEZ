@@ -37,6 +37,12 @@ Keep existing spring press feedback and respect reduced motion. Preserve accessi
 
 Browser size checks provide evidence for the web preview. Native appearance, keyboard, large text, gestures and hardware performance still require device or simulator acceptance testing; do not describe browser checks as native testing.
 
+### Wallet
+
+Wallet, expense details and the Details → Split → Review composer retain the established Electric WIBEZ world: native system type, font scaling, tabular money figures, violet selection, coral primary actions, existing surface steps and shared controls. Balances and recent activity lead the wallet; spending and saved work remain secondary. One expense detail page holds shares, inline correction history and the uploader's private receipt. Progressive disclosure keeps advanced splits and saved options available without adding them to the initial form. No design tokens changed in this pass.
+
+Browser review on 16 November 2026 covered Wallet, expense Details, Split and Review at 390×844. The observed S$90 expense split among three people showed S$30 each and S$60 owed to its payer. Wallet also passed browser review at 1280×900 in light and dark themes. Native camera, files, keyboard, large-text and hosted-payment return acceptance remain pending.
+
 ## Verification record — 21 October 2026
 
 The browser preview was reviewed at 375×812, 820×1180, 1440×1000 and 844×390. Checks covered the five main destinations, light and dark appearance, the event grid, wider wallet and profile layouts, group plans, an empty chat search and the settle-up chooser. The checked pages had no document-level horizontal overflow. A compact-wallet overlap and an oversized floating-action hit area found during review were corrected. The assistant's empty canvas space was reduced so its four shortcuts fit above the composer on a small phone.

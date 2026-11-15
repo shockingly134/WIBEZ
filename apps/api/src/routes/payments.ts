@@ -1,3 +1,4 @@
+import { stripeAvailable } from "../services/stripe-payments";
 import { Hono } from "hono";
 import { z } from "zod";
 import {
@@ -69,68 +70,39 @@ function payee(): { proxy: PayNowProxy; name: string } | null {
 paymentRoutes.get("/requests/:id/paynow", async (c) => {
   const actor = c.get("actor");
   const id = c.req.param("id");
-
-  const [request] = await sql`SELECT * FROM activity_requests WHERE id = ${id}::uuid`;
-  if (!request) throw notFound("request_not_found", "No such request");
-  await requireMember(request.group_id as string, actor);
-
-  const [quote] = await sql`
-    SELECT * FROM quotes WHERE request_id = ${id}::uuid AND status = 'accepted'
-    ORDER BY created_at DESC LIMIT 1`;
-  if (!quote) {
-    throw badRequest("no_accepted_quote", "Accept the quote before paying for it");
-  }
-
-  const to = payee();
-  if (!to) {
-    throw badRequest(
-      "paynow_not_configured",
-      "No PayNow account is set up yet, so there is nothing to pay into.",
-    );
-  }
-
-  const reference = paymentReference(id, "activity");
-
-  // One payment row per request, reused so a reopened screen shows the same
-  // reference the admin is already reconciling against.
-  const [existing] = await sql`
-    SELECT * FROM payments
-    WHERE request_id = ${id}::uuid AND kind = 'activity' AND rail = 'paynow'`;
-
-  const payload = buildPayNowPayload({
-    proxy: to.proxy,
-    amount_cents: quote.total_cents as number,
-    reference,
-    merchant_name: to.name,
-    expires_at: new Date(quote.expires_at as string),
-  });
-
-  const payment = existing
-    ? (await sql`
-        UPDATE payments SET qr_payload = ${payload}, reference = ${reference}
-        WHERE id = ${existing.id} RETURNING *`)[0]!
-    : (await sql`
-        INSERT INTO payments (user_id, request_id, kind, rail, amount_cents,
-                              status, reference, qr_payload)
-        VALUES (${actor.id}, ${id}::uuid, 'activity', 'paynow',
-                ${quote.total_cents}, 'pending', ${reference}, ${payload})
-        RETURNING *`)[0]!;
-
-  return ok(c, {
-    payment_id: payment.id,
-    reference,
-    qr_payload: payload,
-    amount_cents: quote.total_cents,
-    per_head_cents: quote.per_head_cents,
-    payee: to.name,
-    status: payment.status,
-    /**
-     * Said plainly to the group rather than implied: a scanned QR is not a
-     * confirmed payment, and pretending otherwise is how a booking gets made
-     * against money that never arrived.
-     */
-    confirmation: "manual",
-    expires_at: quote.expires_at,
+  const selectedId = c.req.query("payment_id");
+  if (selectedId && !z.string().uuid().safeParse(selectedId).success) throw badRequest("invalid_id", "Choose a payment");
+  return sql.begin(async tx => {
+    const [request] = await tx`SELECT * FROM activity_requests WHERE id=${id}::uuid FOR UPDATE`;
+    if (!request) throw notFound("request_not_found", "No such request");
+    const [member] = await tx`SELECT m.user_id FROM group_members m JOIN users u ON u.id=m.user_id JOIN groups g ON g.id=m.group_id WHERE m.group_id=${request.group_id} AND m.user_id=${actor.id} AND m.left_at IS NULL AND u.deleted_at IS NULL AND g.archived_at IS NULL FOR SHARE OF m,u,g`;
+    if (!member) throw forbidden("not_a_member", "Only active group members can pay");
+    if (['cancelled','expired','declined'].includes(String(request.status))) throw conflict("plan_not_payable", "This plan is no longer payable");
+    const [quote] = await tx`SELECT * FROM quotes WHERE request_id=${id}::uuid AND status='accepted' ORDER BY created_at DESC LIMIT 1`;
+    if (!quote) throw badRequest("no_accepted_quote", "Accept the quote before paying for it");
+    if (new Date(String(quote.expires_at)).getTime()<=Date.now()) throw conflict("quote_expired", "This quote has expired");
+    const [collecting] = await tx`SELECT 1 FROM expenses WHERE request_id=${id}::uuid AND collected_by='wibez' AND voided_at IS NULL`;
+    if (collecting && !selectedId) throw conflict("per_member_collection", "Choose your individual payment for this plan");
+    const [existing] = await tx`SELECT * FROM payments WHERE request_id=${id}::uuid AND kind='activity' AND status<>'cancelled'
+      AND ((${selectedId ?? null}::uuid IS NOT NULL AND id=${selectedId ?? null}::uuid AND (collection_mode='single' OR user_id=${actor.id}))
+        OR (${selectedId ?? null}::uuid IS NULL AND collection_mode='single')) ORDER BY created_at LIMIT 1 FOR UPDATE`;
+    if (selectedId && !existing) throw notFound("payment_not_found", "No payment of yours for this plan");
+    if (existing) {
+      if (existing.rail === "card" || existing.stripe_ref) throw conflict("provider_managed_payment", "Continue this payment in secure checkout");
+      const [active] = await tx`SELECT 1 FROM merchant_checkouts WHERE payment_id=${existing.id} AND status IN('creating','open','paid')`;
+      if (active) throw conflict("checkout_in_progress", "Finish or cancel secure checkout before using a bank transfer");
+      if (!["pending","authorized"].includes(String(existing.status))) throw conflict("payment_terminal", "This payment has finished");
+      if (existing.collection_mode==='single' && existing.amount_cents!==quote.total_cents) throw conflict("payment_amount_changed", "The quote amount changed; ask support to reset payment");
+    }
+    const to = payee();
+    if (!to) throw badRequest("paynow_not_configured", "No manual PayNow account is set up yet");
+    const reference = existing?.reference ? String(existing.reference) : paymentReference(id,"activity");
+    const amount = Number(existing?.amount_cents ?? quote.total_cents);
+    const payload = buildPayNowPayload({ proxy: to.proxy, amount_cents: amount, reference, merchant_name: to.name, expires_at: new Date(String(quote.expires_at)) });
+    const [payment] = existing
+      ? await tx`UPDATE payments SET rail='paynow',qr_payload=${payload},reference=${reference} WHERE id=${existing.id} RETURNING *`
+      : await tx`INSERT INTO payments(user_id,request_id,kind,rail,amount_cents,reference,qr_payload) VALUES(${actor.id},${id}::uuid,'activity','paynow',${amount},${reference},${payload}) RETURNING *`;
+    return ok(c,{payment_id:payment!.id,reference,qr_payload:payload,amount_cents:amount,per_head_cents:quote.per_head_cents,payee:to.name,status:payment!.status,confirmation:"manual",expires_at:quote.expires_at});
   });
 });
 
@@ -160,6 +132,10 @@ paymentRoutes.get("/requests/:id/paynow", async (c) => {
 paymentRoutes.post("/requests/:id/collect-per-member", async (c) => {
   const actor = c.get("actor");
   const id = c.req.param("id");
+  const parsed = z.object({provider:z.enum(["manual","stripe"]).default("manual")}).safeParse(await c.req.json().catch(()=>({})));
+  if (!parsed.success) throw badRequest("invalid_body","Choose a payment provider");
+  const hosted = parsed.data.provider === "stripe";
+  if (hosted && (!stripeAvailable() || !process.env.PAYMENT_RETURN_URL)) throw conflict("payments_unavailable","Secure payments are not connected yet");
 
   const [request] = await sql`SELECT * FROM activity_requests WHERE id = ${id}::uuid`;
   if (!request) throw notFound("request_not_found", "No such request");
@@ -171,7 +147,7 @@ paymentRoutes.post("/requests/:id/collect-per-member", async (c) => {
   if (!quote) throw badRequest("no_accepted_quote", "Accept the quote before paying for it");
 
   const to = payee();
-  if (!to) {
+  if (!to && !hosted) {
     throw badRequest(
       "paynow_not_configured",
       "No PayNow account is set up yet, so there is nothing to pay into.",
@@ -198,11 +174,11 @@ paymentRoutes.post("/requests/:id/collect-per-member", async (c) => {
   const [singlePayer] = await sql`
     SELECT 1 FROM payments
     WHERE request_id = ${id}::uuid AND kind = 'activity' AND rail = 'paynow'
-      AND status <> 'pending'`;
+      AND (reference IS NOT NULL OR status <> 'pending' OR EXISTS(SELECT 1 FROM merchant_checkouts mc WHERE mc.payment_id=payments.id AND mc.status IN('creating','open','paid')))`;
   if (singlePayer) {
     throw conflict(
       "already_paid",
-      "Somebody has already paid for this one — settle it between yourselves instead",
+      "Payment instructions already exist — keep this payment on its original collection path",
     );
   }
 
@@ -213,6 +189,17 @@ paymentRoutes.post("/requests/:id/collect-per-member", async (c) => {
   if (!split.ok) throw badRequest(split.error, split.detail);
 
   const created = await sql.begin(async (tx) => {
+    const [current] = await tx`SELECT * FROM activity_requests WHERE id=${id}::uuid FOR UPDATE`;
+    const [member] = await tx`SELECT m.user_id FROM group_members m JOIN users u ON u.id=m.user_id JOIN groups g ON g.id=m.group_id WHERE m.group_id=${current!.group_id} AND m.user_id=${actor.id} AND m.left_at IS NULL AND u.deleted_at IS NULL AND g.archived_at IS NULL FOR SHARE OF m,u,g`;
+    if (!member) throw forbidden("not_a_member","Only active group members can start collection");
+    if (['cancelled','expired','declined'].includes(String(current!.status))) throw conflict("plan_not_payable","This plan is no longer payable");
+    const [currentQuote] = await tx`SELECT id FROM quotes WHERE id=${quote.id} AND status='accepted' AND expires_at>now()`;
+    if (!currentQuote) throw conflict("quote_unavailable","A current accepted quote is required");
+    const [collecting] = await tx`SELECT 1 FROM expenses WHERE request_id=${id}::uuid AND collected_by='wibez' AND voided_at IS NULL`;
+    if (collecting) throw conflict("already_collecting", "This plan is already being paid for per member");
+    const [started] = await tx`SELECT 1 FROM payments p WHERE request_id=${id}::uuid AND collection_mode='single' AND ((rail='paynow' AND reference IS NOT NULL) OR status<>'pending' OR EXISTS(SELECT 1 FROM merchant_checkouts mc WHERE mc.payment_id=p.id AND mc.status IN('creating','open','paid')))`;
+    if (started) throw conflict("payment_in_progress", "A payment has already started for this plan");
+    await tx`UPDATE payments SET status='cancelled' WHERE request_id=${id}::uuid AND collection_mode='single' AND status='pending'`;
     const [expense] = await tx`
       INSERT INTO expenses
         (group_id, request_id, collected_by, paid_by, created_by, description,
@@ -226,17 +213,17 @@ paymentRoutes.post("/requests/:id/collect-per-member", async (c) => {
     const rows = [];
     for (const share of split.shares) {
       const [payment] = await tx`
-        INSERT INTO payments (user_id, request_id, kind, rail, amount_cents, status)
-        VALUES (${share.user_id}::uuid, ${id}::uuid, 'activity', 'paynow',
-                ${share.amount_cents}, 'pending')
+        INSERT INTO payments (user_id, request_id, kind, rail, amount_cents, status, collection_mode)
+        VALUES (${share.user_id}::uuid, ${id}::uuid, 'activity', ${hosted ? 'card' : 'paynow'}::payment_rail,
+                ${share.amount_cents}, 'pending','per_member')
         RETURNING id`;
       const paymentId = payment!.id as string;
       const reference = shareReference(paymentId);
-      const payload = buildPayNowPayload({
-        proxy: to.proxy,
+      const payload = hosted ? null : buildPayNowPayload({
+        proxy: to!.proxy,
         amount_cents: share.amount_cents,
         reference,
-        merchant_name: to.name,
+        merchant_name: to!.name,
         expires_at: new Date(quote.expires_at as string),
       });
       await tx`
@@ -258,8 +245,8 @@ paymentRoutes.post("/requests/:id/collect-per-member", async (c) => {
     expense_id: created.expense.id,
     total_cents: quote.total_cents,
     payments: created.rows,
-    payee: to.name,
-    confirmation: "manual",
+    payee: to?.name ?? "WIBEZ",
+    confirmation: hosted ? "provider" : "manual",
     expires_at: quote.expires_at,
   }, 201);
 });
@@ -269,24 +256,31 @@ paymentRoutes.post("/requests/:id/paid", async (c) => {
   const actor = c.get("actor");
   const id = c.req.param("id");
 
-  const [request] = await sql`SELECT group_id FROM activity_requests WHERE id = ${id}::uuid`;
+  return sql.begin(async tx => {
+  const [request] = await tx`SELECT * FROM activity_requests WHERE id = ${id}::uuid FOR UPDATE`;
   if (!request) throw notFound("request_not_found", "No such request");
-  await requireMember(request.group_id as string, actor);
+  const [member] = await tx`SELECT m.user_id FROM group_members m JOIN users u ON u.id=m.user_id WHERE m.group_id=${request.group_id} AND m.user_id=${actor.id} AND m.left_at IS NULL AND u.deleted_at IS NULL FOR SHARE OF m,u`;
+  if (!member) throw forbidden("not_a_member", "Only active group members can record a payment");
 
-  const parsed = z.object({ note: z.string().max(200).optional() })
+  const parsed = z.object({ note: z.string().max(200).optional(), payment_id: z.string().uuid().optional() })
     .safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) throw badRequest("invalid_body", "note is optional");
 
-  const [payment] = await sql`
+  const [payment] = await tx`
     SELECT * FROM payments
-    WHERE request_id = ${id}::uuid AND kind = 'activity' AND rail = 'paynow'`;
+    WHERE request_id = ${id}::uuid AND kind = 'activity' AND rail='paynow' AND status<>'cancelled'
+      AND ((${parsed.data.payment_id ?? null}::uuid IS NOT NULL AND id=${parsed.data.payment_id ?? null}::uuid AND (collection_mode='single' OR user_id=${actor.id}))
+        OR (${parsed.data.payment_id ?? null}::uuid IS NULL AND collection_mode='single')) FOR UPDATE`;
   if (!payment) throw notFound("payment_not_found", "Generate the QR first");
+  const [activeCheckout] = await tx`SELECT 1 FROM merchant_checkouts WHERE payment_id=${payment.id} AND status IN('creating','open','paid')`;
+  if (activeCheckout) throw conflict("checkout_in_progress", "Finish or cancel card checkout before recording a bank transfer");
   if (payment.status === "captured") throw conflict("already_confirmed", "This is already paid");
 
-  const [row] = await sql`
+  if (!["pending","authorized"].includes(String(payment.status))) throw conflict("payment_terminal", "This payment has finished");
+  const [row] = await tx`
     UPDATE payments
     SET status = 'authorized', payer_note = ${parsed.data.note ?? null}, user_id = ${actor.id}
-    WHERE id = ${payment.id}
+    WHERE id = ${payment.id} AND status IN ('pending','authorized')
     RETURNING id, status, reference`;
 
   return ok(c, {
@@ -294,8 +288,8 @@ paymentRoutes.post("/requests/:id/paid", async (c) => {
     /** The status the group sees is "waiting on us", never "done". */
     message: "Thanks — we'll confirm it against the account and book it in.",
   });
+  });
 });
-
 /** What the console reconciles: everything claimed but not yet matched. */
 paymentRoutes.get("/admin/payments", requireAdmin, async (c) => {
   const status = c.req.query("status") ?? "authorized";
@@ -374,13 +368,20 @@ paymentRoutes.post("/admin/payments/:id/confirm", requireAdmin, async (c) => {
   }).safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) throw badRequest("invalid_body", "received is a boolean");
 
-  const [payment] = await sql`SELECT * FROM payments WHERE id = ${c.req.param("id")}::uuid`;
+  return sql.begin(async tx => {
+  const [lookup] = await tx`SELECT request_id FROM payments WHERE id=${c.req.param("id")}::uuid`;
+  if (!lookup) throw notFound("payment_not_found", "No such payment");
+  await tx`SELECT id FROM activity_requests WHERE id=${lookup.request_id} FOR UPDATE`;
+  const checkouts = await tx`SELECT status FROM merchant_checkouts WHERE payment_id=${c.req.param("id")}::uuid FOR UPDATE`;
+  const [payment] = await tx`SELECT * FROM payments WHERE id = ${c.req.param("id")}::uuid FOR UPDATE`;
   if (!payment) throw notFound("payment_not_found", "No such payment");
   if (payment.status === "captured") {
     throw conflict("already_confirmed", "This payment is already confirmed");
   }
 
-  const [row] = await sql`
+  const activeCheckout = checkouts.some(row => ["creating","open","paid"].includes(String(row.status)));
+  if (activeCheckout || payment.rail === "card") throw conflict("provider_managed_payment", "This payment is managed by card checkout");
+  const [row] = await tx`
     UPDATE payments
     SET status = ${parsed.data.received ? "captured" : "failed"}::payment_status,
         amount_cents = ${parsed.data.amount_cents ?? payment.amount_cents},
@@ -391,8 +392,8 @@ paymentRoutes.post("/admin/payments/:id/confirm", requireAdmin, async (c) => {
     WHERE id = ${payment.id}
     RETURNING *`;
   return ok(c, row!);
+  });
 });
-
 /** What a group is shown about money on their own request. */
 paymentRoutes.get("/requests/:id/payments", async (c) => {
   const actor = c.get("actor");
@@ -402,8 +403,10 @@ paymentRoutes.get("/requests/:id/payments", async (c) => {
   await requireMember(request.group_id as string, actor);
 
   const rows = await sql`
-    SELECT p.id, p.kind, p.rail, p.amount_cents, p.status, p.reference,
-           p.created_at, p.captured_at, u.display_name AS payer_name
+    SELECT p.id, p.kind, p.rail, p.amount_cents, p.status, p.reference,p.user_id,p.collection_mode,
+           p.created_at, p.captured_at, u.display_name AS payer_name,
+           (SELECT mc.status FROM merchant_checkouts mc WHERE mc.payment_id=p.id ORDER BY mc.created_at DESC LIMIT 1) AS checkout_status,
+           (SELECT mc.id FROM merchant_checkouts mc WHERE mc.payment_id=p.id AND mc.user_id=${actor.id} ORDER BY mc.created_at DESC LIMIT 1) AS checkout_id
     FROM payments p JOIN users u ON u.id = p.user_id
     WHERE p.request_id = ${id}::uuid ORDER BY p.created_at`;
   return ok(c, rows);

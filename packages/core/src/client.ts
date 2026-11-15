@@ -146,6 +146,7 @@ export type ExpenseRow = {
 };
 
 export type ExpenseDetail = ExpenseRow & {
+  can_amend: boolean; receipt_id: string | null;
   supersedes: string | null;
   shares: {
     user_id: string; amount_cents: number; input_value: number | null;
@@ -462,20 +463,30 @@ export function createClient(opts: ClientOptions) {
       leave: () => request<{ left: true }>("DELETE", "/matching/pool"),
     },
 
+    paymentMethods: {
+      list: () => request<{ available: boolean; cards: { id: string; brand: string; last4: string; exp_month: number; exp_year: number; is_default: boolean }[] }>("GET", "/wallet/payment-methods"),
+      setup: () => request<{ url: string }>("POST", "/wallet/payment-methods/setup"),
+      setDefault: (id: string) => request<{ saved: boolean }>("POST", `/wallet/payment-methods/${encodeURIComponent(id)}/default`),
+      remove: (id: string) => request<{ deleted: boolean }>("DELETE", `/wallet/payment-methods/${encodeURIComponent(id)}`),
+    },
+    merchantCheckout: (requestId: string, body: { idempotency_key: string; payment_id?: string }) => request<{ url: string; payment_id: string; checkout_id: string }>("POST", `/requests/${requestId}/checkout`, body),
+
+    cancelMerchantCheckout: (requestId: string, checkoutId: string) => request<{ cancelled: boolean }>("POST", `/requests/${requestId}/checkout/${checkoutId}/cancel`),
+
     // ── payments ──────────────────────────────────────────────────────────
     // PayNow is a push transfer: the QR is real, confirmation is not automatic.
-    paynow: (requestId: string) => request<{
+    paynow: (requestId: string, paymentId?: string) => request<{
       payment_id: string; reference: string; qr_payload: string;
       amount_cents: number; per_head_cents: number; payee: string;
       status: string; confirmation: "manual"; expires_at: string;
-    }>("GET", `/requests/${requestId}/paynow`),
-    markPaid: (requestId: string, note?: string) =>
+    }>("GET", `/requests/${requestId}/paynow${paymentId ? `?payment_id=${encodeURIComponent(paymentId)}` : ""}`),
+    markPaid: (requestId: string, note?: string, paymentId?: string) =>
       request<{ id: string; status: string; reference: string; message: string }>(
-        "POST", `/requests/${requestId}/paid`, { note }),
+        "POST", `/requests/${requestId}/paid`, { note, payment_id: paymentId }),
     paymentsFor: (requestId: string) => request<{
       id: string; kind: string; rail: string; amount_cents: number;
       status: string; reference: string | null; created_at: string;
-      captured_at: string | null; payer_name: string;
+      captured_at: string | null; payer_name: string; user_id: string; collection_mode: "single" | "per_member"; checkout_status: "creating" | "open" | "paid" | "expired" | "failed" | null; checkout_id: string | null;
     }[]>("GET", `/requests/${requestId}/payments`),
 
     // ── signing in ────────────────────────────────────────────────────────
@@ -532,7 +543,7 @@ export function createClient(opts: ClientOptions) {
           user_id: string; net_cents: number; display_name: string;
           avatar_url: string | null; has_left: boolean;
         }[];
-        transfers: { from_user_id: string; to_user_id: string; amount_cents: number }[];
+        transfers: { from_user_id: string; to_user_id: string; amount_cents: number; pending_cents?: number; additional_cents?: number }[];
         you: number;
       }>("GET", `/groups/${groupId}/balances`),
 
@@ -549,17 +560,17 @@ export function createClient(opts: ClientOptions) {
       /** A QR addressed to another member. WIBEZ is not in this transaction. */
       peerPaynow: (groupId: string, toUserId: string, amountCents: number) => request<{
         qr_payload: string; reference: string; amount_cents: number;
-        payee_display_name: string; confirmation: "peer";
+        payee_display_name: string; confirmation: "peer"; intent_id: string; expires_at: string;
       }>("GET", `/groups/${groupId}/settlements/${toUserId}/paynow?amount_cents=${amountCents}`),
 
       /** Each member pays WIBEZ their own share. Opt-in, never the default. */
-      collectPerMember: (requestId: string) => request<{
-        expense_id: string; total_cents: number; payee: string; expires_at: string;
+      collectPerMember: (requestId: string, options?: {provider:"manual" | "stripe"}) => request<{
+        expense_id: string; total_cents: number; payee: string; expires_at: string; confirmation: "manual" | "provider";
         payments: {
           payment_id: string; user_id: string; amount_cents: number;
-          reference: string; qr_payload: string;
+          reference: string; qr_payload: string | null;
         }[];
-      }>("POST", `/requests/${requestId}/collect-per-member`),
+      }>("POST", `/requests/${requestId}/collect-per-member`, options),
     },
 
     payoutProxy: {

@@ -8,7 +8,7 @@ import { requireAuth } from "../middleware/auth";
 import { requireGroupWritable } from "../services/groups";
 import { requireSplitParticipant } from "../services/expenses";
 import { enqueueExpenseNotifications } from "../services/notification-reminders";
-import { checkWalletMembers, exportWalletCsv, getWalletRate, hashWallet, saveWalletExpense, splitPeople, validateWalletImage, walletBudgets, walletExpenses, walletSpending, writeWalletExpense } from "../services/wallet-plus";
+import { checkWalletMembers, exportWalletCsv, getWalletRate, hashWallet, saveWalletExpense, splitPeople, validateWalletReceipt, walletBudgets, walletExpenses, walletSpending, writeWalletExpense } from "../services/wallet-plus";
 
 export const walletPlusRoutes = new Hono();
 walletPlusRoutes.use("/wallet/*", requireAuth);
@@ -44,7 +44,7 @@ walletPlusRoutes.get("/wallet/expenses/:id/draft", async (c) => {
   await requireSplitParticipant(expense.group_id as string, c.get("actor"));
   return ok(c, { group_id: expense.group_id, request_id: expense.request_id, description: expense.description, total_cents: expense.total_cents,
     spent_at: expense.spent_at, split: expense.split_input, paid_by: expense.paid_by, category: expense.category ?? "Other", supersedes: expense.id,
-    receipt_id: expense.receipt_owner === c.get("actor").id ? expense.receipt_id : null, itemisation: (expense.split_input as { itemisation?: unknown }).itemisation ?? null, idempotency_key: crypto.randomUUID() });
+    receipt_id: expense.receipt_owner === c.get("actor").id ? expense.receipt_id : null, itemisation: (expense.split_input as { itemisation?: unknown }).itemisation ?? null, receipt_itemisation: (expense.split_input as { receipt_itemisation?: unknown }).receipt_itemisation ?? null, idempotency_key: crypto.randomUUID() });
 });
 walletPlusRoutes.get("/wallet/expenses/:id/history", async (c) => {
   const id = validId(c.req.param("id"));
@@ -151,16 +151,27 @@ walletPlusRoutes.post("/wallet/imports/:id/confirm", async (c) => {
 walletPlusRoutes.get("/wallet/rates/:currency", async (c) => ok(c, await getWalletRate(c.req.param("currency").toUpperCase(), c.req.query("date") ?? "")));
 walletPlusRoutes.get("/wallet/export", async (c) => ok(c, { filename: `wibez-expenses-${new Date().toISOString().slice(0, 10)}.csv`, csv: exportWalletCsv(await walletExpenses(c.get("actor"), filters(c))) }));
 
-const receiptFields = sql`id,group_id,mime_type,status,error,ocr_text AS text,ocr_lines AS lines,created_at`;
+const receiptFields = sql`id,group_id,mime_type,status,error,ocr_text AS text,ocr_lines AS lines,provider,structured,created_at`;
+// The caller already owns the receipt; only disclose an associated ledger entry they can read.
+async function withReceiptExpenses(rows: Record<string, unknown>[], actorId: string) {
+  if (!rows.length) return [];
+  const attached = await sql`SELECT DISTINCT ON(d.receipt_id) d.receipt_id,e.id FROM wallet_expense_details d JOIN expenses e ON e.id=d.expense_id WHERE d.receipt_id=ANY(${rows.map((row) => row.id as string)}::uuid[]) AND e.voided_at IS NULL AND (
+    e.paid_by=${actorId} OR EXISTS(SELECT 1 FROM expense_shares s WHERE s.expense_id=e.id AND s.user_id=${actorId})
+    OR EXISTS(SELECT 1 FROM group_members m WHERE m.group_id=e.group_id AND m.user_id=${actorId} AND m.left_at IS NULL)) ORDER BY d.receipt_id,e.created_at DESC`;
+  const ids = new Map(attached.map((row) => [row.receipt_id, row.id]));
+  return rows.map((row) => ({ ...row, attached_expense_id: ids.get(row.id) ?? null }));
+}
 walletPlusRoutes.get("/wallet/receipts", async (c) => {
   c.header("Cache-Control", "private, no-store");
-  return ok(c, await sql`SELECT ${receiptFields} FROM wallet_receipts WHERE user_id=${c.get("actor").id} ORDER BY created_at DESC LIMIT 50`);
+  const rows = await sql`SELECT ${receiptFields} FROM wallet_receipts WHERE user_id=${c.get("actor").id} ORDER BY created_at DESC LIMIT 50`;
+  return ok(c, await withReceiptExpenses(rows, c.get("actor").id));
 });
 walletPlusRoutes.post("/wallet/receipts", async (c) => {
   const actor = c.get("actor");
-  const body = await parse(c, z.object({ base64: z.string().max(7_000_000), mime_type: z.enum(["image/jpeg", "image/png"]), group_id: uuid.optional() }));
+  const body = await parse(c, z.object({ base64: z.string().max(7_000_000), mime_type: z.enum(["image/jpeg", "image/png", "application/pdf"]), group_id: uuid.optional(), cloud_processing_consent: z.boolean().optional() }));
   if (body.group_id) await requireGroupWritable(body.group_id, actor);
-  const image = validateWalletImage(body.base64, body.mime_type);
+  if (body.mime_type === "application/pdf" && body.cloud_processing_consent !== true) throw badRequest("cloud_consent_required", "PDF scanning requires consent to Google Document AI processing. You can enter the receipt manually instead.");
+  const image = validateWalletReceipt(body.base64, body.mime_type);
   const row = await sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`receipt-upload:${actor.id}`},0))`;
     const [user] = await tx`SELECT id FROM users WHERE id=${actor.id} AND deleted_at IS NULL FOR SHARE`;
@@ -170,16 +181,16 @@ walletPlusRoutes.post("/wallet/receipts", async (c) => {
     const [usage] = await tx`INSERT INTO wallet_receipt_usage(user_id,day,uploads) VALUES(${actor.id},(now() AT TIME ZONE 'Asia/Singapore')::date,1)
       ON CONFLICT(user_id,day) DO UPDATE SET uploads=wallet_receipt_usage.uploads+1 WHERE wallet_receipt_usage.uploads<20 RETURNING uploads`;
     if (!usage) throw conflict("receipt_daily_limit", "You can scan 20 receipts per Singapore day. Removing images does not reset this limit.");
-    const [saved] = await tx`INSERT INTO wallet_receipts(user_id,group_id,mime_type,image_bytes) VALUES(${actor.id},${body.group_id ?? null},${body.mime_type},${image}) RETURNING ${receiptFields}`;
+    const [saved] = await tx`INSERT INTO wallet_receipts(user_id,group_id,mime_type,image_bytes,provider,cloud_consented_at) VALUES(${actor.id},${body.group_id ?? null},${body.mime_type},${image},${body.cloud_processing_consent === true ? "google_document_ai" : "local"},${body.cloud_processing_consent === true ? new Date().toISOString() : null}) RETURNING ${receiptFields}`;
     return saved;
   });
-  return ok(c, row, 201);
+  return ok(c, { ...row, attached_expense_id: null }, 201);
 });
 walletPlusRoutes.get("/wallet/receipts/:id", async (c) => {
   const [row] = await sql`SELECT ${receiptFields} FROM wallet_receipts WHERE id=${validId(c.req.param("id"))} AND user_id=${c.get("actor").id}`;
   if (!row) throw notFound("receipt_not_found", "No such private receipt");
   c.header("Cache-Control", "private, no-store");
-  return ok(c, row);
+  return ok(c, (await withReceiptExpenses([row], c.get("actor").id))[0]);
 });
 walletPlusRoutes.get("/wallet/receipts/:id/image", async (c) => {
   const [row] = await sql`SELECT mime_type,image_bytes FROM wallet_receipts WHERE id=${validId(c.req.param("id"))} AND user_id=${c.get("actor").id}`;

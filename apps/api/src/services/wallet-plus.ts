@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import type postgres from "postgres";
-import { convertToSgd, csvCell, decimalRatio, receiptSplit, splitExpense, WalletExpenseSchema, type WalletExpenseInput, type WalletFilters, type WalletRate, type WalletBudget, type WalletExpense } from "@wibez/core";
+import { convertToSgd, csvCell, decimalRatio, receiptSplit, reconciledReceiptSplit, splitExpense, WalletExpenseSchema, type WalletExpenseInput, type WalletFilters, type WalletRate, type WalletBudget, type WalletExpense } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, conflict, forbidden, notFound } from "../http";
 import type { Actor } from "../middleware/auth";
 import { requireGroupWritable } from "./groups";
-import { toExpenseError } from "./expenses";
+import { requireExpenseWriteAccess, toExpenseError } from "./expenses";
 import { enqueueExpenseNotifications } from "./notification-reminders";
 
 export const hashWallet = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -22,9 +22,10 @@ export async function checkWalletMembers(groupId: string, actor: Actor, people: 
   const found = new Set(rows.map((row) => row.user_id));
   if (people.some((id) => !found.has(id))) throw badRequest("not_a_group_member", "Every participant and payer must be an active group member");
 }
-export async function writeWalletExpense(tx: postgres.TransactionSql, actor: Actor, input: WalletExpenseInput): Promise<{ id: string; replayed: boolean }> {
+export async function writeWalletExpense(tx: postgres.TransactionSql, actor: Actor, input: WalletExpenseInput, options: { defaultSpentAt?: boolean } = {}): Promise<{ id: string; replayed: boolean }> {
   const body = WalletExpenseSchema.parse(input);
-  const fingerprint = hashWallet(body);
+  // Omitted legacy timestamps are server defaults, not a change in a retried request.
+  const fingerprint = hashWallet(options.defaultSpentAt ? { ...body, spent_at: null } : body);
   const [currentActor] = await tx`SELECT id FROM users WHERE id=${actor.id} AND deleted_at IS NULL FOR SHARE`;
   if (!currentActor) throw forbidden("account_unavailable", "This account is unavailable");
   await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${actor.id}:${body.idempotency_key}`},0))`;
@@ -33,10 +34,8 @@ export async function writeWalletExpense(tx: postgres.TransactionSql, actor: Act
     if (existing.body_hash !== fingerprint) throw conflict("idempotency_conflict", "This draft was already saved with different details; create a new draft");
     return { id: existing.expense_id as string, replayed: true };
   }
-  // Lock membership and the group in the same transaction as the ledger write.
-  const [membership] = await tx`SELECT m.role FROM group_members m JOIN groups g ON g.id=m.group_id
-    WHERE m.group_id=${body.group_id} AND m.user_id=${actor.id} AND m.left_at IS NULL AND g.archived_at IS NULL FOR SHARE OF m,g`;
-  if (!membership) throw forbidden("not_a_member", "Only active members of a writable group can save an expense");
+  // Both legacy and wallet writes lock the same account, group and membership policy.
+  const access = await requireExpenseWriteAccess(tx, body.group_id, actor.id, !!body.supersedes);
   const payer = body.paid_by ?? actor.id;
   const people = [...new Set([...splitPeople(body.split), payer])];
   const members = await tx`SELECT m.user_id FROM group_members m JOIN users u ON u.id=m.user_id WHERE m.group_id=${body.group_id} AND m.user_id=ANY(${people}::uuid[]) AND m.left_at IS NULL AND u.deleted_at IS NULL FOR SHARE OF m,u`;
@@ -62,30 +61,33 @@ export async function writeWalletExpense(tx: postgres.TransactionSql, actor: Act
     if (!original || original.group_id !== body.group_id) throw notFound("expense_not_found", "No expense in this group to correct");
     if (original.voided_at) throw conflict("expense_already_voided", "This expense has already been corrected or removed");
     if (original.collected_by !== "member") throw forbidden("managed_expense", "Only member-paid expenses can be corrected here");
-    if (original.created_by !== actor.id && original.paid_by !== actor.id && membership.role !== "owner" && membership.role !== "admin") throw forbidden("not_your_expense", "Only its creator, payer or a group admin can correct this expense");
+    if (original.created_by !== actor.id && original.paid_by !== actor.id && !access.platformAdmin && access.role !== "owner" && access.role !== "admin") throw forbidden("not_your_expense", "Only its creator, payer or a group admin can correct this expense");
     await tx`SELECT set_config('app.expense_correction_reason',${body.correction_reason!},true)`;
     await tx`UPDATE expenses SET voided_at=now(),voided_by=${actor.id} WHERE id=${body.supersedes}`;
   }
   const [counter] = await tx`SELECT count(*)::int AS n FROM expenses WHERE group_id=${body.group_id}`;
   const allocation = splitExpense({ total_cents: body.total_cents, input: body.split, rounding_offset: Number(counter?.n ?? 0) });
   if (!allocation.ok) throw badRequest(allocation.error, allocation.detail);
-  if (body.itemisation) {
+  if (body.itemisation && body.receipt_itemisation) throw badRequest("receipt_itemisation", "Choose one itemisation format");
+  if (body.itemisation || body.receipt_itemisation) {
     if (body.foreign) throw badRequest("itemised_currency", "Itemised receipt amounts must use SGD");
-    const calculated = receiptSplit(body.itemisation.items, body.itemisation.service_basis_points, body.itemisation.gst_basis_points);
+    let calculated: ReturnType<typeof receiptSplit>;
+    try { calculated = body.receipt_itemisation ? reconciledReceiptSplit(body.receipt_itemisation) : receiptSplit(body.itemisation!.items, body.itemisation!.service_basis_points, body.itemisation!.gst_basis_points); }
+    catch (error) { throw badRequest("receipt_total_mismatch", error instanceof Error ? error.message : "Review the receipt items and assignments"); }
     const expected = splitExpense({ total_cents: calculated.total_cents, input: calculated.split });
     if (!expected.ok || calculated.total_cents !== body.total_cents || expected.shares.length !== allocation.shares.length || expected.shares.some((share) => allocation.shares.find((actual) => actual.user_id === share.user_id)?.amount_cents !== share.amount_cents)) throw badRequest("receipt_total_mismatch", "The receipt items, tax and service charge must match the reviewed shares");
   }
   const [expense] = await tx`INSERT INTO expenses(group_id,request_id,collected_by,paid_by,created_by,description,total_cents,split_mode,split_input,rounding_offset,spent_at,supersedes)
-    VALUES(${body.group_id},${body.request_id ?? null},'member',${payer},${actor.id},${body.description},${body.total_cents},${body.split.mode},${JSON.stringify({ ...body.split, ...(body.itemisation ? { itemisation: body.itemisation } : {}) })},${Number(counter?.n ?? 0)},${body.spent_at},${body.supersedes ?? null}) RETURNING id`;
+    VALUES(${body.group_id},${body.request_id ?? null},'member',${payer},${actor.id},${body.description},${body.total_cents},${body.split.mode},${JSON.stringify({ ...body.split, ...(body.itemisation ? { itemisation: body.itemisation } : {}), ...(body.receipt_itemisation ? { receipt_itemisation: body.receipt_itemisation } : {}) })},${Number(counter?.n ?? 0)},${body.spent_at},${body.supersedes ?? null}) RETURNING id`;
   for (const share of allocation.shares) await tx`INSERT INTO expense_shares(expense_id,user_id,amount_cents,input_value) VALUES(${expense!.id},${share.user_id},${share.amount_cents},${share.input_value})`;
   await tx`INSERT INTO wallet_expense_details(expense_id,category,receipt_id,currency,original_minor,rate_id,correction_reason)
     VALUES(${expense!.id},${body.category},${body.receipt_id ?? null},${body.foreign?.currency ?? null},${body.foreign?.amount_minor ?? null},${body.foreign?.rate_id ?? null},${body.correction_reason ?? null})`;
   await tx`INSERT INTO wallet_expense_keys(user_id,key,body_hash,expense_id) VALUES(${actor.id},${body.idempotency_key},${fingerprint},${expense!.id})`;
   return { id: expense!.id as string, replayed: false };
 }
-export async function saveWalletExpense(actor: Actor, body: WalletExpenseInput) {
+export async function saveWalletExpense(actor: Actor, body: WalletExpenseInput, options: { defaultSpentAt?: boolean } = {}) {
   try {
-    const result = await sql.begin((tx) => writeWalletExpense(tx, actor, body));
+    const result = await sql.begin((tx) => writeWalletExpense(tx, actor, body, options));
     if (!result.replayed) await enqueueExpenseNotifications(result.id).catch(() => console.error("Wallet expense notification could not be queued"));
     return result;
   }
@@ -93,7 +95,7 @@ export async function saveWalletExpense(actor: Actor, body: WalletExpenseInput) 
 }
 
 function walletScope(actor: Actor, filters: WalletFilters) {
-  return sql`e.voided_at IS NULL AND e.collected_by='member' AND (
+  return sql`e.voided_at IS NULL AND (
       EXISTS(SELECT 1 FROM group_members m WHERE m.group_id=e.group_id AND m.user_id=${actor.id} AND m.left_at IS NULL)
       OR es.user_id IS NOT NULL OR e.paid_by=${actor.id})
       ${filters.q ? sql`AND e.description ILIKE ${`%${Array.from(filters.q, (character) => ["%", "_", String.fromCharCode(92)].includes(character) ? String.fromCharCode(92) + character : character).join("")}%`} ESCAPE ${String.fromCharCode(92)}` : sql``}
@@ -105,7 +107,7 @@ function walletScope(actor: Actor, filters: WalletFilters) {
 /** Metadata never expands visibility beyond membership or an existing ledger relationship. */
 export async function walletExpenses(actor: Actor, filters: WalletFilters = {}): Promise<WalletExpense[]> {
   return await sql`SELECT e.id,e.group_id,e.request_id,g.name AS group_name,e.description,e.total_cents,
-      coalesce(es.amount_cents,0)::int AS your_share_cents,e.spent_at,u.display_name AS paid_by_name,
+      coalesce(es.amount_cents,0)::int AS your_share_cents,e.spent_at,e.collected_by,CASE WHEN e.collected_by='wibez' THEN 'WIBEZ' ELSE u.display_name END AS paid_by_name,
       coalesce(d.category,'Other') AS category,d.currency,d.original_minor,r.rate_date,e.supersedes,
       CASE WHEN wr.user_id=${actor.id} THEN d.receipt_id ELSE NULL END AS receipt_id
     FROM expenses e JOIN groups g ON g.id=e.group_id LEFT JOIN users u ON u.id=e.paid_by
@@ -130,10 +132,10 @@ export async function walletSpending(actor: Actor, filters: WalletFilters = {}) 
     months: row?.months as { month: string; amount_cents: number }[] ?? [] };
 }
 export async function walletBudgets(actor: Actor): Promise<WalletBudget[]> {
-  const rows = await sql`SELECT b.*,coalesce((SELECT sum(CASE WHEN b.group_id IS NULL AND b.request_id IS NULL THEN es.amount_cents ELSE e.total_cents END)
+  const rows = await sql`SELECT b.*,coalesce((SELECT sum(es.amount_cents)
     FROM expenses e LEFT JOIN expense_shares es ON es.expense_id=e.id AND es.user_id=b.user_id
     LEFT JOIN wallet_expense_details d ON d.expense_id=e.id
-    WHERE e.voided_at IS NULL AND e.collected_by='member' AND (es.user_id IS NOT NULL OR (b.group_id IS NOT NULL AND e.group_id=b.group_id))
+    WHERE e.voided_at IS NULL AND es.user_id IS NOT NULL
       AND (EXISTS(SELECT 1 FROM group_members m WHERE m.user_id=b.user_id AND m.group_id=e.group_id AND m.left_at IS NULL) OR es.user_id IS NOT NULL OR e.paid_by=b.user_id)
       AND (b.group_id IS NULL OR e.group_id=b.group_id) AND (b.request_id IS NULL OR e.request_id=b.request_id)
       AND (b.category IS NULL OR coalesce(d.category,'Other')=b.category)
@@ -193,5 +195,14 @@ export function validateWalletImage(base64: string, mime: string): Buffer {
     }
   }
   if (width < 1 || height < 1 || width > 8192 || height > 8192 || width * height > 20_000_000) throw badRequest("invalid_receipt", "Use a PNG or JPEG up to 20 megapixels and 8192 pixels per side");
+  return bytes;
+}
+
+/** PDF bytes stay private; the cloud parser handles decoding under provider limits. */
+export function validateWalletReceipt(base64: string, mime: string): Buffer {
+  if (mime !== "application/pdf") return validateWalletImage(base64, mime);
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(base64) || base64.length > 7_000_000) throw badRequest("invalid_receipt", "Choose a PDF smaller than 5 MB");
+  const bytes = Buffer.from(base64, "base64");
+  if (bytes.length < 24 || bytes.length > 5_242_880 || bytes.toString("ascii", 0, 5) !== "%PDF-" || !bytes.subarray(-2048).includes(Buffer.from("%%EOF"))) throw badRequest("invalid_receipt", "Choose a valid PDF smaller than 5 MB");
   return bytes;
 }

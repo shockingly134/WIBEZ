@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -28,6 +29,9 @@ export default function MoneyScreen() {
   const sheet = useApi(() => api.money.balances(id!), [id]);
   const expenses = useApi(() => api.money.expenses(id!), [id]);
   const settlements = useApi(() => api.money.settlements(id!), [id]);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const act = async (work: () => Promise<unknown>) => { if (saving) return; setSaving(true); setActionError(null); try { await work(); await Promise.all([sheet.reload(), settlements.reload()]); } catch (e) { setActionError(e instanceof Error ? e.message : "Could not update payment"); } finally { setSaving(false); } };
   const me = useApi(() => api.me(), []);
 
   if (sheet.loading && !sheet.data) return <Screen><ListSkeleton rows={4} /></Screen>;
@@ -53,6 +57,7 @@ export default function MoneyScreen() {
   return (
     <Screen>
       <ScrollView contentContainerStyle={styles.content}>
+        {actionError && <ErrorNotice message={actionError} />}
         <View style={styles.hero}>
           <Text style={styles.heroLabel}>
             {square ? "You're all square" : owed ? "You're owed" : "You owe"}
@@ -81,20 +86,15 @@ export default function MoneyScreen() {
                   <Text style={styles.claimText}>Confirm only if you received this currency and amount.</Text>
                 </>}
                 <View style={styles.claimRow}>
-                  <Button label="Got it" onPress={async () => {
-                    await api.money.confirmSettlement(s.id);
-                    await Promise.all([sheet.reload(), settlements.reload()]);
-                  }} />
-                  <Button label="Never arrived" variant="secondary" onPress={async () => {
-                    await api.money.disputeSettlement(s.id);
-                    await Promise.all([sheet.reload(), settlements.reload()]);
-                  }} />
+                  <Button label="Received" disabled={saving} onPress={() => void act(() => api.money.confirmSettlement(s.id))} />
+                  <Button label="Not received" variant="secondary" disabled={saving} onPress={() => void act(() => api.money.disputeSettlement(s.id))} />
                 </View>
               </Card>
             ))}
           </>
         )}
 
+        {(settlements.data ?? []).filter(s => s.from_user_id === myId && s.status === "claimed").map(s => <Card key={s.id} style={styles.claim}><Text style={styles.claimText}>{money(s.amount_cents)} sent to {nameOf(s.to_user_id)}</Text><Text style={styles.rowSub}>Awaiting confirmation · {s.reference}</Text><Text style={styles.rowSub}>Already recorded. Do not send this amount again.</Text></Card>)}
         {yours.length > 0 && (
           <>
             <SectionLabel>{d.simplified ? "Settle up (simplified)" : "Settle up"}</SectionLabel>
@@ -153,7 +153,7 @@ export default function MoneyScreen() {
                   <Text style={styles.rowName}>{e.description}</Text>
                   <Text style={styles.rowSub}>
                     {e.collected_by === "wibez"
-                      ? "Everyone paid WIBEZ directly"
+                      ? "Collected by WIBEZ · see payment status"
                       : `${e.paid_by_name ?? "Someone"} paid · ${e.participant_count} people`}
                     {" · "}{relative(e.spent_at)}
                   </Text>
