@@ -14,7 +14,7 @@ import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 import { Lottie } from "@/components/lottie";
 import { bookedAnimation, queuedAnimation } from "@/animations";
 
-type Vote = { user_id: string; vote: string; display_name: string; avatar_url?: string | null };
+type Vote = { user_id: string; vote: string; window_prefs?: number[]; display_name: string; avatar_url?: string | null };
 type Quote = {
   venue_total_cents: number; platform_fee_cents: number;
   total_cents: number; per_head_cents: number; expires_at: string; status: string;
@@ -58,8 +58,10 @@ export default function RequestScreen() {
 
   async function cast(vote: "in" | "out" | "maybe") {
     try {
-      // Send the version on screen so a vote on a superseded plan is refused.
-      await api.vote(id!, vote, [], r.version);
+      // Send the version on screen so a vote on a superseded plan is refused,
+      // and the member's saved times, which a vote would otherwise replace.
+      const mine = votes.find((v) => v.user_id === me.data?.id);
+      await api.vote(id!, vote, mine?.window_prefs ?? [], r.version);
       await reload();
     } catch (e) {
       // The plan changed under the voter: show the new one before they vote again.
