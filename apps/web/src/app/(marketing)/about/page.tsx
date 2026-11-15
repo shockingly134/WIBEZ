@@ -7,7 +7,7 @@ import { SiteHeader } from "@/components/marketing/site-header";
 export const metadata: Metadata = pageMeta({
   title: "About WIBEZ: group chat and planning for friends in Singapore",
   description:
-    "What WIBEZ is for, who it is for, and four working principles that are true of the product today.",
+    "What WIBEZ is for, who it is for, and four working principles we build to.",
   path: "/about",
 });
 
@@ -25,8 +25,8 @@ const PRINCIPLES = [
     link: "What works today",
   },
   {
-    title: "Numbers come from the database, never from a language model.",
-    body: "Amounts and counts are computed from stored data. A language model is not asked to produce them.",
+    title: "Money figures come from the database.",
+    body: "Balances, splits and settle-up amounts are computed from stored data. The rule we build to: a language model writes words, not numbers.",
     href: null,
     link: null,
   },

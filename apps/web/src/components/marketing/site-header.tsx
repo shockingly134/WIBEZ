@@ -13,6 +13,17 @@ export function SiteHeader({ home = false }: { home?: boolean }) {
       <div className="wz-wrap">
         <div className="wz-header-row">
           <Brand priority />
+          {/* The action sits second in the DOM so Tab order matches the visual order
+              (brand, action, then the nav row). */}
+          {home ? (
+            <a className="wz-btn" href="#demo">
+              Try the demo
+            </a>
+          ) : (
+            <a className="wz-btn" href="#waitlist">
+              Waitlist
+            </a>
+          )}
           <nav className="wz-nav" aria-label="Main">
             {home
               ? SECTIONS.map((s) => (
@@ -26,15 +37,6 @@ export function SiteHeader({ home = false }: { home?: boolean }) {
             </Link>
             <Link href="/about">About</Link>
           </nav>
-          {home ? (
-            <a className="wz-btn" href="#demo">
-              Try the demo
-            </a>
-          ) : (
-            <a className="wz-btn" href="#waitlist">
-              Waitlist
-            </a>
-          )}
           <p className="wz-header-tag wz-mono">Invite-only beta · Singapore</p>
         </div>
       </div>

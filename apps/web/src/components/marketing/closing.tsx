@@ -40,6 +40,7 @@ export function SiteFooter() {
         <div className="wz-footer-row">
           <Brand />
           <span>Singapore</span>
+          <span className="wz-footer-tag wz-mono">Invite-only beta · Singapore</span>
           <nav className="wz-footer-nav" aria-label="Footer">
             <Link href="/how-it-works">How it works</Link>
             <Link href="/about">About</Link>

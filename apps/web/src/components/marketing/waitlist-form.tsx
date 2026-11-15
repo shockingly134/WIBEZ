@@ -30,6 +30,10 @@ export function WaitlistForm({ apiUrl }: { apiUrl: string }) {
   // submit would put the address in the URL. The button stays disabled until then.
   const [ready, setReady] = useState(false);
   useEffect(() => setReady(true), []);
+  const doneRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (status === "success") doneRef.current?.focus();
+  }, [status]);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -157,6 +161,8 @@ export function WaitlistForm({ apiUrl }: { apiUrl: string }) {
       </form>
       )}
       <p
+        ref={doneRef}
+        tabIndex={status === "success" ? -1 : undefined}
         id={statusId}
         className={status === "success" ? "wz-wl-done" : problem ? "wz-wl-err" : "wz-sr"}
         role="status"
