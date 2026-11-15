@@ -4,7 +4,7 @@ import { REQUEST_STATUS_COPY } from "./format";
 import {
   STALE_PLAN_NOTICE, VOTABLE_STATUSES, canChangeTimes, cardsReducer, choiceOf, computeTally,
   displayChoice, displayVotes, initialCardsState, isVotable, mergePlanCards, optionCounts,
-  prefsIntent, settledWindow, statusCopy, statusTone, tallySentence, tallyText, togglePref,
+  prefsIntent, settledWindow, statusCopy, windowLabel, statusTone, tallySentence, tallyText, togglePref,
   voteIntent, votingClosedReason, withChoice, type CardsState, type Me,
 } from "./plan-card";
 
@@ -29,7 +29,7 @@ function plan(id: string, overrides: Partial<PlanCard> = {}): PlanCard {
     priority_score: 0, status: "voting", admin_id: null, decline_reason: null, held_reason: null,
     created_at: "2026-11-01T02:00:00.000Z", queued_at: null, first_touched_at: null, resolved_at: null,
     updated_at: "2026-11-01T02:00:00.000Z", organiser_id: ME.id, version: 1, client_intent_id: null,
-    selected_window_index: 0, votes: [], ...overrides,
+    selected_window_index: 0, organiser_name: "Mei", votes: [], ...overrides,
   };
 }
 
@@ -80,6 +80,18 @@ describe("status copy", () => {
     expect(statusTone("quoted")).toBe("warn");
     expect(statusTone("declined")).toBe("bad");
     expect(statusTone("voting")).toBe("neutral");
+  });
+});
+
+describe("time labels", () => {
+  it("shows Singapore time and drops the repeated date for a same-day option", () => {
+    // 11:00Z is 7 pm in Singapore; 13:00Z is 9 pm.
+    const label = windowLabel({ start: "2026-12-05T11:00:00.000Z", end: "2026-12-05T13:00:00.000Z" });
+    expect(label).toMatch(/^Sat.*5 Dec.*7:00\s?pm – 9:00\s?pm$/i);
+  });
+  it("repeats the date when the option runs past midnight in Singapore", () => {
+    const label = windowLabel({ start: "2026-12-05T14:00:00.000Z", end: "2026-12-05T17:00:00.000Z" });
+    expect(label).toMatch(/Sat.*5 Dec.* – Sun.*6 Dec/);
   });
 });
 
@@ -229,6 +241,14 @@ describe("cards reducer", () => {
     s = cardsReducer(s, { type: "submit", planId: "a", choice: { vote: "in", prefs: [] } });
     expect(s.plans.b!.pending).toBeNull();
     expect(voteIntent(s.plans.b!, ME, "in")).toEqual({ vote: "in", prefs: [] });
+  });
+
+  it("forgets everything on reset, so another account never sees this one's votes", () => {
+    let s = loaded([plan("a")]);
+    s = cardsReducer(s, { type: "submit", planId: "a", choice: { vote: "in", prefs: [] } });
+    const other = { ...ME, id: ANA };
+    s = cardsReducer(s, { type: "reset", me: other });
+    expect(s).toEqual(initialCardsState(other));
   });
 
   it("drops plans the server no longer returns and records the order", () => {

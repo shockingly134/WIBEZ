@@ -1,5 +1,5 @@
 import type { GroupPlanCards, PlanCard, PlanCardVote, RequestStatus, Vote } from "@wibez/core";
-import { REQUEST_STATUS_COPY } from "./format";
+import { REQUEST_STATUS_COPY, sgTime } from "./format";
 
 /**
  * Pure logic behind the chat's plan cards: who said what, what the card should
@@ -31,6 +31,18 @@ export function settledWindow(plan: Pick<PlanCard, "status" | "selected_window_i
   if (!SETTLED_STATUSES.has(plan.status)) return null;
   const index = plan.selected_window_index ?? 0;
   return index < plan.preferred_windows.length ? index : null;
+}
+
+/**
+ * A time option in Singapore time: "Sat, 6 Dec, 7:00 pm – 9:00 pm", with the
+ * date repeated only when the option runs past midnight.
+ */
+export function windowLabel(w: { start: string; end: string }): string {
+  const day = (iso: string) => sgTime(iso, { hour: undefined, minute: undefined, weekday: "short" });
+  const end = day(w.start) === day(w.end)
+    ? sgTime(w.end, { day: undefined, month: undefined })
+    : sgTime(w.end, { weekday: "short" });
+  return `${sgTime(w.start, { weekday: "short" })} – ${end}`;
 }
 
 /** The status pill. Reuses the app's member-facing copy; unknown statuses show as-is. */
@@ -189,7 +201,9 @@ export type CardsAction =
   | { type: "failed"; planId: string; notice: string }
   | { type: "stale"; planId: string; plan: PlanCard | null }
   | { type: "draftPrefs"; planId: string; prefs: number[] }
-  | { type: "dismiss"; planId: string };
+  | { type: "dismiss"; planId: string }
+  /** A different group or signed-in member: nothing from before may show. */
+  | { type: "reset"; me: Me };
 
 export const initialCardsState = (me: Me): CardsState =>
   ({ me, memberCount: 0, order: [], plans: {}, writeSeq: 0, loaded: false });
@@ -245,6 +259,8 @@ export function cardsReducer(state: CardsState, action: CardsAction): CardsState
       return update(state, action.planId, (e) => ({ ...e, draftPrefs: action.prefs, notice: null }));
     case "dismiss":
       return update(state, action.planId, (e) => ({ ...e, notice: null }));
+    case "reset":
+      return initialCardsState(action.me);
   }
 }
 
