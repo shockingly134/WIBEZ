@@ -188,11 +188,79 @@ describe("reading and cancelling", () => {
     expect((await get(stranger, `/requests/${req.id}`)).status).toBe(403);
   });
 
-  it("lets a member cancel", async () => {
+  it("refuses an ordinary member cancelling someone else's plan", async () => {
     const req = await newRequest();
     const r = await post(m2, `/requests/${req.id}/cancel`);
+    expect(r.status).toBe(403);
+    expect(r.body.error.code).toBe("plan_organiser_required");
+    expect((await get(owner, `/requests/${req.id}`)).body.data.status).toBe("draft");
+  });
+
+  it("lets the organiser cancel", async () => {
+    const mine = await post(m2, `/groups/${groupId}/requests`, {
+      activity_type: "badminton", title: "M2 plan", preferred_windows: window(7), headcount_requested: 4,
+    });
+    const r = await post(m2, `/requests/${mine.body.data.id}/cancel`);
     expect(r.body.data.status).toBe("cancelled");
     expect(r.body.data.resolved_at).not.toBeNull();
+  });
+
+  it("lets the group owner cancel a plan they do not organise", async () => {
+    const mine = await post(m2, `/groups/${groupId}/requests`, {
+      activity_type: "badminton", title: "M2 plan", preferred_windows: window(7), headcount_requested: 4,
+    });
+    const r = await post(owner, `/requests/${mine.body.data.id}/cancel`);
+    expect(r.body.data.status).toBe("cancelled");
+  });
+
+  it("lets a group admin cancel a plan they do not organise, but not a plain member", async () => {
+    await sql`UPDATE group_members SET role = 'admin' WHERE group_id = ${groupId} AND user_id = ${m3}`;
+    try {
+      const req = await newRequest();
+      expect((await post(m4, `/requests/${req.id}/cancel`)).status).toBe(403);
+      const r = await post(m3, `/requests/${req.id}/cancel`);
+      expect(r.body.data.status).toBe("cancelled");
+    } finally {
+      await sql`UPDATE group_members SET role = 'member' WHERE group_id = ${groupId} AND user_id = ${m3}`;
+    }
+  });
+
+  describe("accepting a quote", () => {
+    async function quotedPlan() {
+      const mine = await post(m2, `/groups/${groupId}/requests`, {
+        activity_type: "badminton", title: "Quoted plan", preferred_windows: window(7),
+        headcount_requested: 3, budget_per_head_cents: 1500,
+      });
+      const id = mine.body.data.id as string;
+      for (const u of [owner, m2, m3]) expect((await put(u, `/requests/${id}/vote`, { vote: "in" })).status).toBe(200);
+      expect((await post(m2, `/requests/${id}/decide`)).status).toBe(200);
+      await post(admin, `/admin/requests/${id}/transition`, { to: "under_review" });
+      await post(admin, `/admin/requests/${id}/quote`, {
+        line_items: [{ label: "Court", qty: 1, unit_cents: 4200 }],
+        chosen_window: { start: daysFromNow(7), end: daysFromNow(7.1) },
+      });
+      return id;
+    }
+
+    it("refuses an ordinary member and lets the organiser accept, idempotently", async () => {
+      const id = await quotedPlan();
+      const denied = await post(m4, `/requests/${id}/accept-quote`);
+      expect(denied.status).toBe(403);
+      expect(denied.body.error.code).toBe("plan_organiser_required");
+      expect((await get(owner, `/requests/${id}`)).body.data.status).toBe("quoted");
+
+      const ok = await post(m2, `/requests/${id}/accept-quote`);
+      expect(ok.status).toBe(200);
+      expect(ok.body.data.status).toBe("accepted");
+      const again = await post(m2, `/requests/${id}/accept-quote`);
+      expect(again.status).toBe(200);
+      expect(again.body.data.status).toBe("accepted");
+    });
+
+    it("lets the group owner accept a quote on a plan they do not organise", async () => {
+      const id = await quotedPlan();
+      expect((await post(owner, `/requests/${id}/accept-quote`)).body.data.status).toBe("accepted");
+    });
   });
 
   it("refuses to cancel twice", async () => {
