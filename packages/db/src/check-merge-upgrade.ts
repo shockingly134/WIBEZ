@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import postgres from "postgres";
 import { requireRootEnv } from "@wibez/core/node";
@@ -11,6 +12,9 @@ requireRootEnv("DATABASE_URL");
 const base = new URL(process.env.DATABASE_URL!);
 if (!["localhost", "127.0.0.1", "[::1]"].includes(base.hostname)) throw Error("Upgrade checks require local Postgres");
 const directory = resolve(__dirname, "../migrations");
+// Every entry in the current journal, so a new migration does not need this
+// file edited to keep passing.
+const expected = (JSON.parse(readFileSync(resolve(directory, "meta/_journal.json"), "utf8")).entries as unknown[]).length;
 const show = (ref: string, path: string) => execFileSync("git", ["show", `${ref}:${path}`], { encoding: "utf8" });
 
 async function check() {
@@ -51,12 +55,12 @@ async function check() {
           assert.equal((await db`SELECT organiser_id FROM activity_requests WHERE id=${preservedPlan}`)[0].organiser_id, preservedOrganiser);
         }
         const first = await db`SELECT hash FROM drizzle.__drizzle_migrations`;
-        assert.equal(first.length, 30);
+        assert.equal(first.length, expected);
         await Promise.all([migrateDatabase(target.toString(), directory), migrateDatabase(target.toString(), directory)]);
-        assert.equal((await db`SELECT hash FROM drizzle.__drizzle_migrations`).length, 30);
+        assert.equal((await db`SELECT hash FROM drizzle.__drizzle_migrations`).length, expected);
         assert.equal((await db`SELECT to_regclass('public.host_runs') AS name`)[0].name, "host_runs");
         assert.equal((await db`SELECT to_regclass('public.plan_organiser_transfers') AS name`)[0].name, "plan_organiser_transfers");
-        console.log(`PASS ${ref ?? "fresh"}: 30 migrations, repeat and concurrent runs`);
+        console.log(`PASS ${ref ?? "fresh"}: ${expected} migrations, repeat and concurrent runs`);
       } finally {
         await db.end();
         await admin.unsafe(`DROP DATABASE "${name}"`);

@@ -239,7 +239,9 @@ export const groups = pgTable("groups", {
   kind:          groupKindEnum("kind").notNull().default("invite"),
   created_by:    uuid("created_by").notNull().references(() => users.id),
   neighbourhood: varchar("neighbourhood", { length: 100 }),
-  host_enabled:  boolean("host_enabled").notNull().default(true),
+  /** Off for new groups (0029): an owner or admin turns the AI host on in
+   *  group settings. Groups created before 0029 keep the value they had. */
+  host_enabled:  boolean("host_enabled").notNull().default(false),
   /** A matched group's first meet carries extra rules until it has happened. */
   first_meet_done: boolean("first_meet_done").notNull().default(false),
   /** Off by default: simplification changes who pays whom, which is the group's
@@ -267,6 +269,34 @@ export const groupMembers = pgTable("group_members", {
   pk:           primaryKey({ columns: [t.group_id, t.user_id] }),
   user_idx:     index("group_members_user_idx").on(t.user_id),
   one_owner: uniqueIndex("group_members_one_owner").on(t.group_id).where(sql`${t.role} = 'owner' AND ${t.left_at} IS NULL`),
+}));
+
+/**
+ * A member's private planning limits for one group (0027). Only the member
+ * reads or writes their own row, and only the planning solver consumes it; no
+ * route returns it to anybody else. The row dies with the membership: a
+ * trigger on group_members deletes it when `left_at` is set (leaving, removal,
+ * account deletion), and the composite foreign key cascades a hard delete.
+ * CHECK constraints and the live-member guard are in the hand-written SQL.
+ */
+export const memberPlanningConstraints = pgTable("member_planning_constraints", {
+  group_id:             uuid("group_id").notNull().references(() => groups.id, { onDelete: "cascade" }),
+  user_id:              uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  halal_required:       boolean("halal_required").notNull().default(false),
+  budget_limit_cents:   integer("budget_limit_cents"),
+  budget_comfort_cents: integer("budget_comfort_cents"),
+  has_car:              boolean("has_car").notNull().default(false),
+  /** A station code or planning-area name, never an address. */
+  home_station:         varchar("home_station", { length: 40 }),
+  travel_comfort_min:   integer("travel_comfort_min").notNull().default(30),
+  weekday_late_ok:      boolean("weekday_late_ok").notNull().default(true),
+  priority_factor:      text("priority_factor"),
+  created_at:           timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updated_at:           timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.group_id, t.user_id] }),
+  user_idx: index("member_planning_constraints_user_idx").on(t.user_id),
+  membership_fk: foreignKey({ name: "member_planning_constraints_membership_fk", columns: [t.group_id, t.user_id], foreignColumns: [groupMembers.group_id, groupMembers.user_id] }).onDelete("cascade"),
 }));
 
 /** The primary growth mechanic. Short tokens, real expiry. */
@@ -938,6 +968,33 @@ export const loginAttempts = pgTable("login_attempts", {
 }, (t) => ({
   email_idx: index("login_attempts_email_idx").on(t.email, t.created_at),
   ip_idx: index("login_attempts_ip_idx").on(t.request_ip, t.created_at),
+}));
+
+/**
+ * Marketing-site waitlist (0028). The address is stored lower-cased and once;
+ * consent_at records when the person ticked the consent box.
+ */
+export const waitlistSignups = pgTable("waitlist_signups", {
+  id:         uuid("id").primaryKey().defaultRandom(),
+  email:      varchar("email", { length: 320 }).notNull(),
+  consent_at: timestamp("consent_at", { withTimezone: true }).notNull(),
+  source:     varchar("source", { length: 40 }),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  email_key: uniqueIndex("waitlist_signups_email_key").on(t.email),
+}));
+
+/**
+ * Per-IP counter for the public waitlist form, counted the way login_attempts
+ * is for sign-in. Kept apart from waitlist_signups so an IP is never stored
+ * next to an address, and pruned past its window on every write.
+ */
+export const waitlistAttempts = pgTable("waitlist_attempts", {
+  id:         uuid("id").primaryKey().defaultRandom(),
+  request_ip: varchar("request_ip", { length: 64 }).notNull(),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  ip_idx: index("waitlist_attempts_ip_idx").on(t.request_ip, t.created_at),
 }));
 
 // Social discovery. Follows are directional; mutual follows are displayed as friends.

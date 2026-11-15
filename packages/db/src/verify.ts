@@ -35,22 +35,37 @@ const TRIGGERS: [table: string, trigger: string][] = [
   ["host_runs", "host_run_insert"],
   ["host_runs", "host_run_update"],
   ["plan_evidence", "plan_evidence_append_only"],
+  // 0027: private planning limits exist only for a current, live member, and
+  // die with the membership.
+  ["member_planning_constraints", "live_private_owner"],
+  ["member_planning_constraints", "planning_constraints_live_member"],
+  ["group_members", "group_member_departure_purges_planning"],
 ];
 
 const FUNCTIONS = [
   "transition_request", "is_active_member", "claim_host_run", "finish_host_run",
   "extend_host_run_lease", "grant_app_role",
+  "require_live_private_owner", "require_live_planning_member", "purge_departed_planning_constraints",
 ];
 
 const CONSTRAINTS = [
   "expenses_request_group_fk", "bookings_quote_request_fk", "receipts_booking_quote_fk",
   "host_runs_request_group_fk", "plan_evidence_run_group_fk", "plan_evidence_request_group_fk",
   "activity_requests_id_group_unique", "group_members_removed_has_left",
+  "member_planning_constraints_budget_limit_nonnegative",
+  "member_planning_constraints_budget_comfort_nonnegative",
+  "member_planning_constraints_comfort_within_limit",
+  "member_planning_constraints_travel_comfort_range",
+  "member_planning_constraints_priority_factor_known",
+  "member_planning_constraints_home_station_coarse",
+  "member_planning_constraints_membership_fk",
+  "waitlist_signups_email_normalised",
 ];
 
 const UNIQUE_INDEXES = [
   "group_members_one_owner", "expenses_one_revision", "dev_messages_client_nonce_key",
   "activity_requests_intent_key", "host_runs_idempotency_key", "payments_reference_key",
+  "waitlist_signups_email_key",
 ];
 
 type Result = { check: string; ok: boolean; detail?: string };
@@ -94,6 +109,17 @@ async function main() {
     record(`unique index ${name}`, row?.ok === true, row ? undefined : "missing");
   }
 
+  // 0027 states the self-only rule in RLS too. It is not load-bearing yet (see
+  // apps/api/src/db.ts), but a restore that dropped it, or a policy edited to
+  // let admins read other members' limits, should not pass unnoticed.
+  const [planningRls] = await sql`
+    SELECT c.relrowsecurity AND EXISTS (
+      SELECT 1 FROM pg_policies p WHERE p.tablename = 'member_planning_constraints'
+        AND p.policyname = 'member_planning_constraints_self_only'
+        AND p.qual NOT LIKE '%app_is_admin%' AND p.qual NOT LIKE '%app_in_group%') AS ok
+    FROM pg_class c WHERE c.relname = 'member_planning_constraints'`;
+  record("member_planning_constraints is self-only under RLS", planningRls?.ok === true, planningRls ? undefined : "missing");
+
   const [{ transitions }] = await sql`SELECT count(*)::int AS transitions FROM request_transitions`;
   record("legal-transition table populated", transitions > 0, `${transitions} rows`);
 
@@ -113,6 +139,11 @@ async function main() {
         WHERE role = 'owner' AND left_at IS NULL GROUP BY group_id HAVING count(*) > 1) x`],
     ["no run is held without a lease", sql`
       SELECT count(*)::int AS n FROM host_runs WHERE status = 'running' AND lease_expires_at IS NULL`],
+    ["no planning constraints outlive their membership", sql`
+      SELECT count(*)::int AS n FROM member_planning_constraints p
+      WHERE NOT EXISTS (SELECT 1 FROM group_members gm JOIN users u ON u.id = gm.user_id
+        WHERE gm.group_id = p.group_id AND gm.user_id = p.user_id
+          AND gm.left_at IS NULL AND u.deleted_at IS NULL)`],
   ];
   for (const [check, query] of invariants) {
     const [{ n }] = await query;
