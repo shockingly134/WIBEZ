@@ -536,10 +536,82 @@ where one member is priced out of the expensive option, `"actual"` releases
 `none` and claims lift 0. That `none` tells a member who can afford both
 options that one of the other two is priced out: the true lift is above ln 2.
 
-**Cost.** A public evaluation enumerates all T^n joint worlds, instead of
-n · T^(n−1) for "actual". It also keeps an n²-entry pairwise accumulator per
-world. `maxExactWorlds` is compared with the joint count in public mode.
-Timings are in "Calibration" below.
+After the withdrawals, a pruning pass tries to put each withdrawn content
+back, latest first, and keeps it released whenever `none` still passes. On
+the calibration rounds it never changed a result, so the greedy order is not
+what limits release rates. Letting withdrawn worlds fall through to coarser
+views, instead of straight to `none`, might release more. It is not
+implemented.
+
+**Cost.** A public evaluation enumerates all T^n joint worlds, where T is
+the number of classes per member, instead of n · T^(n−1) for "actual". It
+also adds an n² pairwise update per world. `maxExactWorlds` is compared with
+the joint count in public mode, which is smaller than the "actual" count
+whenever T < n. Measured CPU time per call (Node 22, tsc build, harsh
+generator, `increase`, exact limit removed, 21 rounds per cell, machine
+under heavy load from other work, load average 15–30):
+
+| n × m | actual: median ms (median worlds) | public: median ms (median worlds) | µs per world, actual / public |
+|---|---|---|---|
+| 3 × 3 | 1.7 (56) | 1.8 (80) | 31 / 35 |
+| 3 × 4 | 3.0 (108) | 1.8 (216) | 36 / 13 |
+| 4 × 3 | 1.5 (304) | 1.9 (320) | 5.0 / 7.7 |
+| 4 × 4 | 3.1 (660) | 2.5 (900) | 5.9 / 3.4 |
+| 5 × 3 | 2.1 (1,280) | 2.3 (1,024) | 1.2 / 1.5 |
+| 5 × 4 | 7.0 (6,372) | 10.9 (7,560) | 1.3 / 1.6 |
+| 6 × 3 | 6.5 (6,144) | 6.0 (4,096) | 0.9 / 1.1 |
+| 6 × 4 | 19.8 (18,750) | 37 (15,625) | 1.0 / 1.4 |
+| 7 × 3 | 60 (34,816) | 38 (20,480) | 1.4 / 1.3 |
+
+Small rounds are dominated by fixed overhead (pivotality, model building).
+Per world, public costs about 1.1–1.5× actual once worlds dominate. The
+slowest single public call measured was 460 ms (7 × 3). With the 60,000
+limit, 55 of 1,600 harsh calibration rounds were over the limit under
+public and 52 under actual, all with 6 members. Above the limit both modes
+release `none` with method `over_limit`, which depends only on class counts
+and so is public.
+
+### "No plan" (`insufficient_options`)
+
+When no option has a majority, every view says the same thing: "no option
+works for most of you". Under the threat model it tells each member j that,
+for every option j can attend, a majority of the *others* cannot. In a trio
+that is certain knowledge about both others whenever j can attend something.
+In larger groups it is a strong statement about the group as a whole, and
+through j's own record about specific members. It is a statement about the
+others, made to everyone at once.
+
+Measured on rounds where the solver found no plan (harsh generator, filtered
+to `insufficient_options`, default priors, `increase`; 40 rounds per cell
+except 26 exact rounds for 6 × 4). The lift is that of the statement itself,
+over every attacker record:
+
+| n × m | rounds without a plan (of generated) | median lift of "no plan" | ≤ ln 2 | ≤ ln 4 | infinite |
+|---|---|---|---|---|---|
+| 3 × 3 | 7.1% | ∞ | 0% | 0% | 85% |
+| 3 × 4 | 3.2% | ∞ | 0% | 0% | 85% |
+| 4 × 3 | 19.4% | 2.90 | 0% | 0% | 0% |
+| 4 × 4 | 11.3% | 2.94 | 0% | 0% | 0% |
+| 5 × 3 | 6.5% | 3.15 | 0% | 0% | 0% |
+| 5 × 4 | 3.2% | 3.93 | 0% | 0% | 0% |
+| 6 × 3 | 9.0% | 2.21 | 0% | 5% | 0% |
+| 6 × 4 | 5.0% | 2.21 | 0% | 0% | 0% |
+
+So the explicit statement cannot be bounded in groups of up to six on this
+generator. A lift of 2.2–3.9 means a member's odds that another member is
+priced out (or requires halal) multiply by about 9 to 50. In trios it is
+usually certainty. It was never releasable at ln 2 and almost never at ln 4.
+
+What the gate does instead, under public selection: a no-plan world is
+treated like any other. Its content fails, so it is released as `none`, and
+`none` is checked and bounded (it pools no-plan worlds with worlds whose plan
+could not be shown). That is honest only if the group-facing copy for `none`
+is true in both cases. It must not say "nothing works". Something like "We
+can't share a plan for this round yet. Adding another option, such as a
+cheaper halal-ok one, could help" is true whether or not a plan exists. The
+structural fix is the anchor option below: with a cheap halal-ok option on
+the table, `insufficient_options` did not occur at all in the calibration
+rounds. Both behaviours are tested in `gate-public.test.ts` ("no plan").
 
 ### What the defaults do, and what is uncalibrated
 

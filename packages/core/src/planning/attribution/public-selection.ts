@@ -271,6 +271,21 @@ export function selectPublic(
     noneGroup = [...noneGroup, ...releasedGroups.get(evalKey(c.view, c.key))!];
     none = evaluateContent(model, noneGroup, "none", "", ap, ledger);
   }
+  // Pruning pass: the greedy order can withdraw a content that a later
+  // withdrawal made unnecessary. Try to put each one back, latest first, and
+  // keep it released whenever `none` still passes without it.
+  for (let k = withdrawn.length - 1; k >= 0; k -= 1) {
+    const c = withdrawn[k]!;
+    const back = new Set(releasedGroups.get(evalKey(c.view, c.key))!);
+    const without = noneGroup.filter((o) => !back.has(o));
+    // With no world left in `none`, `none` is never released and needs no check.
+    const trial = without.length === 0 ? none : evaluateContent(model, without, "none", "", ap, ledger);
+    if (without.length > 0 && !passes(trial)) continue;
+    withdrawn.splice(k, 1);
+    released.push(c);
+    noneGroup = without;
+    none = trial;
+  }
   if (noneGroup.length === outcomes.length) {
     // Nothing is released in any world: the posterior is the prior exactly,
     // whatever float noise the summation left.

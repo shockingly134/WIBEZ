@@ -216,6 +216,62 @@ describe("the same test has teeth: actual view selection fails it", () => {
   });
 });
 
+describe("no plan (insufficient_options)", () => {
+  /** m1 and m2 are priced out of both options, so no option has a majority. */
+  function noPlanTrio(): PlanRoundInput {
+    const members = ["m0", "m1", "m2"].map((id) => ({
+      id,
+      constraints: {
+        halalRequired: false,
+        budgetLimitCents: id === "m0" ? null : 1000,
+        budgetComfortCents: null,
+        travelComfortMin: 30,
+        weekdayLateOk: true,
+        priorityFactor: null,
+      },
+      debt: 0,
+      consecutiveExclusions: 0,
+    }));
+    const options = [
+      { id: "a", pricePerHeadCents: 5000, halalOk: true, endsLateOnWeekday: false },
+      { id: "b", pricePerHeadCents: 4000, halalOk: true, endsLateOnWeekday: false },
+    ];
+    return {
+      members,
+      options,
+      votes: { a: { m0: "in", m1: "in" }, b: { m2: "in" } },
+      travelMin: { a: { m0: 0, m1: 0, m2: 0 }, b: { m0: 0, m1: 0, m2: 0 } },
+    };
+  }
+
+  it("saying 'no option works' in a trio tells the unconstrained member both others are priced out", () => {
+    const input = noPlanTrio();
+    const d = decidePlan(input);
+    expect(d.mode).toBe("insufficient_options");
+    const priors = defaultRoundPriors(input);
+    for (const attribution of [ACTUAL_INC, PUBLIC_INC]) {
+      const g = chooseRelease(input, d, priors, EMPTY_LEDGER, { attribution });
+      // Every view of "no plan" is the same statement, and it is certain for m0.
+      expect(g.privateDiagnostics.evaluations[0]!.maxLift).toBe(Number.POSITIVE_INFINITY);
+      expect(g.release.view).toBe("none");
+    }
+  });
+
+  it("under public selection, a no-plan round releases `none`, and that `none` is bounded and honest", () => {
+    const input = noPlanTrio();
+    const d = decidePlan(input);
+    const priors = defaultRoundPriors(input);
+    const g = chooseRelease(input, d, priors, EMPTY_LEDGER, { attribution: PUBLIC_INC });
+    expect(g.release.payload).toEqual({ view: "none" });
+    expect(g.release.maxLift).toBeLessThanOrEqual(PUBLIC_INC.liftMax);
+    // `none` is the same payload whether or not a plan exists, so the copy shown for it
+    // must not say "no option works": it must be true in both cases.
+    const s = soundnessGap(input, priors, PUBLIC_INC);
+    expect(s.gap).toBeLessThan(1e-9);
+    expect(s.trueMaxLift).toBeLessThanOrEqual(PUBLIC_INC.liftMax + 1e-9);
+  });
+});
+
 describe("public view selection: structure", () => {
   const ROUNDS = 80;
   const each = (seed: number, check: (input: PlanRoundInput, priors: RoundPriors) => void) => {
