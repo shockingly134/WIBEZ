@@ -9,6 +9,8 @@ const nonceIds:string[]=[];
 beforeAll(async()=>{
   owner=await makeUser();friend=await makeUser();stranger=await makeUser();
   const group=await post(owner,"/groups",{name:"Assistant security test"});groupId=group.body.data.id;
+  // New groups start with the AI host off (0029); the owner turns it on, as in group settings.
+  expect((await patch(owner,`/groups/${groupId}`,{host_enabled:true})).body.data.host_enabled).toBe(true);
   await sql`INSERT INTO group_members(group_id,user_id,role) VALUES(${groupId},${friend},'member')`;
   const conversation=await post(owner,"/assistant/conversations",{});conversationId=conversation.body.data.id;
 });

@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { setCookie, deleteCookie, getCookie } from "hono/cookie";
-import { getConnInfo } from "@hono/node-server/conninfo";
+import { callerIp } from "../services/client-ip";
 import { CODE_SENT_MESSAGE, CODE_TTL_MINUTES, LOCAL_ADMIN_UID, PasswordSchema, RegisterUserSchema,
   looksLikeCode, looksLikeEmail, normaliseEmail } from "@wibez/core";
 import { sql } from "../db";
@@ -19,14 +19,6 @@ export const SESSION_COOKIE = "wibez_session";
 function setSessionCookie(c: Parameters<typeof setCookie>[0], token: string, expires: Date) {
   setCookie(c, SESSION_COOKIE, token, { httpOnly: true, secure: isProduction(),
     sameSite: "Lax", path: "/", expires });
-}
-// Only trust forwarding headers behind an explicitly configured trusted proxy.
-function callerIp(c: Parameters<typeof getConnInfo>[0]): string | null {
-  if (process.env.TRUST_PROXY === "true") {
-    const forwarded = c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
-    if (forwarded) return forwarded.slice(0, 45);
-  }
-  try { return getConnInfo(c).remote.address?.slice(0, 45) ?? null; } catch { return null; }
 }
 const CodeRequest = z.object({ email: z.string().min(3).max(320),
   purpose: z.enum(["registration", "recovery"]).default("registration") });

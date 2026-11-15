@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { text } from "@wibez/core";
+import { BUDGET_COMFORT_ABOVE_LIMIT, PlanningConstraintsInputSchema, text } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, conflict, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
@@ -8,6 +8,9 @@ import {
   DEFAULT_INVITE_MAX_USES, DEFAULT_INVITE_TTL_DAYS,
   inviteToken, membershipOf, requireGroupAdmin, requireMember, requireGroupWritable,
 } from "../services/groups";
+import {
+  deleteOwnPlanningConstraints, readOwnPlanningConstraints, upsertOwnPlanningConstraints,
+} from "../services/planning-constraints";
 
 export const groupRoutes = new Hono();
 groupRoutes.use("*", requireAuth);
@@ -203,6 +206,42 @@ groupRoutes.patch("/:id/members/me", async (c) => {
     WHERE group_id = ${id}::uuid AND user_id = ${actor.id}::uuid
     RETURNING user_id, role, notifications_muted`;
   return ok(c, row);
+});
+
+// ── private planning limits ─────────────────────────────────────────────────
+//
+// Only `/me`. There is deliberately no route that returns another member's
+// limits, to anybody: not fellow members, not the group owner, not a platform
+// admin. Platform admins are not implicitly members (requireMember), so the
+// console cannot reach these either.
+
+groupRoutes.get("/:id/planning-constraints/me", async (c) => {
+  const actor = c.get("actor");
+  const id = c.req.param("id");
+  await requireMember(id, actor);
+  return ok(c, await readOwnPlanningConstraints(id, actor.id));
+});
+
+groupRoutes.put("/:id/planning-constraints/me", async (c) => {
+  const actor = c.get("actor");
+  const id = c.req.param("id");
+  await requireGroupWritable(id, actor);
+  const parsed = PlanningConstraintsInputSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) {
+    const comfort = parsed.error.issues.find(
+      (i) => i.code === "custom" && (i as { params?: { code?: string } }).params?.code === BUDGET_COMFORT_ABOVE_LIMIT);
+    if (comfort) throw badRequest(BUDGET_COMFORT_ABOVE_LIMIT, comfort.message);
+    throw badRequest("invalid_body", parsed.error.issues.map((i) => i.message).join("; "));
+  }
+  return ok(c, await upsertOwnPlanningConstraints(id, actor.id, parsed.data));
+});
+
+/** Allowed in an archived group too: removing your own data is always possible. */
+groupRoutes.delete("/:id/planning-constraints/me", async (c) => {
+  const actor = c.get("actor");
+  const id = c.req.param("id");
+  await requireMember(id, actor);
+  return ok(c, { deleted: await deleteOwnPlanningConstraints(id, actor.id) });
 });
 
 // ── invites ─────────────────────────────────────────────────────────────────
