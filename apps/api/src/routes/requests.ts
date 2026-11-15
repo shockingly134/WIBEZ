@@ -53,6 +53,19 @@ async function requireOrganiser(request: Record<string, unknown>, actor: { id: s
     throw forbidden("plan_organiser_required", "Only this plan's organiser can change or finalise it");
 }
 
+/**
+ * Cancelling a plan or accepting its quote commits the whole group, so it is
+ * limited to the plan's organiser and the group's owner or admins. The database
+ * function transition_request() still accepts any member for these transitions;
+ * the API is deliberately stricter than Postgres here.
+ */
+async function requireOrganiserOrGroupAdmin(request: Record<string, unknown>, actor: { id: string; role: string }) {
+  const role = await requireMember(request.group_id as string, actor as Parameters<typeof requireMember>[1]);
+  if (role === "owner" || role === "admin") return;
+  if ((request.organiser_id ?? request.created_by) !== actor.id)
+    throw forbidden("plan_organiser_required", "Only this plan's organiser or a group owner or admin can do that");
+}
+
 /** Statuses where the group can still change its mind about who is coming. */
 const VOTABLE = new Set(["draft", "voting", "queued", "info_needed"]);
 
@@ -546,7 +559,7 @@ requestRoutes.post("/requests/:id/rebook", async (c) => {
 requestRoutes.post("/requests/:id/cancel", async (c) => {
   const actor = c.get("actor");
   const req = await loadRequest(c.req.param("id"));
-  await requireMember(req.group_id as string, actor);
+  await requireOrganiserOrGroupAdmin(req, actor);
   const row = await transitionRequest(req.id as string, "cancelled", { actorId: actor.id });
   return ok(c, row);
 });
@@ -555,7 +568,7 @@ requestRoutes.post("/requests/:id/cancel", async (c) => {
 requestRoutes.post("/requests/:id/accept-quote", async (c) => {
   const actor = c.get("actor");
   const req = await loadRequest(c.req.param("id"));
-  await requireMember(req.group_id as string, actor);
+  await requireOrganiserOrGroupAdmin(req, actor);
 
   const row = await sql.begin(async (tx) => {
     const [locked] = await tx`SELECT * FROM activity_requests WHERE id = ${req.id} FOR UPDATE`;

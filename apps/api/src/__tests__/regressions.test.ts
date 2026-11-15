@@ -72,10 +72,10 @@ describe("repeated actions are idempotent", () => {
     expect(again.body.data.request.status).toBe("voting");
   });
 
-  it("two members accepting the same quote is not an error", async () => {
+  it("accepting the same quote twice is not an error for a permitted caller", async () => {
     const id = await quoted();
     await post(a, `/requests/${id}/accept-quote`);
-    const again = await post(b, `/requests/${id}/accept-quote`);
+    const again = await post(a, `/requests/${id}/accept-quote`);
     expect(again.status).toBe(200);
     expect(again.body.data.status).toBe("accepted");
   });
