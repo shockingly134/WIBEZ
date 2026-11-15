@@ -41,7 +41,7 @@ function Crossfade({ value, style }: { value: string; style: object }) {
     <View>
       <Animated.Text style={[style, { opacity: fade }]}>{value}</Animated.Text>
       {previous !== null && (
-        <Animated.Text accessible={false} importantForAccessibility="no-hide-descendants"
+        <Animated.Text aria-hidden importantForAccessibility="no-hide-descendants"
           style={[style, { position: "absolute", left: 0, top: 0, opacity: fade.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) }]}>
           {previous}
         </Animated.Text>
@@ -78,11 +78,11 @@ export const PlanCard = memo(function PlanCard({
   const plan = entry.server;
   const choice = displayChoice(entry, me);
   const votes = displayVotes(entry, me);
-  const tally = computeTally(votes, memberCount);
+  const votable = !readOnlyReason && isVotable(plan.status);
+  const tally = computeTally(votes, memberCount, { open: votable });
   const counts = optionCounts(votes, plan.preferred_windows.length);
   const settled = settledWindow(plan);
   const closedReason = readOnlyReason ?? votingClosedReason(plan.status);
-  const votable = !readOnlyReason && isVotable(plan.status);
   const timesEditable = votable && canChangeTimes(plan.status);
   const stacked = fontScale >= 1.4;
 
@@ -166,14 +166,17 @@ export const PlanCard = memo(function PlanCard({
         {CHIPS.map((c) => {
           const on = choice.vote === c.vote;
           return (
-            <Touchable key={c.vote} accessibilityRole="radio" checked={on} selected={on} haptic="medium"
-              accessibilityLabel={c.label} disabled={!votable}
-              onPress={() => onVote(plan.id, c.vote)} style={[s.chip, !stacked && s.chipFlex, on && s.chipOn]}>
-              <View style={s.chipInner}>
-                <Ionicons name={c.icon} size={16} color={on ? t.onViolet : t.text} />
-                <Text style={[s.chipText, on && { color: t.onViolet }]}>{c.label}</Text>
-              </View>
-            </Touchable>
+            // The wrapper takes the row's share: Touchable styles its inner view, not its hit area.
+            <View key={c.vote} style={!stacked && s.chipFlex}>
+              <Touchable accessibilityRole="radio" checked={on} selected={on} haptic="medium"
+                accessibilityLabel={c.label} disabled={!votable}
+                onPress={() => onVote(plan.id, c.vote)} style={[s.chip, on && s.chipOn]}>
+                <View style={s.chipInner}>
+                  <Ionicons name={c.icon} size={16} color={on ? t.onViolet : t.text} />
+                  <Text style={[s.chipText, on && { color: t.onViolet }]}>{c.label}</Text>
+                </View>
+              </Touchable>
+            </View>
           );
         })}
       </View>

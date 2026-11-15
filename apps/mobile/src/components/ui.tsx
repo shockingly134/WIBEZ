@@ -108,6 +108,10 @@ export function Touchable({
     <Pressable
       accessibilityRole={accessibilityRole} accessibilityLabel={accessibilityLabel} accessibilityHint={accessibilityHint} accessibilityState={{ disabled: !!disabled, selected, expanded, ...(checked === undefined ? {} : { checked }) }}
       accessibilityValue={accessibilityValue}
+      // react-native-web 0.20 drops accessibilityState and accessibilityValue,
+      // so the browser needs the ARIA spelling as well.
+      aria-checked={checked}
+      aria-valuetext={accessibilityValue?.text}
       disabled={disabled}
       // Browsers activate a radio or checkbox with Space as well as Enter;
       // react-native-web only maps Space for buttons.

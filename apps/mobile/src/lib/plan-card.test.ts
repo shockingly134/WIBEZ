@@ -128,6 +128,12 @@ describe("tally", () => {
     expect(tallyText(computeTally([], 4))).toBe("0 in · 4 to vote");
   });
 
+  it("stops counting who is still to vote once voting has closed", () => {
+    const t = computeTally([vote(ME.id, "in")], 5, { open: false });
+    expect(t.toVote).toBe(0);
+    expect(tallyText(t)).toBe("1 in");
+  });
+
   it("never reports a negative wait", () => {
     expect(computeTally([vote(ME.id, "in"), vote(ANA, "in")], 1).toVote).toBe(0);
   });

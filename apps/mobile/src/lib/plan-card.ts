@@ -119,13 +119,16 @@ export type Tally = {
   inPeople: { id: string; display_name: string; avatar_url: string | null }[];
 };
 
-/** Counts the group as it is now: a vote from someone who left is not counted. */
-export function computeTally(votes: readonly PlanCardVote[], memberCount: number): Tally {
+/**
+ * Counts the group as it is now: a vote from someone who left is not counted.
+ * Once voting has closed nobody is "still to vote", so `open: false` drops it.
+ */
+export function computeTally(votes: readonly PlanCardVote[], memberCount: number, { open = true } = {}): Tally {
   const current = votes.filter((v) => v.current_member);
   const count = (vote: Vote) => current.filter((v) => v.vote === vote).length;
   return {
     in: count("in"), maybe: count("maybe"), out: count("out"),
-    toVote: Math.max(0, memberCount - current.length),
+    toVote: open ? Math.max(0, memberCount - current.length) : 0,
     inPeople: current.filter((v) => v.vote === "in")
       .map((v) => ({ id: v.user_id, display_name: v.display_name, avatar_url: v.avatar_url })),
   };
