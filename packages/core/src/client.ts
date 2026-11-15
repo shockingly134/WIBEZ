@@ -8,7 +8,7 @@
 import type { SplitInput } from "./split";
 import type { Group } from "./schemas/group";
 import type { GroupMember } from "./schemas/group-member";
-import type { ActivityRequest, CreateActivityRequest, Vote } from "./schemas/activity-request";
+import type { ActivityRequest, CreateActivityRequest, GroupPlanCards, Vote } from "./schemas/activity-request";
 import type { PrivateUser, RegisterUser, UserRole } from "./schemas/user";
 import type { ChatMessage } from "./chat";
 import type { MemberPlanningConstraints, PlanningConstraintsInput } from "./schemas/planning-constraints";
@@ -281,6 +281,9 @@ export function createClient(opts: ClientOptions) {
     // ── requests ──────────────────────────────────────────────────────────
     listRequests: (groupId: string) =>
       request<ActivityRequest[]>("GET", `/groups/${groupId}/requests`),
+    /** Every plan in the group with its votes, oldest first, for the chat's plan cards. */
+    planCards: (groupId: string) =>
+      request<GroupPlanCards>("GET", `/groups/${groupId}/plan-cards`),
     createRequest: (groupId: string, body: CreateActivityRequest) =>
       request<ActivityRequest>("POST", `/groups/${groupId}/requests`, body),
     getRequest: (id: string) =>
