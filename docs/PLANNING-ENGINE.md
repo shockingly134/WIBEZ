@@ -442,6 +442,20 @@ T/n times the current cost. It is not implemented. It would also be stricter
 than the current check, which already releases rarely (below), so it needs
 calibration work before it is useful.
 
+This leak is live in most rounds, not a corner case. It was measured on trios
+only (300 seeded rounds each for 3 and 4 options; larger groups were not
+measured). For each attacker, every world consistent with the released content
+and their own record was enumerated and the gate re-run on it. Under the
+default setting ("both", ln 2), some attacker considers possible a world in
+which the gate would have chosen a different view in 81% of 3×3 rounds and 62%
+of 3×4 rounds; averaged over attackers, the probability they assign to "a
+different view would have been chosen" is 0.18 and 0.10. Under "increase",
+ln 2, it is live in 84% and 88% of rounds, with averages of 0.45 and 0.42:
+every `none` and `shortlist_set` release was live, and 96–100% of
+`chosen_only` releases. So until view selection is made a function of public
+information, the per-release lift bound describes the released content only,
+and must not be presented as a bound on everything a member can infer.
+
 ### What the defaults do, and what is uncalibrated
 
 The release rates below come from the property tests' seeded generator
