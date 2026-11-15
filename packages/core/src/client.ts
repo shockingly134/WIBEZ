@@ -11,6 +11,8 @@ import type { GroupMember } from "./schemas/group-member";
 import type { ActivityRequest, CreateActivityRequest, Vote } from "./schemas/activity-request";
 import type { PrivateUser, RegisterUser, UserRole } from "./schemas/user";
 import type { ChatMessage } from "./chat";
+import type { MemberPlanningConstraints, PlanningConstraintsInput } from "./schemas/planning-constraints";
+import type { WaitlistSignup, WaitlistSignupResult } from "./schemas/waitlist";
 import { createAssistantClient } from "./assistant";
 import { createNotificationsClient } from "./notifications";
 import { createWalletPlusClient } from "./wallet-plus";
@@ -247,6 +249,19 @@ export function createClient(opts: ClientOptions) {
     leaveGroup: (id: string) => request<{ left: true }>("DELETE", `/groups/${id}/members/me`),
     muteGroup: (id: string, muted: boolean) =>
       request<GroupMember>("PATCH", `/groups/${id}/members/me`, { notifications_muted: muted }),
+
+    // ── private planning limits: yours only, never anybody else's ─────────
+    getMyPlanningConstraints: (groupId: string) =>
+      request<MemberPlanningConstraints>("GET", `/groups/${groupId}/planning-constraints/me`),
+    /** A full replacement: omitted fields go back to their defaults. */
+    putMyPlanningConstraints: (groupId: string, body: PlanningConstraintsInput) =>
+      request<MemberPlanningConstraints>("PUT", `/groups/${groupId}/planning-constraints/me`, body),
+    deleteMyPlanningConstraints: (groupId: string) =>
+      request<{ deleted: boolean }>("DELETE", `/groups/${groupId}/planning-constraints/me`),
+
+    // ── public ────────────────────────────────────────────────────────────
+    /** Same answer whether or not the address was already listed. */
+    joinWaitlist: (body: WaitlistSignup) => request<WaitlistSignupResult>("POST", "/waitlist", body),
 
     // ── invites ───────────────────────────────────────────────────────────
     previewInvite: (token: string) => request<InvitePreview>("GET", `/invites/${token}`),
