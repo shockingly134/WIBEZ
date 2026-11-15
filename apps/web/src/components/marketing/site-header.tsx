@@ -1,19 +1,40 @@
+import Link from "next/link";
 import { Brand } from "./brand";
 
-export function SiteHeader() {
+const SECTIONS = [
+  { href: "#demo", label: "The sealed table" },
+  { href: "#how", label: "How it decides" },
+  { href: "#today", label: "What works today" },
+] as const;
+
+export function SiteHeader({ home = false }: { home?: boolean }) {
   return (
     <header className="wz-header">
       <div className="wz-wrap">
         <div className="wz-header-row">
           <Brand priority />
-          <nav className="wz-nav" aria-label="Page sections">
-            <a href="#demo">The sealed table</a>
-            <a href="#how">How it decides</a>
-            <a href="#today">What works today</a>
+          <nav className="wz-nav" aria-label="Main">
+            {home
+              ? SECTIONS.map((s) => (
+                  <a key={s.href} href={s.href}>
+                    {s.label}
+                  </a>
+                ))
+              : null}
+            <Link className={home ? "wz-nav-page" : undefined} href="/how-it-works">
+              How it works
+            </Link>
+            <Link href="/about">About</Link>
           </nav>
-          <a className="wz-btn" href="#demo">
-            Try the demo
-          </a>
+          {home ? (
+            <a className="wz-btn" href="#demo">
+              Try the demo
+            </a>
+          ) : (
+            <a className="wz-btn" href="#waitlist">
+              Waitlist
+            </a>
+          )}
           <p className="wz-header-tag wz-mono">Invite-only beta · Singapore</p>
         </div>
       </div>

@@ -1,9 +1,14 @@
 import Link from "next/link";
 import { Brand } from "./brand";
+import { apiUrl, waitlistEnabled } from "./site-config";
+import { WaitlistForm } from "./waitlist-form";
 
-export function Closing() {
+export function Closing({ quiet = false }: { quiet?: boolean }) {
   return (
-    <section className="wz-closing" aria-labelledby="closing-title">
+    <section
+      className={`wz-closing${quiet ? " wz-closing--quiet" : ""}`}
+      aria-labelledby="closing-title"
+    >
       <div className="wz-wrap">
         <div className="wz-grid">
           <div className="wz-a">
@@ -12,12 +17,15 @@ export function Closing() {
             </h2>
           </div>
           <div className="wz-b">
-            {/* Placeholder: the capture endpoint does not exist yet, so there is no form. */}
-            <div id="waitlist" className="wz-waitlist">
-              <p className="wz-kicker wz-mono">Soon</p>
-              <strong>The waitlist opens soon.</strong>
-              <p>WIBEZ is an invite-only beta in Singapore for now.</p>
-            </div>
+            {waitlistEnabled() ? (
+              <WaitlistForm apiUrl={apiUrl()} />
+            ) : (
+              <div id="waitlist" className="wz-waitlist">
+                <p className="wz-kicker wz-mono">Soon</p>
+                <strong>The waitlist opens soon.</strong>
+                <p>WIBEZ is an invite-only beta in Singapore for now.</p>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -32,7 +40,13 @@ export function SiteFooter() {
         <div className="wz-footer-row">
           <Brand />
           <span>Singapore</span>
-          <Link href="/feed">Feed</Link>
+          <nav className="wz-footer-nav" aria-label="Footer">
+            <Link href="/how-it-works">How it works</Link>
+            <Link href="/about">About</Link>
+            <Link href="/privacy">Privacy</Link>
+            <Link href="/terms">Terms</Link>
+            <Link href="/feed">Feed</Link>
+          </nav>
           <span className="wz-footer-year wz-mono">{new Date().getFullYear()}</span>
         </div>
       </div>
