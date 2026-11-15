@@ -103,4 +103,54 @@ describe("private assistant and explicit approvals",()=>{
     await processAssistantCompletion({id:job!.id,kind:job!.kind,payload:job!.payload,idempotencyKey:job!.idempotency_key,attempt:1});expect(fakeFetch).not.toHaveBeenCalled();
     const thread=await get(friend,`/assistant/conversations/${id}/messages`);expect(thread.body.data.generating).toBe(false);expect(thread.body.data.generation_error).toBeTruthy();
   });
+  describe("group context notice",()=>{
+    const reply=()=>Response.json({choices:[{message:{content:JSON.stringify({content:"Ok.",reference_ids:[],actions:[]})}}]});
+    const notices=(g:string,run?:string)=>sql`SELECT m.body,m.kind,m.author_id FROM dev_messages m JOIN threads t ON t.id=m.thread_id WHERE t.group_id=${g}::uuid AND m.meta->>'assistant_context_notice'='true' AND (${run??null}::text IS NULL OR m.meta->>'run_id'=${run??null}) ORDER BY m.created_at`;
+    async function queue(user:string,groupIds:string[]){
+      const conv=(await post(user,"/assistant/conversations",{})).body.data.id;
+      await post(user,`/assistant/conversations/${conv}/messages`,{content:"Summarise",group_ids:groupIds,client_nonce:randomUUID()});
+      const [job]=await sql`SELECT * FROM durable_jobs WHERE payload->>'user_id'=${user} AND kind='assistant.complete' ORDER BY created_at DESC LIMIT 1`;
+      return {id:job!.id as string,kind:job!.kind as string,payload:job!.payload,idempotencyKey:job!.idempotency_key as string,run:(job!.payload as {message_id:string}).message_id};
+    }
+    it("posts exactly one system notice before the provider call, and not again on retry",async()=>{
+      vi.stubEnv("NEBIUS_API_KEY","test-key");vi.stubEnv("NEBIUS_MODEL","nvidia/test-model");
+      const [u]=await sql`SELECT display_name FROM users WHERE id=${owner}`;
+      const {run,...job}=await queue(owner,[groupId]);
+      let seenAtFetch=-1;
+      const fakeFetch=vi.fn(async()=>{seenAtFetch=(await notices(groupId,run)).length;throw new Error("provider down");});vi.stubGlobal("fetch",fakeFetch);
+      await processAssistantCompletion({...job,attempt:1}).catch(()=>undefined);
+      expect(seenAtFetch).toBe(1);
+      const rows=await notices(groupId,run);expect(rows).toHaveLength(1);
+      expect(rows[0]!.kind).toBe("system");expect(rows[0]!.author_id).toBe(owner);
+      expect(rows[0]!.body).toBe(`${u!.display_name} shared recent messages from this chat with the W assistant.`);
+      await sql`UPDATE assistant_messages SET generation_status='pending',generation_error=NULL WHERE id=${run}`;
+      vi.stubGlobal("fetch",vi.fn(async()=>reply()));
+      await processAssistantCompletion({...job,attempt:2});
+      expect(await notices(groupId,run)).toHaveLength(1);
+      await sql`UPDATE group_members SET left_at=NULL WHERE group_id=${groupId} AND user_id=${friend}`;
+      await sql`DELETE FROM blocks WHERE blocker_id=${owner} AND blocked_id=${friend}`;
+      const visible=(await get(friend,`/groups/${groupId}/messages`)).body.data as {kind:string;meta:{run_id?:string}}[];
+      expect(visible.filter(m=>m.kind==="system"&&m.meta?.run_id===run)).toHaveLength(1);
+    });
+    it("posts nothing when no group chat is included, and nothing is visible to another group",async()=>{
+      vi.stubEnv("NEBIUS_API_KEY","test-key");vi.stubEnv("NEBIUS_MODEL","nvidia/test-model");
+      const other=(await post(stranger,"/groups",{name:"Elsewhere"})).body.data.id as string;
+      const before=(await notices(groupId)).length;
+      const {run,...job}=await queue(owner,[]);vi.stubGlobal("fetch",vi.fn(async()=>reply()));
+      await processAssistantCompletion({...job,attempt:1});
+      expect((await notices(groupId)).length).toBe(before);
+      expect(await notices(other)).toHaveLength(0);
+      expect((await get(stranger,`/groups/${groupId}/messages`)).status).toBe(403);
+      expect(run).toBeTruthy();
+    });
+    it("posts no notice when the group has AI turned off",async()=>{
+      vi.stubEnv("NEBIUS_API_KEY","test-key");vi.stubEnv("NEBIUS_MODEL","nvidia/test-model");
+      const off=(await post(owner,"/groups",{name:"AI off"})).body.data.id as string;
+      const {run,...job}=await queue(owner,[off]);
+      await sql`UPDATE groups SET host_enabled=false WHERE id=${off}`;
+      const fakeFetch=vi.fn();vi.stubGlobal("fetch",fakeFetch);
+      await processAssistantCompletion({...job,attempt:1});
+      expect(fakeFetch).not.toHaveBeenCalled();expect(await notices(off,run)).toHaveLength(0);
+    });
+  });
 });
