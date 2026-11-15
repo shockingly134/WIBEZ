@@ -18,6 +18,7 @@ import { REACTIONS, dayLabel, groupMessages, withinEditWindow, mergeMessages,
 } from "@wibez/core";
 import { api, onSessionChange } from "@/lib/session";
 import { chat } from "@/lib/chat";
+import { ASSISTANT_DRAFT_A11Y, ASSISTANT_DRAFT_LABEL, isAssistantDraft } from "@/lib/chat-labels";
 import { useApi } from "@/lib/use-api";
 import { Avatar, Empty, ErrorNotice, Loading, Screen } from "@/components/ui";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
@@ -158,6 +159,17 @@ function Bubble({ row, mine, onLongPress, onToggleReaction }: {
       {message.pinned_at && (
         <Ionicons name="pin" size={10}
                   color={mine ? "rgba(255,255,255,0.78)" : t.dim} />
+      )}
+      {isAssistantDraft(message) && (
+        // t.blue is the assistant accent (see assistant-design.ts); on the brand
+        // bubble it would lose contrast, so own messages use the meta white.
+        <Text
+          accessible
+          accessibilityLabel={ASSISTANT_DRAFT_A11Y}
+          style={[styles.time, { color: mine ? "rgba(255,255,255,0.78)" : t.blue, fontWeight: "600" }]}
+        >
+          {ASSISTANT_DRAFT_LABEL}
+        </Text>
       )}
       {message.edited_at && (
         <Text style={[styles.time, mine && { color: "rgba(255,255,255,0.78)" }]}>
