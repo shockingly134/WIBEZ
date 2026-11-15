@@ -104,6 +104,18 @@ export interface AttributionParams {
   readonly defaultBindingPrior: number;
   /** Default tier shape: each deeper budget tier gets this fraction of the previous tier's mass. */
   readonly tierDecay: number;
+  /**
+   * Which belief shifts count as lift. Every protected predicate is phrased
+   * as "has the constraint" (requires halal; priced out of price p).
+   * - "both": |Δ logit|; learning that someone does NOT have a constraint
+   *   counts the same as learning that they do.
+   * - "increase": max(0, Δ logit); only movement toward "has the constraint"
+   *   counts against liftMax and the ledger. Downward movement is capped
+   *   separately by decreaseLiftMax.
+   */
+  readonly liftDirection: "both" | "increase";
+  /** Under "increase", the cap on max(0, −Δ logit) from one release. Infinity = uncapped. Ignored under "both". */
+  readonly decreaseLiftMax: number;
 }
 
 export const ATTRIBUTION_PARAMS: AttributionParams = Object.freeze({
@@ -116,6 +128,10 @@ export const ATTRIBUTION_PARAMS: AttributionParams = Object.freeze({
   defaultHalalPrior: 0.15,
   defaultBindingPrior: 0.3,
   tierDecay: 0.5,
+  // Added after version 1 shipped as a library; the defaults reproduce version 1
+  // exactly, so the version is unchanged. Choosing "increase" is a product decision.
+  liftDirection: "both",
+  decreaseLiftMax: Number.POSITIVE_INFINITY,
 });
 
 /** Lower/upper compromise thresholds for a group of `n` members. */

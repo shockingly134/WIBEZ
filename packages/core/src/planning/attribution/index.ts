@@ -19,4 +19,4 @@ export {
 } from "./tiers";
 export { viewKey, viewPayload, type DecisionHeadline } from "./views";
 export { applyLedgerDelta, EMPTY_LEDGER, ledgerAllows, ledgerEntry, LEDGER_PREDICATES } from "./ledger";
-export { chooseRelease, observerPosteriors, pivotalMembers, type GateOptions } from "./gate";
+export { chooseRelease, directedLift, observerPosteriors, pivotalMembers, type GateOptions } from "./gate";

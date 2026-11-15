@@ -48,8 +48,16 @@ function validateParams(p: AttributionParams): void {
     p.leakBudget >= 0 &&
     !Number.isNaN(p.leakBudget) &&
     p.maxExactWorlds >= 0 &&
-    !Number.isNaN(p.maxExactWorlds);
-  if (!ok) throw new AttributionInputError("invalid_params", "liftMax, leakBudget and maxExactWorlds must be non-negative");
+    !Number.isNaN(p.maxExactWorlds) &&
+    (p.liftDirection === "both" || p.liftDirection === "increase") &&
+    p.decreaseLiftMax >= 0 &&
+    !Number.isNaN(p.decreaseLiftMax);
+  if (!ok) {
+    throw new AttributionInputError(
+      "invalid_params",
+      "liftMax, leakBudget, maxExactWorlds and decreaseLiftMax must be non-negative, and liftDirection must be \"both\" or \"increase\"",
+    );
+  }
 }
 
 /** The real world: every member at their real class. */
@@ -106,6 +114,8 @@ type MutableEntry = { -readonly [K in keyof LeakLedgerEntry]: LeakLedgerEntry[K]
 
 interface Aggregate {
   maxLift: number;
+  /** Largest downward shift max(0, −Δ logit); only checked under "increase". */
+  maxDecrease: number;
   witness: LiftWitness | null;
   delta: Record<MemberId, MutableEntry>;
 }
@@ -114,22 +124,39 @@ function predicateOf(model: RoundModel, p: number): ProtectedPredicate {
   return model.predicates[p]!;
 }
 
-function absorb(model: RoundModel, agg: Aggregate, attacker: number, lifts: PredicateLift[]): void {
+/**
+ * The lift that counts under the direction rule. "both": |shift|.
+ * "increase": max(0, shift), so a posterior of 1 is infinite and a posterior
+ * of 0 is 0. Predicates are all phrased as "has the constraint".
+ */
+export function directedLift(shift: number, direction: AttributionParams["liftDirection"]): number {
+  return direction === "both" ? Math.abs(shift) : Math.max(0, shift);
+}
+
+function absorb(
+  model: RoundModel,
+  agg: Aggregate,
+  attacker: number,
+  lifts: PredicateLift[],
+  direction: AttributionParams["liftDirection"],
+): void {
   for (const l of lifts) {
+    const lift = directedLift(l.shift, direction);
+    agg.maxDecrease = Math.max(agg.maxDecrease, -l.shift);
     const target = model.memberModels[l.target]!.id;
     const predicate = predicateOf(model, l.predicate);
     const entry = agg.delta[target]!;
-    if (predicate.kind === "halal") entry.halal = Math.max(entry.halal, l.lift);
-    else entry.budget = Math.max(entry.budget, l.lift);
-    if (agg.witness === null ? l.lift > 0 : l.lift > agg.maxLift) {
-      agg.maxLift = l.lift;
+    if (predicate.kind === "halal") entry.halal = Math.max(entry.halal, lift);
+    else entry.budget = Math.max(entry.budget, lift);
+    if (agg.witness === null ? lift > 0 : lift > agg.maxLift) {
+      agg.maxLift = lift;
       agg.witness = {
         attacker: model.memberModels[attacker]!.id,
         target,
         predicate,
         prior: l.prior,
         posterior: l.posterior,
-        lift: l.lift,
+        lift,
       };
     }
   }
@@ -171,29 +198,51 @@ export function chooseRelease(
   const informative = RELEASE_VIEWS.filter((v) => v !== "none");
   const aggregates = new Map<ReleaseViewName, Aggregate>();
   if (method !== "over_limit") {
-    for (const v of informative) aggregates.set(v, { maxLift: 0, witness: null, delta: zeroDelta(model) });
+    for (const v of informative) {
+      aggregates.set(v, { maxLift: 0, maxDecrease: 0, witness: null, delta: zeroDelta(model) });
+    }
   }
   if (method === "exact") {
     for (let j = 0; j < n; j += 1) {
       const e: Enumeration = enumerate(model, new Set([j]));
-      for (const v of informative) absorb(model, aggregates.get(v)!, j, viewLifts(model, e, v, actual));
+      for (const v of informative) {
+        absorb(model, aggregates.get(v)!, j, viewLifts(model, e, v, actual), ap.liftDirection);
+      }
     }
   }
 
   const evaluations: ViewEvaluation[] = RELEASE_VIEWS.map((view): ViewEvaluation => {
     if (view === "none") {
-      return { view, maxLift: 0, attainedBy: null, ledgerDelta: zeroDelta(model), passesLift: true, passesBudget: true };
+      return {
+        view,
+        maxLift: 0,
+        maxDecreaseLift: 0,
+        attainedBy: null,
+        ledgerDelta: zeroDelta(model),
+        passesLift: true,
+        passesBudget: true,
+      };
     }
     const agg = aggregates.get(view);
     if (agg === undefined) {
-      return { view, maxLift: null, attainedBy: null, ledgerDelta: null, passesLift: false, passesBudget: false };
+      return {
+        view,
+        maxLift: null,
+        maxDecreaseLift: null,
+        attainedBy: null,
+        ledgerDelta: null,
+        passesLift: false,
+        passesBudget: false,
+      };
     }
+    const decreaseOk = ap.liftDirection === "both" || agg.maxDecrease <= ap.decreaseLiftMax;
     return {
       view,
       maxLift: agg.maxLift,
+      maxDecreaseLift: agg.maxDecrease,
       attainedBy: agg.witness,
       ledgerDelta: agg.delta,
-      passesLift: agg.maxLift <= ap.liftMax,
+      passesLift: agg.maxLift <= ap.liftMax && decreaseOk,
       passesBudget: ledgerAllows(ledger, agg.delta, ap.leakBudget),
     };
   });
@@ -232,7 +281,7 @@ export function observerPosteriors(
   observer: MemberId | null,
   view: ReleaseViewName,
   params: PlanningParams = PLANNING_PARAMS,
-): { target: MemberId; predicate: ProtectedPredicate; prior: number; posterior: number; lift: number }[] {
+): { target: MemberId; predicate: ProtectedPredicate; prior: number; posterior: number; lift: number; shift: number }[] {
   const model = buildRoundModel(input, priors, params);
   const fixed = new Set<number>();
   if (observer !== null) {
@@ -247,7 +296,7 @@ export function observerPosteriors(
         ? []
         : model.predicates.map((predicate, p) => {
             const prior = mm.priorTrue[p]! / (mm.priorTrue[p]! + mm.priorFalse[p]!);
-            return { target: mm.id, predicate, prior, posterior: prior, lift: 0 };
+            return { target: mm.id, predicate, prior, posterior: prior, lift: 0, shift: 0 };
           }),
     );
   }
@@ -257,5 +306,6 @@ export function observerPosteriors(
     prior: l.prior,
     posterior: l.posterior,
     lift: l.lift,
+    shift: l.shift,
   }));
 }

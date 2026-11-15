@@ -368,16 +368,20 @@ export interface PredicateLift {
   predicate: number;
   prior: number;
   posterior: number;
+  /** |shift|: the symmetric ("both") lift. */
   lift: number;
+  /** logit(posterior) − logit(prior); +∞ at posterior 1, −∞ at posterior 0. */
+  shift: number;
 }
 
 /**
  * Posterior and lift for every non-fixed target and every predicate, given
  * that the released `view` equals its value under `actual`.
  *
- * lift = |logit(posterior) − logit(prior)|, computed as a log-odds difference;
- * a posterior of exactly 0 or 1 (from a prior strictly between) is an
- * infinite lift. A predicate with prior 0 or 1 cannot move and has lift 0.
+ * shift = logit(posterior) − logit(prior), computed as a log-odds
+ * difference; a posterior of exactly 1 (0), from a prior strictly between, is
+ * +∞ (−∞). lift = |shift|. A predicate with prior 0 or 1 cannot move and has
+ * shift 0.
  */
 export function viewLifts(
   model: RoundModel,
@@ -400,7 +404,7 @@ export function viewLifts(
       const pF = mm.priorFalse[p]!;
       const prior = pT / (pT + pF);
       if (pT === 0 || pF === 0) {
-        out.push({ target: i, predicate: p, prior, posterior: prior, lift: 0 });
+        out.push({ target: i, predicate: p, prior, posterior: prior, lift: 0, shift: 0 });
         continue;
       }
       let T = 0;
@@ -412,13 +416,14 @@ export function viewLifts(
       });
       // The real world is always consistent with the real view, so T + F > 0.
       const posterior = T / (T + F);
-      let lift: number;
-      if (T === 0 || F === 0) lift = Number.POSITIVE_INFINITY;
+      let shift: number;
+      if (T === 0) shift = Number.NEGATIVE_INFINITY;
+      else if (F === 0) shift = Number.POSITIVE_INFINITY;
       else {
-        lift = Math.abs(Math.log(T / F) - Math.log(pT / pF));
-        if (lift < LIFT_NOISE) lift = 0;
+        shift = Math.log(T / F) - Math.log(pT / pF);
+        if (Math.abs(shift) < LIFT_NOISE) shift = 0;
       }
-      out.push({ target: i, predicate: p, prior, posterior, lift });
+      out.push({ target: i, predicate: p, prior, posterior, lift: Math.abs(shift), shift });
     }
   });
   return out;

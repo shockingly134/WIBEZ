@@ -233,6 +233,45 @@ the attacker conditioning on their own record, the numbers are 1.0, 0.588 and
 0.395 for n = 2, 3, 5. Both sets are built from first principles in the
 tests. A pair with one binding constraint can release only `none`.
 
+### Lift direction
+
+Every protected predicate is phrased as "has the constraint": requires halal,
+or is priced out of price q_s. The lift above is symmetric. Learning that a
+member does *not* have a constraint counts as much as learning that they do,
+and a posterior of exactly 0 is infinite lift. So choosing an expensive option
+everyone can attend "reveals" that nobody is priced out of it, and the release
+is blocked. The harm the product cares about is one member coming to believe
+that another *has* a limit. `ATTRIBUTION_PARAMS.liftDirection` chooses which
+movement counts:
+
+- `"both"` (the default): lift = |shift|, where shift = logit(posterior) −
+  logit(prior). This is the gate described above, unchanged.
+- `"increase"`: lift = max(0, shift). A posterior of 1 is still infinite lift.
+  A posterior of 0 is lift 0. Only this upward lift is checked against
+  `liftMax`, reported as the release's `maxLift`, and charged to the ledger.
+  Downward movement is measured separately as `maxDecreaseLift` on each view
+  evaluation. It is checked against `decreaseLiftMax`, which defaults to
+  Infinity (uncapped). Under `"both"`, `decreaseLiftMax` is ignored, because
+  downward movement is already part of the lift.
+
+The defaults (`"both"`, Infinity) reproduce version 1 exactly, so
+`ATTRIBUTION_PARAMS.version` is still 1. The tests check this: explicit
+`"both"` gives results deep-equal to the default call on random rounds, and
+the version-1 tests pass unchanged. Under `"increase"`, upward inferences are
+bounded exactly as before. The "at least one is priced out" closed forms give
+the same lift, witness and ledger charge under both settings. Pairs still
+release only `none`, because the unconstrained member learns for certain
+that the other is priced out. A brute-force oracle over raw types confirms
+the directed lifts.
+
+`"increase"` lets a member learn, with certainty, that another member does
+*not* have a constraint. Through the other members, that can still point
+toward a third member. The gate measures that joint movement: the posterior
+on the third member rises, and that rise is upward lift. Whether a member
+should be able to learn "Alice can afford this" from a plan is a product
+question. A finite `decreaseLiftMax` brings back a cap on that direction
+without charging it to the ledger.
+
 ### Views
 
 Most to least informative:
@@ -250,8 +289,10 @@ Most to least informative:
 The mode word is the most revealing part of a release. `include` means every
 member can attend the chosen option, so the posterior on "priced out of that
 price" becomes exactly 0 for everyone. Whenever the prior gives any member
-positive mass on that, `full` with `include` has infinite lift. That is the
-brainstorm's banned line "this plan fits everyone" showing up as arithmetic.
+positive mass on that, `full` with `include` has infinite lift under
+`"both"`. That is the brainstorm's banned line "this plan fits everyone"
+showing up as arithmetic. Under `"increase"` that downward certainty costs
+nothing (see "Lift direction").
 The ordered shortlist also reveals which options a majority can afford.
 
 `chooseRelease(input, decision, priors, ledger?, options?)` returns the most
@@ -335,7 +376,8 @@ and `budget` as a single entry per member. Budget predicates are defined
 relative to each round's prices, which change between rounds, so a key per
 price would never accumulate. Each release charges the budget entry the
 largest lift over all of that round's price predicates, taken over every
-attacker. `applyLedgerDelta` returns the updated ledger. `chooseRelease`
+attacker. Under `"increase"` the charge is the directed lift, so downward
+movement never spends budget (tested). `applyLedgerDelta` returns the updated ledger. `chooseRelease`
 refuses a view that would take any entry above `leakBudget` = ln 4 and falls
 back to a less informative one. A view that adds nothing to an entry is never
 refused because of it. `none` adds nothing, so the ledger never exceeds the
@@ -402,19 +444,110 @@ calibration work before it is useful.
 
 ### What the defaults do, and what is uncalibrated
 
-On a random generator with frequent real constraints (half the members have
-a ceiling between 15 and 60 dollars, option prices from 10 to 70 dollars,
-halal-ok 60% of the time, 30 rounds per size), the default prior and
-thresholds released `none` in about 80% of 3- to 6-member rounds. They never
-released `full` and released `chosen_and_shortlist` once. Most other
-releases were `chosen_only` or `shortlist_set`. That says nothing yet about
-real WIBEZ groups. It does mean `liftMax`, `leakBudget`, the binding and
-halal priors and the tier shape need calibration before the gate can be
-relied on to release plans. The other levers are coarser default framings
+The release rates below come from the property tests' seeded generator
+(`genRound` in `attribution/__tests__/helpers.ts`), with n and m fixed and
+300 rounds per cell. The answer depends on that generator, and it has
+frequent real constraints:
+
+- Each member requires halal with probability 0.25 (24.2% sampled). They have
+  a ceiling with probability 0.6 (59.0% sampled), drawn uniformly from $10 to
+  $60 in $1 steps. Comfort is set half the time, at or below the ceiling.
+- Option prices are drawn uniformly from {$0, $5, …, $60}, so 7.5% of
+  options are free. An option is halal-ok with probability 0.6 (58.9%).
+- 32.3% of (member, option) pairs are gated out: 24.7% by price and 9.9% by
+  halal. 95.1% of rounds have at least one member gated out of at least one
+  option. That is the "binding" split below.
+- Votes: each (member, option) pair is voted on with probability 0.6, uniform
+  over in, maybe and out. Debt, streak and travel are random. The gate uses
+  `defaultRoundPriors` (halal 0.15, binding 0.3, decay 0.5), empty ledger,
+  exact method only.
+
+Cells are percentages of the exact rounds, binding first, then non-binding.
+The counts in brackets are binding / non-binding rounds. In 6 × 4, 88 of
+300 rounds exceeded `maxExactWorlds` and released `none` (`over_limit`).
+They are left out. No other cell had an over-limit round. The non-binding
+samples are small (3 to 32 rounds per cell).
+
+| n × m | setting | binding: full | c+s | chosen | set | none | non-binding: full | c+s | chosen | set | none |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 3 × 3 (277 / 23) | (a) both, ln 2 | 1 | 0 | 13 | 0 | 85 | 0 | 4 | 9 | 83 | 4 |
+|  | (b) increase, ln 2 | 13 | 2 | 30 | 13 | 42 | 100 | 0 | 0 | 0 | 0 |
+|  | (c) increase, ln 3 | 16 | 3 | 32 | 12 | 38 | 100 | 0 | 0 | 0 | 0 |
+|  | (d) increase, ln 4 | 22 | 4 | 34 | 12 | 29 | 100 | 0 | 0 | 0 | 0 |
+|  | (e) both, ln 4 | 1 | 2 | 24 | 3 | 70 | 0 | 4 | 13 | 78 | 4 |
+| 3 × 4 (285 / 15) | (a) both, ln 2 | 0 | 0 | 16 | 1 | 82 | 0 | 0 | 27 | 20 | 53 |
+|  | (b) increase, ln 2 | 11 | 3 | 34 | 11 | 41 | 100 | 0 | 0 | 0 | 0 |
+|  | (c) increase, ln 3 | 13 | 3 | 34 | 11 | 39 | 100 | 0 | 0 | 0 | 0 |
+|  | (d) increase, ln 4 | 15 | 4 | 39 | 11 | 32 | 100 | 0 | 0 | 0 | 0 |
+|  | (e) both, ln 4 | 0 | 0 | 24 | 4 | 73 | 0 | 0 | 33 | 27 | 40 |
+| 4 × 3 (268 / 32) | (a) both, ln 2 | 0 | 0 | 13 | 1 | 85 | 9 | 6 | 12 | 44 | 28 |
+|  | (b) increase, ln 2 | 14 | 5 | 37 | 9 | 35 | 100 | 0 | 0 | 0 | 0 |
+|  | (c) increase, ln 3 | 21 | 7 | 35 | 8 | 29 | 100 | 0 | 0 | 0 | 0 |
+|  | (d) increase, ln 4 | 27 | 10 | 32 | 7 | 25 | 100 | 0 | 0 | 0 | 0 |
+|  | (e) both, ln 4 | 1 | 3 | 25 | 3 | 68 | 9 | 9 | 16 | 62 | 3 |
+| 4 × 4 (288 / 12) | (a) both, ln 2 | 0 | 0 | 11 | 2 | 86 | 0 | 0 | 8 | 0 | 92 |
+|  | (b) increase, ln 2 | 13 | 1 | 40 | 5 | 40 | 100 | 0 | 0 | 0 | 0 |
+|  | (c) increase, ln 3 | 19 | 1 | 45 | 5 | 30 | 100 | 0 | 0 | 0 | 0 |
+|  | (d) increase, ln 4 | 24 | 2 | 45 | 2 | 26 | 100 | 0 | 0 | 0 | 0 |
+|  | (e) both, ln 4 | 0 | 0 | 26 | 8 | 65 | 0 | 0 | 17 | 17 | 67 |
+| 5 × 3 (290 / 10) | (a) both, ln 2 | 1 | 0 | 18 | 2 | 79 | 20 | 0 | 10 | 60 | 10 |
+|  | (b) increase, ln 2 | 15 | 4 | 36 | 10 | 34 | 100 | 0 | 0 | 0 | 0 |
+|  | (c) increase, ln 3 | 23 | 7 | 36 | 7 | 26 | 100 | 0 | 0 | 0 | 0 |
+|  | (d) increase, ln 4 | 32 | 8 | 35 | 5 | 19 | 100 | 0 | 0 | 0 | 0 |
+|  | (e) both, ln 4 | 6 | 4 | 27 | 31 | 32 | 20 | 0 | 20 | 60 | 0 |
+| 5 × 4 (297 / 3) | (a) both, ln 2 | 0 | 0 | 15 | 5 | 80 | 33 | 0 | 0 | 33 | 33 |
+|  | (b) increase, ln 2 | 9 | 2 | 38 | 9 | 41 | 100 | 0 | 0 | 0 | 0 |
+|  | (c) increase, ln 3 | 13 | 4 | 50 | 7 | 26 | 100 | 0 | 0 | 0 | 0 |
+|  | (d) increase, ln 4 | 19 | 5 | 52 | 6 | 18 | 100 | 0 | 0 | 0 | 0 |
+|  | (e) both, ln 4 | 1 | 1 | 29 | 16 | 53 | 33 | 0 | 0 | 67 | 0 |
+| 6 × 3 (289 / 11) | (a) both, ln 2 | 0 | 0 | 25 | 2 | 72 | 0 | 0 | 27 | 73 | 0 |
+|  | (b) increase, ln 2 | 18 | 7 | 38 | 9 | 28 | 100 | 0 | 0 | 0 | 0 |
+|  | (c) increase, ln 3 | 34 | 11 | 33 | 7 | 15 | 100 | 0 | 0 | 0 | 0 |
+|  | (d) increase, ln 4 | 45 | 13 | 27 | 4 | 10 | 100 | 0 | 0 | 0 | 0 |
+|  | (e) both, ln 4 | 5 | 13 | 34 | 27 | 21 | 0 | 18 | 36 | 45 | 0 |
+| 6 × 4 (204 / 8) | (a) both, ln 2 | 0 | 0 | 23 | 3 | 74 | 0 | 0 | 12 | 0 | 88 |
+|  | (b) increase, ln 2 | 15 | 3 | 37 | 11 | 33 | 100 | 0 | 0 | 0 | 0 |
+|  | (c) increase, ln 3 | 29 | 3 | 42 | 9 | 17 | 100 | 0 | 0 | 0 | 0 |
+|  | (d) increase, ln 4 | 38 | 4 | 36 | 10 | 12 | 100 | 0 | 0 | 0 | 0 |
+|  | (e) both, ln 4 | 1 | 4 | 38 | 21 | 35 | 0 | 0 | 25 | 25 | 50 |
+| all (2198 / 114) | (a) both, ln 2 | 0 | 0 | 17 | 2 | 81 | 5 | 3 | 14 | 45 | 33 |
+|  | (b) increase, ln 2 | 13 | 3 | 36 | 10 | 37 | 100 | 0 | 0 | 0 | 0 |
+|  | (c) increase, ln 3 | 21 | 5 | 38 | 8 | 28 | 100 | 0 | 0 | 0 | 0 |
+|  | (d) increase, ln 4 | 27 | 6 | 38 | 7 | 22 | 100 | 0 | 0 | 0 | 0 |
+|  | (e) both, ln 4 | 2 | 4 | 28 | 14 | 52 | 5 | 5 | 20 | 52 | 18 |
+
+What this shows, on this generator only:
+
+- With the defaults, (a), the gate releases `none` in 81% of binding rounds
+  and `full` in 0.2%. It also releases `none` in a third of the rounds where
+  nobody is gated out of anything. That is the symmetric definition at work:
+  "everyone can attend" is a posterior of 0.
+- `"increase"`, (b), releases `full` in every non-binding round (114 of 114)
+  and cuts `none` in binding rounds from 81% to 37%. Raising liftMax to ln 4
+  under `"both"`, (e), only gets to 52%.
+- Under (b), the remaining `none` rounds (817 of 2,198 binding rounds) mostly
+  come from finite upward lifts above ln 2. In 186 of them (23%) the solver
+  found no plan (`insufficient_options`). Every view of "no plan" is blocked
+  in all 186 under (a) and (b), and in 184 under (d). The smallest lift over
+  the informative views is infinite in only 62 rounds, and 61 of those are
+  trios. Of the 631 `none` rounds with a plan, 209 would pass at ln 3, 133
+  more at ln 4, and 268 need more than ln 4. `none` rises with the number of
+  members gated out of the chosen option: 25% with none excluded (`include`),
+  40% in majority mode with exactly one excluded, 60% with two. So it is not
+  specific to one excluded member. Trios are slightly worse (35% `none` with
+  a plan, against 26–33% for 4–6 members).
+
+That says nothing yet about real WIBEZ groups. Real groups probably have far
+fewer binding rounds than 95%. Choosing `liftDirection` and `liftMax` is a
+product decision. It trades release rate against what a member can infer
+about another member from one plan. `"increase"` with ln 2 still bounds how
+far any member's belief that another *has* a limit can move, exactly as
+before, but it lets members learn freely that others do *not*. The defaults
+are unchanged: `"both"`, ln 2. The other levers are coarser default framings
 (halal-ok-by-default venues remove the halal channel entirely) and fewer
 revealing views. None of `liftMax` (ln 2), `leakBudget` (ln 4), the priors
-(halal 0.15, binding 0.3, decay 0.5) or `maxExactWorlds` (60,000) is fitted
-to data.
+(halal 0.15, binding 0.3, decay 0.5), `maxExactWorlds` (60,000) or the
+direction is fitted to data.
 
 ### Changes to the solver files
 

@@ -122,8 +122,14 @@ export interface LiftWitness {
 
 export interface ViewEvaluation {
   view: ReleaseViewName;
-  /** null when the view was not evaluated (over_limit). */
+  /** Largest lift under the direction rule; null when the view was not evaluated (over_limit). */
   maxLift: number | null;
+  /**
+   * Largest downward shift max(0, logit(prior) − logit(posterior)) on any
+   * "has the constraint" predicate. Checked against decreaseLiftMax only under
+   * "increase"; under "both" it is already part of maxLift.
+   */
+  maxDecreaseLift: number | null;
   attainedBy: LiftWitness | null;
   /** Per-member lift this view would add to the ledger. */
   ledgerDelta: LeakLedger | null;

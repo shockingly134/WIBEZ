@@ -132,11 +132,29 @@ export function liftOf(prior: number, posterior: number): number {
 }
 
 /**
+ * Directed lift: max(0, logit(post) − logit(prior)). +∞ at a posterior of 1,
+ * 0 at a posterior of 0, 0 when the prior is 0 or 1.
+ */
+export function increaseLiftOf(prior: number, posterior: number): number {
+  if (prior <= 0 || prior >= 1) return 0;
+  if (posterior >= 1) return Number.POSITIVE_INFINITY;
+  if (posterior <= 0) return 0;
+  return Math.max(0, logit(posterior) - logit(prior));
+}
+
+/**
  * Independent oracle for max lift of a view: enumerate raw protected types
  * (no class merging, no memo) for every member but the attacker, decide each
  * world with decidePlan on worldInput, and compute posteriors directly.
+ * `direction` picks the lift definition ("both" = liftOf, "increase" = increaseLiftOf).
  */
-export function bruteForceMaxLift(input: PlanRoundInput, priors: RoundPriors, view: ReleaseViewName): number {
+export function bruteForceMaxLift(
+  input: PlanRoundInput,
+  priors: RoundPriors,
+  view: ReleaseViewName,
+  direction: "both" | "increase" = "both",
+): number {
+  const liftFn = direction === "both" ? liftOf : increaseLiftOf;
   if (view === "none") return 0;
   const prices = distinctPricesDesc(input);
   const real = decidePlan(input);
@@ -190,7 +208,7 @@ export function bruteForceMaxLift(input: PlanRoundInput, priors: RoundPriors, vi
     }
     others.forEach((id, i) => predicates.forEach((pred, pi) => {
       const prior = typesOf(id).reduce((a, t) => a + (pred(t.type) ? t.p : 0), 0);
-      worst = Math.max(worst, liftOf(prior, holds[i]![pi]! / total));
+      worst = Math.max(worst, liftFn(prior, holds[i]![pi]! / total));
     }));
   }
   return worst;
