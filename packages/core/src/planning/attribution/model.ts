@@ -263,10 +263,16 @@ function columnClasses(model: RoundModel): { columnClass: number[][][]; radix: n
   return { columnClass, radix };
 }
 
-interface Accumulator {
+export interface Accumulator {
   mass: number;
   /** Mass by (member, class): marginal[offset_i + k]. */
   marginal: Float64Array;
+  /**
+   * Only with `pairwise`: mass by two (member, class) pairs,
+   * pair[(offset_j + a) · classTotal + offset_i + b]. The diagonal block of a
+   * member holds its marginal.
+   */
+  pair: Float64Array | null;
   headline: DecisionHeadline;
 }
 
@@ -295,6 +301,12 @@ export function enumerate(
   fixed: ReadonlySet<number>,
   /** Test hook: called with each world's class vector and the fast path's decision. */
   onWorld?: (classOf: Readonly<Int32Array>, decision: PlanDecision) => void,
+  /**
+   * Also accumulate pairwise (member, class) × (member, class) mass per
+   * outcome. The public view selection needs it: one joint enumeration then
+   * gives every attacker's posterior under every record they could hold.
+   */
+  pairwise = false,
 ): Enumeration {
   const n = model.memberModels.length;
   const unknown: number[] = [];
@@ -336,12 +348,24 @@ export function enumerate(
     const code = headlineCode(model, d);
     let acc = byCode.get(code);
     if (acc === undefined) {
-      acc = { mass: 0, marginal: new Float64Array(model.classTotal), headline: headlineOf(d) };
+      acc = {
+        mass: 0,
+        marginal: new Float64Array(model.classTotal),
+        pair: pairwise ? new Float64Array(model.classTotal * model.classTotal) : null,
+        headline: headlineOf(d),
+      };
       byCode.set(code, acc);
       outcomes.push(acc);
     }
     acc.mass += weight;
     for (const i of unknown) acc.marginal[model.memberModels[i]!.offset + classOf[i]!]! += weight;
+    if (acc.pair !== null) {
+      const ct = model.classTotal;
+      for (let a = 0; a < n; a += 1) {
+        const row = (model.memberModels[a]!.offset + classOf[a]!) * ct;
+        for (let b = 0; b < n; b += 1) acc.pair[row + model.memberModels[b]!.offset + classOf[b]!]! += weight;
+      }
+    }
     worlds += 1;
 
     // Odometer over the unknown members, last member fastest.
@@ -361,6 +385,18 @@ export function enumerate(
     if (pos < 0) break;
   }
   return { fixed, worlds, outcomes };
+}
+
+/**
+ * logit(T / (T + F)) − logit(pT / (pT + pF)) for posterior masses T, F and
+ * prior masses pT, pF (all of pT, pF > 0, and T + F > 0). +∞ when F = 0,
+ * −∞ when T = 0; shifts below float noise are 0.
+ */
+export function logOddsShift(T: number, F: number, pT: number, pF: number): number {
+  if (T === 0) return Number.NEGATIVE_INFINITY;
+  if (F === 0) return Number.POSITIVE_INFINITY;
+  const shift = Math.log(T / F) - Math.log(pT / pF);
+  return Math.abs(shift) < LIFT_NOISE ? 0 : shift;
 }
 
 export interface PredicateLift {
@@ -416,13 +452,7 @@ export function viewLifts(
       });
       // The real world is always consistent with the real view, so T + F > 0.
       const posterior = T / (T + F);
-      let shift: number;
-      if (T === 0) shift = Number.NEGATIVE_INFINITY;
-      else if (F === 0) shift = Number.POSITIVE_INFINITY;
-      else {
-        shift = Math.log(T / F) - Math.log(pT / pF);
-        if (Math.abs(shift) < LIFT_NOISE) shift = 0;
-      }
+      const shift = logOddsShift(T, F, pT, pF);
       out.push({ target: i, predicate: p, prior, posterior, lift: Math.abs(shift), shift });
     }
   });

@@ -116,6 +116,18 @@ export interface AttributionParams {
   readonly liftDirection: "both" | "increase";
   /** Under "increase", the cap on max(0, −Δ logit) from one release. Infinity = uncapped. Ignored under "both". */
   readonly decreaseLiftMax: number;
+  /**
+   * How the gate picks the released view.
+   * - "actual": the most informative view whose check passes for the real
+   *   members' records. The choice itself depends on private records, so
+   *   the lift bound covers the released content only.
+   * - "public": the choice is a function of public information and the
+   *   released content alone, and each view's lift is computed conditioned
+   *   on the finer views having been refused. The bound then covers the
+   *   view and its content together. docs/PLANNING-ENGINE.md, "Public view
+   *   selection".
+   */
+  readonly viewSelection: "actual" | "public";
 }
 
 export const ATTRIBUTION_PARAMS: AttributionParams = Object.freeze({
@@ -132,6 +144,7 @@ export const ATTRIBUTION_PARAMS: AttributionParams = Object.freeze({
   // exactly, so the version is unchanged. Choosing "increase" is a product decision.
   liftDirection: "both",
   decreaseLiftMax: Number.POSITIVE_INFINITY,
+  viewSelection: "actual",
 });
 
 /** Lower/upper compromise thresholds for a group of `n` members. */

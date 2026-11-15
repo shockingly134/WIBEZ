@@ -142,6 +142,96 @@ export function increaseLiftOf(prior: number, posterior: number): number {
   return Math.max(0, logit(posterior) - logit(prior));
 }
 
+/** Raw protected types with positive prior for one member, in canonical order. */
+export function typesOf(priors: RoundPriors, id: string): { type: MemberType; p: number }[] {
+  const pr = priors[id]!;
+  const sum = pr.budgetTiers.reduce((a, b) => a + b, 0);
+  const out: { type: MemberType; p: number }[] = [];
+  pr.budgetTiers.forEach((pt, tier) => {
+    for (const h of [false, true]) {
+      const p = (h ? pr.halalRequired : 1 - pr.halalRequired) * (pt / sum);
+      if (p > 0) out.push({ type: { halalRequired: h, tier }, p });
+    }
+  });
+  return out;
+}
+
+/** Every assignment of raw types to `ids`, with its prior weight. */
+export function forEachAssignment(
+  priors: RoundPriors,
+  ids: readonly string[],
+  visit: (assignment: Record<string, MemberType>, weight: number) => void,
+): void {
+  const choices = ids.map((id) => typesOf(priors, id));
+  const idx = ids.map(() => 0);
+  for (;;) {
+    const assignment: Record<string, MemberType> = {};
+    let w = 1;
+    ids.forEach((id, i) => {
+      assignment[id] = choices[i]![idx[i]!]!.type;
+      w *= choices[i]![idx[i]!]!.p;
+    });
+    visit(assignment, w);
+    let pos = ids.length - 1;
+    while (pos >= 0) {
+      idx[pos]! += 1;
+      if (idx[pos]! < choices[pos]!.length) break;
+      idx[pos] = 0;
+      pos -= 1;
+    }
+    if (pos < 0) break;
+  }
+}
+
+/**
+ * Ground truth for what a release tells an attacker. For attacker `attacker`
+ * at their real record: enumerate raw types for every other member, re-run
+ * decidePlan and the WHOLE gate (`gate`) on each world, and keep the worlds
+ * whose group-facing release (view, payload and maxLift) equals `released`.
+ * Returns P(predicate | that) per "target|predicateKey", the mass kept, and
+ * how many worlds showed the same content under the released view but a
+ * different release (the worlds the view choice rules out).
+ */
+export function trueReleasePosteriors(
+  input: PlanRoundInput,
+  priors: RoundPriors,
+  attacker: string,
+  released: { view: ReleaseViewName; payload: unknown; maxLift: number },
+  gate: (world: PlanRoundInput) => { view: ReleaseViewName; payload: unknown; maxLift: number },
+  /** Treat maxLift as part of what the group sees (it is in GroupRelease). */
+  withMaxLift = true,
+): { posteriors: Map<string, number>; mass: number; ruledOutByView: number } {
+  const prices = distinctPricesDesc(input);
+  const others = input.members.map((m) => m.id).filter((id) => id !== attacker);
+  const seen = (r: typeof released) => JSON.stringify(withMaxLift ? [r.view, r.payload, r.maxLift] : [r.view, r.payload]);
+  const wanted = seen(released);
+  const realDecision = decidePlan(input);
+  const contentKey = released.view === "none" ? null : viewKey(released.view, realDecision);
+  let mass = 0;
+  let ruledOutByView = 0;
+  const holds = new Map<string, number>();
+  forEachAssignment(priors, others, (assignment, w) => {
+    const world = worldInput(input, assignment);
+    const g = gate(world);
+    const same = seen(g) === wanted;
+    if (!same) {
+      // `none` has no content, so every world releasing something else is ruled out by the choice alone.
+      if (contentKey === null || viewKey(released.view, decidePlan(world)) === contentKey) ruledOutByView += 1;
+      return;
+    }
+    mass += w;
+    for (const id of others) {
+      const t = assignment[id]!;
+      const add = (key: string, yes: boolean) => holds.set(key, (holds.get(key) ?? 0) + (yes ? w : 0));
+      add(`${id}|halal`, t.halalRequired);
+      prices.forEach((q, s) => add(`${id}|budget:${q}`, t.tier >= s + 1));
+    }
+  });
+  const posteriors = new Map<string, number>();
+  for (const [k, v] of holds) posteriors.set(k, v / mass);
+  return { posteriors, mass, ruledOutByView };
+}
+
 /**
  * Independent oracle for max lift of a view: enumerate raw protected types
  * (no class merging, no memo) for every member but the attacker, decide each

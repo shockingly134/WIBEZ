@@ -456,6 +456,91 @@ every `none` and `shortlist_set` release was live, and 96–100% of
 information, the per-release lift bound describes the released content only,
 and must not be presented as a bound on everything a member can infer.
 
+### Public view selection
+
+`ATTRIBUTION_PARAMS.viewSelection` chooses how the released view is picked.
+`"actual"` is the rule above: the finest view that passes for the real
+records. `"public"` closes the leak in the previous section. It is
+implemented in `attribution/public-selection.ts`.
+
+**The rule.** Enumerate every joint world once: a class for every member,
+the real member included, grouped by the solver's decision headline. Then walk
+the views from `full` to `shortlist_set`. At view v, take the worlds not yet
+released at a finer view and group them by their v-content c. Release c at v
+in all of those worlds when the check passes for every attacker j and *every
+record j could hold* (every class of j with positive mass in the group). The
+check uses j's posterior over the other members given j's record, "the
+v-content is c" and "no finer view was released". The ledger charge for c is
+the largest such lift per target, and it must fit `leakBudget`. Worlds that
+fail fall through to the next view. Whatever is left is released as `none`,
+and `none` is checked the same way, because "nothing was shown" is now an
+event with a known set of worlds. If `none` fails, released contents are
+withdrawn into `none` one at a time until it passes. Each time the content
+withdrawn is the one that most lowers the lift of `none`'s current witness.
+Withdrawing a content changes no other content's set of worlds, because its
+worlds were released at its own view and never reached a coarser one. In the
+limit nothing is released in any world. The posterior is then the prior and
+the lift is exactly 0, so the procedure always terminates with every release
+passing.
+
+**Proof sketch.** Let Π be what every member knows: the threat-model facts,
+the gate's world model (each member's classes and their cell rows), the
+priors, the parameters and the ledger. The procedure above reads Π and
+nothing else. It never asks which world is real. So it defines a map R from
+worlds to releases (view, payload, maxLift) that every attacker can compute.
+The gate looks up R at the real world. Attacker j, holding record t_j and
+seeing release r, has the posterior π(w | t_j, R(w) = r). For an informative
+release r = (v, c), the set {w : R(w) = r} is exactly the group the
+procedure evaluated for c at v: the worlds that reached v, have v-content c,
+and were not withdrawn. For `none` it is the leftover worlds plus the
+withdrawn ones, which is also exactly the group evaluated. The real record
+t_j has positive mass in that group, because the real world is in it, so it
+is one of the records checked. So j's true posterior is the checked one, and
+its lift is at most `liftMax`. `maxLift` in the release is a function of
+(v, c) and Π, so it adds nothing. ∎
+
+Assumptions:
+
+- (A0) The world model is public. Each member's cell row under each
+  hypothetical type depends only on that type and on the threat-model facts.
+  This holds exactly when no member has a budget comfort set. With a
+  comfort, the soft budget curve depends on the exact ceiling, and the
+  representative ceilings of the hypothetical tiers are derived from the
+  real ceiling (see "Types, worlds and priors"). Then the model, and through
+  it the selection, can depend slightly on the real ceiling. That is the
+  within-tier channel already listed as not protected, and it is not
+  measured.
+- (A1) Members' types are independent under the supplied prior, and the
+  attacker's prior is that prior.
+- (A2) One attacker, no collusion, nothing known beyond the threat model.
+- (A3) The ledger passed in was built only from public-mode releases, so it
+  is itself a function of public history. A ledger built under `"actual"`
+  is not public.
+
+The `trivial` and `over_limit` branches depend only on class counts, which
+are part of the world model, so under (A0) they reveal nothing either.
+
+**Tested** (`gate-public.test.ts`). For seeded rounds without budget comfort
+(so (A0) holds exactly) and every attacker, the test enumerates raw types for
+everyone else, re-runs `decidePlan` and the whole gate on every world, and
+keeps the worlds whose release equals the real release. The attacker's
+posterior over those worlds is what they can really infer. It must equal
+`claimedPosteriors`, which is the posterior the gate's lift calculation used,
+to 1e-9 for every target and predicate. The real lift must then be at most
+`liftMax`. This is checked under both directions, at ln 2 and at ln 16 (the
+loose bound releases plans in most rounds, so informative releases are
+covered too), and with a non-empty ledger. The same test run under
+`"actual"` fails on some rounds under both directions, and on some of them
+the true lift exceeds `liftMax`. One counterexample is pinned: in a trio
+where one member is priced out of the expensive option, `"actual"` releases
+`none` and claims lift 0. That `none` tells a member who can afford both
+options that one of the other two is priced out: the true lift is above ln 2.
+
+**Cost.** A public evaluation enumerates all T^n joint worlds, instead of
+n · T^(n−1) for "actual". It also keeps an n²-entry pairwise accumulator per
+world. `maxExactWorlds` is compared with the joint count in public mode.
+Timings are in "Calibration" below.
+
 ### What the defaults do, and what is uncalibrated
 
 The release rates below come from the property tests' seeded generator
