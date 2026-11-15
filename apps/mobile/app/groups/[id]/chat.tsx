@@ -1,6 +1,6 @@
 import * as Crypto from "expo-crypto";
 import { useIsFocused } from "@react-navigation/native";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator, Animated, Easing, FlatList, KeyboardAvoidingView,
   Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
@@ -20,10 +20,18 @@ import { api, onSessionChange } from "@/lib/session";
 import { chat } from "@/lib/chat";
 import { ASSISTANT_DRAFT_A11Y, ASSISTANT_DRAFT_LABEL, isAssistantDraft } from "@/lib/chat-labels";
 import { useApi } from "@/lib/use-api";
+import { usePlanCards } from "@/lib/use-plan-cards";
+import { mergePlanCards, type StreamItem } from "@/lib/plan-card";
+import { PlanCard } from "@/components/plan-card";
 import { Avatar, Empty, ErrorNotice, Loading, Screen } from "@/components/ui";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 type Row = ReturnType<typeof groupMessages>[number] & { pending?: boolean; failed?: boolean };
+type Item = StreamItem<Row>;
+
+/** The size of the first history page the chat transport loads (`src/lib/chat.ts`). */
+const FIRST_PAGE = 80;
+const OLDER_PAGE = 50;
 
 const clock = (iso: string) =>
   new Date(iso).toLocaleTimeString("en-SG", {
@@ -284,8 +292,12 @@ export default function ChatScreen() {
   const sendIntent = useRef<{ body: string; reply: string | null; nonce: string } | null>(null);
   const group = useApi(() => api.getGroup(id!), [id]);
   const me = useApi(() => api.me(), []);
-  const plans = useApi(() => api.listRequests(id!), [id]);
-  const activePlans = (plans.data ?? []).filter(p => !["cancelled", "expired", "declined", "self_serve"].includes(p.status) && (p.status !== "booked" || p.preferred_windows.some(window => new Date(window.end).getTime() > Date.now())));
+  const meCard = useMemo(() => me.data
+    ? { id: me.data.id, display_name: me.data.display_name, avatar_url: me.data.avatar_url ?? null }
+    : null, [me.data]);
+  const cards = usePlanCards(id, meCard);
+  const planList = cards.state.order.map(planId => cards.state.plans[planId]!.server);
+  const activePlans = planList.filter(p => !["cancelled", "expired", "declined", "self_serve"].includes(p.status) && (p.status !== "booked" || p.preferred_windows.some(window => new Date(window.end).getTime() > Date.now())));
 
   const [messages, setMessages] = useState<ChatMessage[] | null>(null);
   const [pending, setPending] = useState<ChatMessage[]>([]);
@@ -299,7 +311,11 @@ export default function ChatScreen() {
   const [typing, setTyping] = useState<{ user_id: string; display_name: string }[]>([]);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [reachedStart, setReachedStart] = useState(false);
-  const listRef = useRef<FlatList<Row>>(null);
+  const listRef = useRef<FlatList<Item>>(null);
+  /** Per-plan counters; bumping one tints that card briefly. */
+  const [highlights, setHighlights] = useState<Record<string, number>>({});
+  /** A plan the strip asked to show whose card is not loaded yet. */
+  const scrollTarget = useRef<{ planId: string; attempts: number } | null>(null);
   const [identity, setIdentity] = useState(0);
   const [reloadChat, setReloadChat] = useState(0);
   const nearBottom = useRef(true);
@@ -327,8 +343,9 @@ export default function ChatScreen() {
     try {
       const older = await chat.history(id, { before: oldest.id, limit: 50 });
       if (generation.current !== requestGeneration) return;
-      if (older.length === 0) setReachedStart(true);
-      else setMessages((all) => mergeMessages(older, all ?? []));
+      // A short page is the start of the conversation; no need to ask again.
+      if (older.length < OLDER_PAGE) setReachedStart(true);
+      if (older.length > 0) setMessages((all) => mergeMessages(older, all ?? []));
     } catch (e) {
       if (generation.current !== requestGeneration) return;
       setError(e instanceof Error ? e.message : "Could not load older messages. Scroll up to retry.");
@@ -490,14 +507,44 @@ export default function ChatScreen() {
     }
   }, [draft, id, me.data, replyTo, editing, sending, group.data?.archived_at]);
 
-  if ((!messages && error) || me.error || group.error) return <Screen><ErrorNotice message={error ?? me.error ?? group.error ?? "Could not load chat"} onRetry={() => { setReloadChat(v => v + 1); void me.reload(); void group.reload(); }} /></Screen>;
-  if (!messages || !me.data) return <Screen><Loading /></Screen>;
-
-  const all = mergeMessages(messages, pending.filter(p => !messages.some(m => m.client_nonce && m.client_nonce === p.client_nonce)));
+  const loadedMessages = messages ?? [];
+  const all = mergeMessages(loadedMessages, pending.filter(p => !loadedMessages.some(m => m.client_nonce && m.client_nonce === p.client_nonce)));
   const rows: Row[] = groupMessages(all).map((r) => ({
     ...r,
     pending: pending.some((p) => p.id === r.message.id),
   }));
+  // A card waits for the history around it, unless the whole history is here.
+  const items: Item[] = mergePlanCards(rows, planList, { complete: reachedStart || loadedMessages.length < FIRST_PAGE });
+  const archivedReason = group.data?.archived_at ? "This group is archived, so its plans are read-only." : null;
+
+  /** Scrolls to a plan's card and tints it. False when the card is not loaded yet. */
+  const revealPlan = useCallback((planId: string, list: Item[]) => {
+    const index = list.findIndex(item => item.type === "plan" && item.planId === planId);
+    if (index < 0) return false;
+    scrollTarget.current = null;
+    nearBottom.current = false;
+    listRef.current?.scrollToIndex({ index, viewPosition: 0.2, animated: !reduced });
+    setHighlights(h => ({ ...h, [planId]: (h[planId] ?? 0) + 1 }));
+    return true;
+  }, [reduced]);
+  // A card older than the loaded history: load older pages until it appears.
+  useEffect(() => {
+    const target = scrollTarget.current;
+    if (!target || !messages) return;
+    if (revealPlan(target.planId, items)) return;
+    if (reachedStart || target.attempts >= 20) {
+      // Not in this conversation's history at all: the plan page still has it.
+      scrollTarget.current = null;
+      router.push(`/requests/${target.planId}`);
+    } else if (!loadingOlder) {
+      target.attempts += 1;
+      void loadOlder();
+    }
+  });
+
+  if ((!messages && error) || me.error || group.error) return <Screen><ErrorNotice message={error ?? me.error ?? group.error ?? "Could not load chat"} onRetry={() => { setReloadChat(v => v + 1); void me.reload(); void group.reload(); }} /></Screen>;
+  if (!messages || !me.data) return <Screen><Loading /></Screen>;
+
 
   return (
     <Screen>
@@ -526,14 +573,14 @@ export default function ChatScreen() {
       <View style={styles.planStrip}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.planStripContent}>
           {activePlans.map(plan => <Pressable key={plan.id} accessibilityRole="button"
-            accessibilityLabel={`Open plan ${plan.title}`} style={styles.planChip}
-            onPress={() => router.push(`/requests/${plan.id}`)}>
+            accessibilityLabel={`Show plan ${plan.title} in the chat`} style={styles.planChip}
+            onPress={() => { scrollTarget.current = { planId: plan.id, attempts: 0 }; revealPlan(plan.id, items); }}>
             <Ionicons name="calendar-outline" size={16} color={t.violet} />
             <Text style={styles.planChipTitle} numberOfLines={1}>{plan.title}</Text>
             <Text style={styles.planChipStatus}>{REQUEST_STATUS_COPY[plan.status] ?? plan.status}</Text>
-            <Ionicons name="chevron-forward" size={14} color={t.dim} />
+            <Ionicons name="chevron-down" size={14} color={t.dim} />
           </Pressable>)}
-          {plans.error && <Pressable accessibilityRole="button" style={styles.planChip} onPress={plans.reload}><Text style={styles.planChipTitle}>Plans unavailable · Retry</Text></Pressable>}
+          {cards.error && !cards.state.loaded && <Pressable accessibilityRole="button" style={styles.planChip} onPress={() => void cards.refresh()}><Text style={styles.planChipTitle}>Plans unavailable · Retry</Text></Pressable>}
           {!group.data?.archived_at && <Pressable accessibilityRole="button" accessibilityLabel="Create another plan"
             style={styles.planChip} onPress={() => router.push(`/groups/${id}/plan`)}>
             <Ionicons name="add-circle-outline" size={18} color={t.violet} />
@@ -569,8 +616,13 @@ export default function ChatScreen() {
       >
         <FlatList
           ref={listRef}
-          data={rows}
-          keyExtractor={(r) => r.message.id}
+          data={items}
+          keyExtractor={(item) => item.key}
+          onScrollToIndexFailed={({ index, averageItemLength }) => {
+            // Variable-height rows: jump near it, then land exactly once it is measured.
+            listRef.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
+            setTimeout(() => listRef.current?.scrollToIndex({ index, viewPosition: 0.2, animated: !reduced }), 120);
+          }}
           contentContainerStyle={styles.list}
           onContentSizeChange={() =>
             !loadingOlder && nearBottom.current && listRef.current?.scrollToEnd({ animated: false })}
@@ -581,10 +633,10 @@ export default function ChatScreen() {
           }}
           scrollEventThrottle={64}
           ListHeaderComponent={
-            <View style={[styles.intro, rows.length > 0 && { paddingBottom: 0, gap: 0 }]}>
+            <View style={[styles.intro, items.length > 0 && { paddingBottom: 0, gap: 0 }]}>
               {loadingOlder && <ActivityIndicator color={t.dim} style={{ marginBottom: space.md }} />}
-              {rows.length === 0 && <Avatar name={group.data?.name ?? "Group"} size={56} />}
-              {rows.length === 0 && <Text style={styles.introTitle}>{group.data?.name ?? ""}</Text>}
+              {items.length === 0 && <Avatar name={group.data?.name ?? "Group"} size={56} />}
+              {items.length === 0 && <Text style={styles.introTitle}>{group.data?.name ?? ""}</Text>}
 
             </View>
           }
@@ -595,7 +647,21 @@ export default function ChatScreen() {
               body="Someone has to go first. It may as well be you."
             />
           }
-          renderItem={({ item }) => (
+          renderItem={({ item: entry }) => {
+            if (entry.type === "plan") {
+              const card = cards.state.plans[entry.planId];
+              if (!card || !meCard) return null;
+              return (
+                <>
+                  {entry.dayBreak && <DayDivider label={dayLabel(entry.created_at)} />}
+                  <PlanCard entry={card} me={meCard} memberCount={cards.state.memberCount}
+                    readOnlyReason={archivedReason} highlight={highlights[entry.planId] ?? 0}
+                    onVote={cards.vote} onTogglePref={cards.togglePref} onDismiss={cards.dismiss} />
+                </>
+              );
+            }
+            const item = entry.row;
+            return (
             <>
               {item.dayBreak && <DayDivider label={dayLabel(item.message.created_at)} />}
               {item.message.kind === "system"
@@ -609,7 +675,8 @@ export default function ChatScreen() {
                   />
                 )}
             </>
-          )}
+            );
+          }}
         />
 
         {error && (
