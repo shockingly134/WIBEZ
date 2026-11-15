@@ -216,8 +216,11 @@ requestRoutes.get("/groups/:groupId/plan-cards", async (c) => {
   await requireMember(groupId, actor);
 
   const plans = await sql`
-    SELECT * FROM activity_requests WHERE group_id = ${groupId}::uuid
-    ORDER BY created_at, id`;
+    SELECT r.*, o.display_name AS organiser_name
+    FROM activity_requests r
+    LEFT JOIN users o ON o.id = COALESCE(r.organiser_id, r.created_by)
+    WHERE r.group_id = ${groupId}::uuid
+    ORDER BY r.created_at, r.id`;
   const ids = plans.map((p) => p.id as string);
   const votes = ids.length === 0 ? [] : await sql`
     SELECT v.request_id, v.user_id, v.vote, v.window_prefs,

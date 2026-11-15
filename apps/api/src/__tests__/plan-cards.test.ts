@@ -60,6 +60,7 @@ describe("GET /groups/:groupId/plan-cards", () => {
 
     const one = r.body.data.plans.find((p: { id: string }) => p.id === first.id);
     expect(one.title).toBe("Bowling one");
+    expect(one.organiser_name).toBe("Test User");
     expect(one.version).toBe(first.version);
     expect(one.preferred_windows).toHaveLength(3);
     for (const v of one.votes) expect(PlanCardVoteSchema.safeParse(v).error?.issues).toBeUndefined();

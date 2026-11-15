@@ -128,6 +128,8 @@ export const PlanCardVoteSchema = z.object({
 });
 
 export const PlanCardSchema = ActivityRequestSchema.extend({
+  /** The organiser's display name, so a card can say who is running it. */
+  organiser_name: z.string().nullable(),
   votes: z.array(PlanCardVoteSchema),
 });
 
