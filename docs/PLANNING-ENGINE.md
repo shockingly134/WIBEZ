@@ -659,7 +659,149 @@ about half the time when injected. The natural/anchor split is also not a
 controlled comparison: rounds that happen to contain a cheap halal-ok option
 differ in other ways. The injected column is the controlled one.
 
-### What the defaults do, and what is uncalibrated
+### Calibration
+
+`planning/sim/` is a pure harness: `generateRound(spec, rng, n, m)` with a
+seeded LCG, and `measureCell`, which runs the solver and the gate for each
+setting and counts releases by view, split by binding / non-binding (someone
+is hard-gated out of some option) and by anchor present / absent. It has no
+clock; the runs below were driven by scripts outside the repo. Priors are
+`defaultRoundPriors` (halal 0.15, binding 0.3, decay 0.5), empty ledger,
+`maxExactWorlds` 60,000. Over-limit rounds are excluded from percentages
+(harsh: 52 actual / 55 public of 1,600; mild: 60 / 64; all with 6 members).
+
+Two generators, both stated assumptions, not data:
+
+- **harsh**: the property tests' distribution. Halal 0.25; a ceiling with
+  probability 0.6, uniform $10–$60; comfort half the time; prices uniform on
+  {$0, $5, …, $60}; options halal-ok 0.6. 89% of rounds bind.
+- **mild**, an assumed friend group: halal 0.1; a ceiling with probability
+  0.3, uniform $20–$80; comfort half the time; prices uniform on {$10, $15,
+  $20, $25, $30, $35, $40, $50}; options halal-ok 0.8. 44% of rounds bind.
+
+Both: votes on 60% of (member, option) pairs, uniform over in / maybe / out;
+travel 0–60 minutes; random debt and streaks. 200 rounds per (n, m) for
+n = 3..6 and m = 3..4, so 1,600 rounds per generator.
+
+Views released, % of exact rounds (binding rounds: harsh 1,367–1,370, mild
+663–666; non-binding: harsh 178, mild 873–874):
+
+| generator | setting | binding: full | c+s | chosen | set | none | non-binding: full | c+s | chosen | set | none |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| harsh | actual / both / ln 2 | 0 | 0 | 18 | 2 | 80 | 2 | 1 | 15 | 43 | 39 |
+| | actual / both / ln 3 | 0 | 2 | 24 | 11 | 63 | 3 | 3 | 15 | 51 | 28 |
+| | actual / both / ln 4 | 2 | 3 | 30 | 13 | 53 | 4 | 3 | 17 | 48 | 27 |
+| | actual / increase / ln 2 | 17 | 4 | 35 | 13 | 30 | 99 | 0 | 1 | 0 | 0 |
+| | actual / increase / ln 3 | 25 | 6 | 38 | 9 | 22 | 100 | 0 | 0 | 0 | 0 |
+| | actual / increase / ln 4 | 30 | 7 | 39 | 7 | 16 | 100 | 0 | 0 | 0 | 0 |
+| | public / both / ln 2 | 0 | 0 | 6 | 0 | 94 | 0 | 0 | 10 | 0 | 90 |
+| | public / both / ln 3 | 0 | 0 | 5 | 1 | 94 | 0 | 0 | 10 | 0 | 90 |
+| | public / both / ln 4 | 1 | 1 | 5 | 4 | 89 | 0 | 0 | 10 | 1 | 90 |
+| | public / increase / ln 2 | 2 | 0 | 3 | 1 | 94 | 16 | 0 | 2 | 0 | 82 |
+| | **public / increase / ln 3** | 8 | 0 | 4 | 2 | 85 | 36 | 0 | 2 | 0 | 62 |
+| | public / increase / ln 4 | 13 | 1 | 5 | 4 | 77 | 53 | 0 | 2 | 1 | 44 |
+| mild | actual / both / ln 2 | 0 | 0 | 11 | 5 | 84 | 0 | 1 | 10 | 47 | 41 |
+| | actual / both / ln 3 | 0 | 2 | 20 | 22 | 57 | 0 | 3 | 14 | 50 | 33 |
+| | actual / both / ln 4 | 0 | 3 | 30 | 23 | 44 | 0 | 5 | 21 | 46 | 28 |
+| | actual / increase / ln 2 | 46 | 5 | 24 | 17 | 9 | 100 | 0 | 0 | 0 | 0 |
+| | actual / increase / ln 3 | 56 | 5 | 23 | 10 | 6 | 100 | 0 | 0 | 0 | 0 |
+| | actual / increase / ln 4 | 61 | 5 | 24 | 5 | 5 | 100 | 0 | 0 | 0 | 0 |
+| | public / both / ln 2 | 0 | 0 | 0 | 0 | 100 | 0 | 0 | 0 | 0 | 100 |
+| | public / both / ln 3 | 0 | 0 | 0 | 0 | 100 | 0 | 0 | 0 | 0 | 100 |
+| | public / both / ln 4 | 0 | 0 | 0 | 5 | 95 | 0 | 0 | 0 | 1 | 99 |
+| | public / increase / ln 2 | 6 | 0 | 0 | 1 | 93 | 23 | 0 | 0 | 0 | 77 |
+| | **public / increase / ln 3** | 19 | 0 | 0 | 3 | 78 | 39 | 0 | 0 | 0 | 60 |
+| | public / increase / ln 4 | 28 | 0 | 0 | 5 | 68 | 51 | 0 | 0 | 1 | 48 |
+
+Binding rounds with an informative release, by group size (% of exact
+binding rounds; public / increase):
+
+| generator | liftMax | n = 3 | n = 4 | n = 5 | n = 6 |
+|---|---|---|---|---|---|
+| harsh | ln 2 | 1 | 7 | 6 | 10 |
+| | ln 3 | 4 | 17 | 14 | 24 |
+| | ln 4 | 11 | 24 | 19 | 37 |
+| mild | ln 2 | 0 | 10 | 7 | 10 |
+| | ln 3 | 5 | 26 | 22 | 29 |
+| | ln 4 | 12 | 43 | 31 | 39 |
+
+The anchor split is in "Anchor option" above.
+
+What this shows:
+
+- Making the bound sound is expensive. `actual / increase` releases a plan in
+  70% (harsh) and 91% (mild) of binding rounds and in every non-binding
+  round, but most of those
+  releases tell members more than the check said (see "What the guarantee
+  does not cover"). Under `public / increase / ln 3`, the sound version, it
+  is 15% (harsh) and 22% (mild) of binding rounds, and 38–40% of
+  non-binding ones.
+- Even rounds where nobody is gated out usually release `none`. That is not
+  a bug. If plans were shown whenever nobody is constrained and withheld
+  otherwise, `none` would itself say "someone has a limit". To keep `none`
+  within the bound, the gate must also withhold many unconstrained plans.
+- `public / both` releases almost nothing: learning that someone *can*
+  afford an option is a posterior of 0 on "priced out", which is infinite
+  symmetric lift for some attacker record in nearly every round.
+- Trios are nearly hopeless under any sound setting: 1–12% of binding rounds.
+  In a trio, "someone else is constrained" points at one of only two people.
+- Release rates rise with group size and with liftMax. They are far below
+  what the stage-2 tables (measured under `actual`) suggested.
+
+### Defaults, version 2
+
+`ATTRIBUTION_PARAMS.version` is 2. `ATTRIBUTION_PARAMS_V1` keeps version 1
+for replaying old releases. Three values changed:
+
+- `liftDirection: "increase"`. The product owner accepted counting only
+  inferences that a member *has* a limit. A member may learn, even with
+  certainty, that another member can afford an option or does not require
+  halal. `decreaseLiftMax` stays Infinity.
+- `viewSelection: "public"`, because the proof sketch and the soundness test
+  above hold for it, and the version-1 rule demonstrably leaks.
+- `liftMax: ln 3`. Recommendation and trade-off: at ln 3, from one release,
+  any other member's odds of having any one protected constraint (requiring
+  halal, or being priced out of a given price) can at most triple. If a
+  member's prior chance of being priced out of the most expensive option is
+  30%, one release can raise someone's belief about it to at most about 56%.
+  At ln 2 the cap is doubling (to at most 46%), but the gate then shows a plan
+  in only 6–7% of binding rounds and 16–23% of non-binding ones, which is too
+  rare to be worth having. At ln 4 the cap is quadrupling (to at most 63%),
+  and plans appear in 23–32% of binding rounds and about half of non-binding
+  ones. ln 3 roughly doubles the release rate of ln 2 for a 50% looser
+  per-release cap. Whether 15–22% of binding rounds is useful enough is a
+  product question this library cannot answer. None of these numbers is
+  fitted to WIBEZ data.
+
+`leakBudget` stays ln 4, so one ln 3 release can use about 79% of a member's
+budget entry. `maxExactWorlds` stays 60,000 and now caps the joint count.
+
+Existing tests changed because of these default changes (each now passes
+`ATTRIBUTION_PARAMS_V1`, or variants of it, explicitly, because its
+expectation is about the version-1 ladder):
+
+- `gate-direction.test.ts`: BOTH and INCREASE are built from version 1
+  instead of the defaults; "the defaults are unchanged" became "version 1 is
+  kept as a constant; version 2 changes exactly direction, selection and
+  liftMax"; "explicit both is identical to the default" became "the version-1
+  constant is the version-2 defaults with direction, selection and liftMax
+  set back"; three calls that relied on the default meaning "both" now pass
+  BOTH.
+- `gate-properties.test.ts`: "the released view never exceeds liftMax, and
+  every view it skipped failed a check", "`none` always passes with lift 0"
+  and "agrees with an independent brute-force enumeration" run on version 1.
+  Under public selection `none` has its own lift, a withdrawn view passes its
+  check but is not released, and the oracle measures plain content lift. The
+  public analogues are in `gate-public.test.ts`.
+- `gate.test.ts`: "a pair cannot hide a binding constraint", "chooseRelease
+  falls back to a less informative view when the budget refuses the best one"
+  and "repeated releases to the same group stop at the budget" run on
+  version 1; their expected views are the version-1 ladder.
+
+No assertion was loosened. The other gate tests run unchanged under the new
+defaults.
+
+### Release rates under version 1 (stage 2 measurement)
 
 The release rates below come from the property tests' seeded generator
 (`genRound` in `attribution/__tests__/helpers.ts`), with n and m fixed and

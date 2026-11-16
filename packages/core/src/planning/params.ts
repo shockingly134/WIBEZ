@@ -130,21 +130,46 @@ export interface AttributionParams {
   readonly viewSelection: "actual" | "public";
 }
 
-export const ATTRIBUTION_PARAMS: AttributionParams = Object.freeze({
+/**
+ * Version 1, kept so a release made under it can be replayed: symmetric
+ * lift, ln 2, view chosen from the real records.
+ */
+export const ATTRIBUTION_PARAMS_V1: AttributionParams = Object.freeze({
   version: 1,
   liftMax: Math.LN2,
   leakBudget: Math.log(4),
-  // ~4 µs of CPU per solver replay was measured (docs/PLANNING-ENGINE.md), so
-  // 60k replays is roughly 250 ms; a median 6-member, 4-option round needs ~47k.
   maxExactWorlds: 60_000,
   defaultHalalPrior: 0.15,
   defaultBindingPrior: 0.3,
   tierDecay: 0.5,
-  // Added after version 1 shipped as a library; the defaults reproduce version 1
-  // exactly, so the version is unchanged. Choosing "increase" is a product decision.
   liftDirection: "both",
   decreaseLiftMax: Number.POSITIVE_INFINITY,
   viewSelection: "actual",
+});
+
+/**
+ * Version 2 defaults (docs/PLANNING-ENGINE.md, "Defaults, version 2"):
+ * - liftDirection "increase": the product owner accepted counting only
+ *   inferences that a member HAS a limit.
+ * - viewSelection "public": the bound covers the choice of view as well as
+ *   its content (proof sketch and test in the doc).
+ * - liftMax ln 3: from one release, another member's odds of having any one
+ *   protected constraint can at most triple. Chosen over ln 2 because public
+ *   selection at ln 2 almost never releases a plan; still uncalibrated.
+ */
+export const ATTRIBUTION_PARAMS: AttributionParams = Object.freeze({
+  version: 2,
+  liftMax: Math.log(3),
+  leakBudget: Math.log(4),
+  // Under "public" this caps the joint world count; ~1–1.5 µs of CPU per world
+  // was measured for large rounds (docs/PLANNING-ENGINE.md).
+  maxExactWorlds: 60_000,
+  defaultHalalPrior: 0.15,
+  defaultBindingPrior: 0.3,
+  tierDecay: 0.5,
+  liftDirection: "increase",
+  decreaseLiftMax: Number.POSITIVE_INFINITY,
+  viewSelection: "public",
 });
 
 /** Lower/upper compromise thresholds for a group of `n` members. */

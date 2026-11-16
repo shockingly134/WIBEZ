@@ -32,7 +32,7 @@ import { bruteForceMaxLift, genPriors, genRound, increaseLiftOf, liftOf, rng, sh
  * hypothetical world then builds exactly the same world model.
  */
 
-const cfg = (over: Partial<AttributionParams>): AttributionParams => ({ ...ATTRIBUTION_PARAMS, ...over });
+const cfg = (over: Partial<AttributionParams>): AttributionParams => ({ ...ATTRIBUTION_PARAMS, liftMax: Math.LN2, ...over });
 const PUBLIC_BOTH = cfg({ viewSelection: "public", liftDirection: "both" });
 const PUBLIC_INC = cfg({ viewSelection: "public", liftDirection: "increase" });
 const ACTUAL_BOTH = cfg({ viewSelection: "actual", liftDirection: "both" });

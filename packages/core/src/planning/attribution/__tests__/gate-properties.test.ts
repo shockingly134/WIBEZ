@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   ATTRIBUTION_PARAMS,
+  ATTRIBUTION_PARAMS_V1,
   chooseRelease,
+  type AttributionParams,
   decidePlan,
   EMPTY_LEDGER,
   noConstraintPriors,
@@ -28,13 +30,14 @@ function forAll(
   seed: number,
   check: (input: PlanRoundInput, priors: RoundPriors, g: GateResult, r: Rng) => void,
   rounds = ROUNDS,
+  attribution: AttributionParams = ATTRIBUTION_PARAMS,
 ) {
   for (let i = 0; i < rounds; i += 1) {
     const s = seed * 100_003 + i;
     const r = rng(s);
     const input = genRound(r);
     const priors = genPriors(r, input);
-    const g = chooseRelease(input, decidePlan(input), priors);
+    const g = chooseRelease(input, decidePlan(input), priors, EMPTY_LEDGER, { attribution });
     try {
       check(input, priors, g, r);
     } catch (e) {
@@ -44,11 +47,13 @@ function forAll(
 }
 
 describe("attribution gate invariants", () => {
+  // Version-1 (actual selection) property, pinned to version 1 since the
+  // defaults changed; the public analogue is in gate-public.test.ts.
   it("the released view never exceeds liftMax, and every view it skipped failed a check", () => {
     const seen = new Set<string>();
     forAll(1, (_input, _priors, g) => {
       seen.add(g.release.view);
-      expect(g.release.maxLift).toBeLessThanOrEqual(ATTRIBUTION_PARAMS.liftMax);
+      expect(g.release.maxLift).toBeLessThanOrEqual(ATTRIBUTION_PARAMS_V1.liftMax);
       for (const e of g.privateDiagnostics.evaluations) {
         if (e.view === g.release.view) {
           expect(e.passesLift && e.passesBudget).toBe(true);
@@ -56,19 +61,21 @@ describe("attribution gate invariants", () => {
         }
         expect(e.passesLift && e.passesBudget).toBe(false);
       }
-    });
+    }, ROUNDS, ATTRIBUTION_PARAMS_V1);
     // The generator reaches both ends of the ladder, so the property is not vacuous.
     expect(seen.has("none")).toBe(true);
     expect(seen.has("full")).toBe(true);
   });
 
+  // Version 1 only: under public selection `none` is an event with its own,
+  // generally non-zero, lift (gate-public.test.ts).
   it("`none` always passes with lift 0 and an all-zero ledger delta", () => {
     forAll(2, (_input, _priors, g) => {
       const none = g.privateDiagnostics.evaluations.find((e) => e.view === "none")!;
       expect(none.maxLift).toBe(0);
       expect(none.passesLift && none.passesBudget).toBe(true);
       for (const entry of Object.values(none.ledgerDelta!)) expect(entry).toEqual({ halal: 0, budget: 0 });
-    });
+    }, ROUNDS, ATTRIBUTION_PARAMS_V1);
   });
 
   it("is deterministic", () => {
@@ -127,6 +134,7 @@ describe("attribution gate invariants", () => {
     }
   });
 
+  // The oracle computes plain, real-record content lifts: the version-1 quantity.
   it("agrees with an independent brute-force enumeration over raw types and decidePlan", () => {
     forAll(8, (input, priors, g) => {
       for (const e of g.privateDiagnostics.evaluations) {
@@ -135,7 +143,7 @@ describe("attribution gate invariants", () => {
         if (oracle === Number.POSITIVE_INFINITY) expect(e.maxLift).toBe(Number.POSITIVE_INFINITY);
         else expect(Math.abs(e.maxLift - oracle)).toBeLessThan(1e-9);
       }
-    }, 40);
+    }, 40, ATTRIBUTION_PARAMS_V1);
   });
 });
 
