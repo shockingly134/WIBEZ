@@ -125,7 +125,6 @@ export default function PlanScreen() {
     <Screen>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
         <View style={s.header}>
-          <Text accessibilityRole="header" style={s.heading}>Plan something</Text>
           <StepIndicator step={step} />
         </View>
 
@@ -178,7 +177,6 @@ export default function PlanScreen() {
 
 const useStyles = makeStyles((t) => ({
   header: { width: "100%", maxWidth: 560, alignSelf: "center", paddingHorizontal: space.lg, paddingTop: space.lg, gap: space.md },
-  heading: { ...type.heading, color: t.dim },
   content: { width: "100%", maxWidth: 560, alignSelf: "center", padding: space.lg, paddingBottom: space.xxl },
   bar: {
     width: "100%", maxWidth: 560, alignSelf: "center", paddingHorizontal: space.lg, paddingTop: space.md, gap: space.sm,

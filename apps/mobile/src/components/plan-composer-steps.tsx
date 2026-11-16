@@ -136,7 +136,7 @@ export function StepWhat({ state, issue, reg, onActivity, onName, onSubmit }: {
         <TextInput
           ref={reg("name", "group") as never}
           value={state.name ?? suggestTitle(state.activity)} onChangeText={onName}
-          placeholder={suggestTitle(state.activity) || "Badminton with the group"} placeholderTextColor={t.dim}
+          placeholder={suggestTitle(state.activity) || "Pick an activity first"} placeholderTextColor={t.dim}
           accessibilityLabel="Plan name, optional" returnKeyType="next" onSubmitEditing={onSubmit}
           style={s.input} maxLength={TITLE_MAX}
         />
