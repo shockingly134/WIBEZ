@@ -538,8 +538,9 @@ options that one of the other two is priced out: the true lift is above ln 2.
 
 After the withdrawals, a pruning pass tries to put each withdrawn content
 back, latest first, and keeps it released whenever `none` still passes. On
-the calibration rounds it never changed a result, so the greedy order is not
-what limits release rates. Letting withdrawn worlds fall through to coarser
+the calibration rounds it turned 5–24 `none` releases per 3,200 rounds into
+plans (about 1% of rounds at ln 4), so the greedy order is not what mainly
+limits release rates. Letting withdrawn worlds fall through to coarser
 views, instead of straight to `none`, might release more. It is not
 implemented.
 
@@ -612,6 +613,51 @@ cheaper halal-ok one, could help" is true whether or not a plan exists. The
 structural fix is the anchor option below: with a cheap halal-ok option on
 the table, `insufficient_options` did not occur at all in the calibration
 rounds. Both behaviours are tested in `gate-public.test.ts` ("no plan").
+
+### Anchor option
+
+`anchorOptions(options, priceFloorCents)` and `hasAnchorOption` in
+`planning/anchor.ts` return the options that are halal-ok and priced at or
+below a public price floor. They read only option attributes, never a member
+record, so whether a round has an anchor is public. The solver's decision rule
+is unchanged. An anchor guarantees an inclusive plan only for members whose
+ceiling is at or above the floor; a member priced out of the anchor (or
+unavailable for it) still breaks the guarantee.
+
+Measured with the calibration harness (below), floor $10, 200 rounds per
+(n, m) cell, n = 3..6, m = 3..4, 1,600 rounds per generator. "Natural" rounds
+are as generated; in "injected" rounds the last option is replaced by a
+halal-ok option at $10.
+
+| | harsh | mild |
+|---|---|---|
+| natural rounds with an anchor | 649 (41%) | 556 (35%) |
+| `insufficient_options`, rounds without an anchor | 65 of 951 | 2 of 1,044 |
+| `insufficient_options`, rounds with an anchor | 0 | 0 |
+| anchor chosen when present (natural) | 481 of 649 (74%) | 190 of 556 (34%) |
+| anchor chosen when injected | 1,217 of 1,600 (76%) | 766 of 1,600 (48%) |
+
+Share of exact rounds with an informative release (not `none`), v2 setting
+(public, increase, ln 3) and the v1-style settings for comparison:
+
+| setting | harsh: no anchor | harsh: anchor | harsh: injected | mild: no anchor | mild: anchor | mild: injected |
+|---|---|---|---|---|---|---|
+| public / increase / ln 2 | 4% | 12% | 8% | 14% | 19% | 16% |
+| public / increase / ln 3 | 13% | 24% | 22% | 31% | 34% | 32% |
+| public / increase / ln 4 | 21% | 35% | 32% | 42% | 45% | 43% |
+| actual / increase / ln 2 | 65% | 85% | 86% | 95% | 98% | 98% |
+| actual / both / ln 2 | 14% | 39% | 30% | 37% | 47% | 48% |
+
+What this shows. An anchor removes "no plan" entirely on both generators.
+It raises the public release rate on the harsh generator (13% → 22–24% at
+ln 3) and barely moves it on the mild one (31% → 32–34%). But under the
+harsh generator the anchor is chosen three times out of four, so on that
+distribution it largely *becomes* the plan: the cheap halal-ok option wins
+because it is the one everyone can attend. That is close to the "it always
+wins, so the feature is pointless" case. Under the mild generator it wins
+about half the time when injected. The natural/anchor split is also not a
+controlled comparison: rounds that happen to contain a cheap halal-ok option
+differ in other ways. The injected column is the controlled one.
 
 ### What the defaults do, and what is uncalibrated
 
