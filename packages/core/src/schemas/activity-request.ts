@@ -111,6 +111,34 @@ export const RequestVoteSchema = z.object({
   plan_version: z.number().int().positive(),
 });
 
+/**
+ * One vote as a chat plan card shows it. `current_member` is false for someone
+ * who has since left the group: their vote still exists, but a card counting
+ * "who is still to answer" must count the group as it is now.
+ */
+export const PlanCardVoteSchema = z.object({
+  user_id:        z.string().uuid(),
+  display_name:   z.string(),
+  avatar_url:     z.string().nullable(),
+  vote:           VoteSchema,
+  /** Ordered: the first index is the voter's first choice of time. */
+  window_prefs:   z.array(z.number().int().nonnegative()),
+  voted_at:       z.string().datetime({ offset: true }),
+  current_member: z.boolean(),
+});
+
+export const PlanCardSchema = ActivityRequestSchema.extend({
+  /** The organiser's display name, so a card can say who is running it. */
+  organiser_name: z.string().nullable(),
+  votes: z.array(PlanCardVoteSchema),
+});
+
+/** `GET /groups/:groupId/plan-cards` — every plan in the group, oldest first. */
+export const GroupPlanCardsSchema = z.object({
+  member_count: z.number().int().nonnegative(),
+  plans:        z.array(PlanCardSchema),
+});
+
 export type ActivityRequest       = z.infer<typeof ActivityRequestSchema>;
 export type CreateActivityRequest = z.infer<typeof CreateActivityRequestSchema>;
 export type UpdateActivityRequest = z.infer<typeof UpdateActivityRequestSchema>;
@@ -119,3 +147,6 @@ export type RequestSource         = z.infer<typeof RequestSourceSchema>;
 export type PreferredWindow       = z.infer<typeof PreferredWindowSchema>;
 export type RequestVote           = z.infer<typeof RequestVoteSchema>;
 export type Vote                  = z.infer<typeof VoteSchema>;
+export type PlanCardVote           = z.infer<typeof PlanCardVoteSchema>;
+export type PlanCard               = z.infer<typeof PlanCardSchema>;
+export type GroupPlanCards         = z.infer<typeof GroupPlanCardsSchema>;

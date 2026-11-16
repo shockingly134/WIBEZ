@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator, Animated, Easing, Image, Pressable, StyleSheet,
+  ActivityIndicator, Animated, Easing, Image, Platform, Pressable, StyleSheet,
   Text, View, type AccessibilityRole, type StyleProp, type ViewStyle,
 } from "react-native";
 import { useMotionActive, useReducedMotion } from "@/lib/motion";
@@ -47,10 +47,14 @@ export function Card({
 
 /** A press that acknowledges itself. Scale plus a light tap, nothing more. */
 export function Touchable({
-  children, onPress, style, haptic = "light", disabled, accessibilityLabel, accessibilityHint, selected, expanded, surfaceFeedback = false, accessibilityRole = "button",
+  children, onPress, style, haptic = "light", disabled, accessibilityLabel, accessibilityHint, selected, expanded, surfaceFeedback = false, accessibilityRole = "button", checked, accessibilityValue, focusable,
 }: {
   children: ReactNode; onPress: () => void; style?: StyleProp<ViewStyle>;
   haptic?: "light" | "medium" | "none"; disabled?: boolean; accessibilityLabel?: string; accessibilityHint?: string; selected?: boolean; expanded?: boolean; surfaceFeedback?: boolean; accessibilityRole?: AccessibilityRole;
+  /** For radio and checkbox roles: announced as checked rather than selected. */
+  checked?: boolean; accessibilityValue?: { text: string };
+  /** Pass false to leave a control out of the Tab order (roving focus). Omit to keep the default. */
+  focusable?: boolean;
 }) {
   const scale = useRef(new Animated.Value(1)).current;
   const selection = useRef(new Animated.Value(1)).current;
@@ -104,8 +108,23 @@ export function Touchable({
 
   return (
     <Pressable
-      accessibilityRole={accessibilityRole} accessibilityLabel={accessibilityLabel} accessibilityHint={accessibilityHint} accessibilityState={{ disabled: !!disabled, selected, expanded }}
+      accessibilityRole={accessibilityRole} accessibilityLabel={accessibilityLabel} accessibilityHint={accessibilityHint} accessibilityState={{ disabled: !!disabled, selected, expanded, ...(checked === undefined ? {} : { checked }) }}
+      accessibilityValue={accessibilityValue}
+      // react-native-web 0.20 drops accessibilityState and accessibilityValue,
+      // so the browser needs the ARIA spelling as well.
+      aria-checked={checked}
+      aria-valuetext={accessibilityValue?.text}
+      {...(focusable === undefined ? {} : { focusable, tabIndex: focusable ? 0 : -1 })}
       disabled={disabled}
+      // Browsers activate a radio or checkbox with Space as well as Enter;
+      // react-native-web only maps Space for buttons.
+      {...(Platform.OS === "web" && (accessibilityRole === "radio" || accessibilityRole === "checkbox") ? {
+        onKeyDown: (e: { key: string; preventDefault: () => void }) => {
+          if (disabled || (e.key !== " " && e.key !== "Spacebar")) return;
+          e.preventDefault();
+          onPress();
+        },
+      } : {})}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       onHoverIn={() => setHovered(true)}

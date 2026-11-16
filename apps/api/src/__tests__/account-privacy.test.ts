@@ -30,7 +30,9 @@ describe("account deletion private data",()=>{
     await sql`INSERT INTO durable_jobs(kind,idempotency_key,payload) VALUES('assistant.complete',${randomUUID()},${JSON.stringify({user_id:doomed,message_id:message!.id})})`;
     await sql`INSERT INTO durable_jobs(kind,idempotency_key,payload) VALUES('notification.deliver',${randomUUID()},${JSON.stringify({notificationId:notification!.id})})`;
     const [receipt]=await sql`INSERT INTO wallet_receipts(user_id,mime_type,image_bytes) VALUES(${doomed},'image/png',${Buffer.from('private-receipt')}) RETURNING id`;
-    await sql`INSERT INTO wallet_expense_details(expense_id,receipt_id) VALUES(${expenseId},${receipt!.id})`;
+    // Creating an expense now writes its wallet detail row, so attach the receipt to that row.
+    await sql`INSERT INTO wallet_expense_details(expense_id,receipt_id) VALUES(${expenseId},${receipt!.id})
+      ON CONFLICT (expense_id) DO UPDATE SET receipt_id=EXCLUDED.receipt_id`;
     await sql`INSERT INTO wallet_receipt_usage(user_id,day,uploads) VALUES(${doomed},current_date,1)`;
     await sql`INSERT INTO wallet_drafts(user_id,label,expense) VALUES(${doomed},'Private draft','{}')`;
     await sql`INSERT INTO wallet_recurring(user_id,label,cadence,next_at,expense) VALUES(${doomed},'Private recurring','monthly',now(),'{}')`;

@@ -26,6 +26,7 @@ export const requestRoutes = new Hono();
  */
 const REQUEST_PATHS = [
   "/groups/:groupId/requests",
+  "/groups/:groupId/plan-cards",
   "/requests/:id",
   "/requests/:id/*",
 ] as const;
@@ -198,6 +199,55 @@ requestRoutes.get("/groups/:groupId/requests", async (c) => {
     SELECT * FROM activity_requests WHERE group_id = ${groupId}::uuid
     ORDER BY created_at DESC`;
   return ok(c, rows);
+});
+
+/**
+ * Every plan in a group with the votes behind it, in one read — what the chat's
+ * plan cards render from. `GET /requests/:id` has the same votes for one plan,
+ * so a chat with several plans would otherwise poll once per card.
+ *
+ * Read-only, and authorised exactly like the plan list beside it. Votes from
+ * people who have since left are returned but flagged, so a client can count
+ * the current members without treating anybody's silence as an answer.
+ */
+requestRoutes.get("/groups/:groupId/plan-cards", async (c) => {
+  const actor = c.get("actor");
+  const groupId = c.req.param("groupId");
+  await requireMember(groupId, actor);
+
+  const plans = await sql`
+    SELECT r.*, o.display_name AS organiser_name
+    FROM activity_requests r
+    LEFT JOIN users o ON o.id = COALESCE(r.organiser_id, r.created_by)
+    WHERE r.group_id = ${groupId}::uuid
+    ORDER BY r.created_at, r.id`;
+  const ids = plans.map((p) => p.id as string);
+  const votes = ids.length === 0 ? [] : await sql`
+    SELECT v.request_id, v.user_id, v.vote, v.window_prefs,
+           to_json(v.voted_at) #>> '{}' AS voted_at,
+           u.display_name, u.avatar_url,
+           EXISTS (
+             SELECT 1 FROM group_members gm
+             WHERE gm.group_id = ${groupId}::uuid AND gm.user_id = v.user_id
+               AND gm.left_at IS NULL
+           ) AS current_member
+    FROM request_votes v JOIN users u ON u.id = v.user_id
+    WHERE v.request_id = ANY(${ids}::uuid[])
+    ORDER BY v.voted_at, v.user_id`;
+  const [members] = await sql`
+    SELECT count(*)::int AS n FROM group_members
+    WHERE group_id = ${groupId}::uuid AND left_at IS NULL`;
+
+  const byPlan = new Map<string, Record<string, unknown>[]>();
+  for (const { request_id, ...vote } of votes) {
+    const list = byPlan.get(request_id as string) ?? [];
+    list.push(vote);
+    byPlan.set(request_id as string, list);
+  }
+  return ok(c, {
+    member_count: members!.n as number,
+    plans: plans.map((p) => ({ ...p, votes: byPlan.get(p.id as string) ?? [] })),
+  });
 });
 
 requestRoutes.get("/requests/:id", async (c) => {
