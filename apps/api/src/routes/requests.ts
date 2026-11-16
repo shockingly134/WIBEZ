@@ -27,6 +27,7 @@ export const requestRoutes = new Hono();
 const REQUEST_PATHS = [
   "/groups/:groupId/requests",
   "/groups/:groupId/plan-cards",
+  "/me/plans-needing-vote",
   "/requests/:id",
   "/requests/:id/*",
 ] as const;
@@ -247,6 +248,62 @@ requestRoutes.get("/groups/:groupId/plan-cards", async (c) => {
   return ok(c, {
     member_count: members!.n as number,
     plans: plans.map((p) => ({ ...p, votes: byPlan.get(p.id as string) ?? [] })),
+  });
+});
+
+/** How many rows the home screen's "Needs you" strip can ever show. */
+const NEEDS_VOTE_LIMIT = 10;
+
+/**
+ * Plans waiting for the caller's answer, across all their groups: votable
+ * status, a group they are currently in that is not archived, and no vote row
+ * from them. Oldest first, capped, with `total` for a "+N more". One query:
+ * the window count runs before the LIMIT, and the per-plan tallies are lateral
+ * subqueries over only the rows that survive it. Read-only.
+ */
+requestRoutes.get("/me/plans-needing-vote", async (c) => {
+  const actor = c.get("actor");
+  const votable = [...VOTABLE];
+  const rows = await sql`
+    WITH waiting AS (
+      SELECT r.id, r.title, r.version, r.group_id, g.name AS group_name,
+             COALESCE(r.organiser_id, r.created_by) AS organiser_id,
+             r.budget_per_head_cents, r.preferred_windows, r.created_at,
+             count(*) OVER ()::int AS total
+      FROM activity_requests r
+      JOIN groups g ON g.id = r.group_id AND g.archived_at IS NULL
+      JOIN group_members me ON me.group_id = r.group_id
+                           AND me.user_id = ${actor.id}::uuid AND me.left_at IS NULL
+      WHERE r.status::text = ANY(${votable}::text[])
+        AND NOT EXISTS (
+          SELECT 1 FROM request_votes v
+          WHERE v.request_id = r.id AND v.user_id = ${actor.id}::uuid)
+      ORDER BY r.created_at, r.id
+      LIMIT ${NEEDS_VOTE_LIMIT}
+    )
+    SELECT w.id, w.title, w.version, w.group_id, w.group_name, w.total,
+           o.display_name AS organiser_name,
+           w.budget_per_head_cents, w.preferred_windows,
+           t.in_count, t.maybe_count, t.out_count, m.member_count
+    FROM waiting w
+    LEFT JOIN users o ON o.id = w.organiser_id
+    CROSS JOIN LATERAL (
+      SELECT count(*) FILTER (WHERE v.vote = 'in')::int    AS in_count,
+             count(*) FILTER (WHERE v.vote = 'maybe')::int AS maybe_count,
+             count(*) FILTER (WHERE v.vote = 'out')::int   AS out_count
+      FROM request_votes v
+      JOIN group_members gm ON gm.group_id = w.group_id AND gm.user_id = v.user_id
+                           AND gm.left_at IS NULL
+      WHERE v.request_id = w.id
+    ) t
+    CROSS JOIN LATERAL (
+      SELECT count(*)::int AS member_count FROM group_members gm
+      WHERE gm.group_id = w.group_id AND gm.left_at IS NULL
+    ) m
+    ORDER BY w.created_at, w.id`;
+  return ok(c, {
+    total: rows.length === 0 ? 0 : (rows[0]!.total as number),
+    plans: rows.map(({ total: _total, ...plan }) => plan),
   });
 });
 

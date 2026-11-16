@@ -139,6 +139,32 @@ export const GroupPlanCardsSchema = z.object({
   plans:        z.array(PlanCardSchema),
 });
 
+/**
+ * One plan waiting for the caller's answer, as a row on the home screen needs
+ * it and no more. Counts are of current members only.
+ */
+export const PlanNeedingVoteSchema = z.object({
+  id:                    z.string().uuid(),
+  title:                 z.string(),
+  version:               z.number().int().positive(),
+  group_id:              z.string().uuid(),
+  group_name:            z.string(),
+  organiser_name:        z.string().nullable(),
+  /** integer cents, always */
+  budget_per_head_cents: z.number().int().nonnegative().nullable(),
+  preferred_windows:     z.array(PreferredWindowSchema),
+  in_count:              z.number().int().nonnegative(),
+  maybe_count:           z.number().int().nonnegative(),
+  out_count:             z.number().int().nonnegative(),
+  member_count:          z.number().int().nonnegative(),
+});
+
+/** `GET /me/plans-needing-vote` — oldest first, at most 10; `total` counts them all. */
+export const PlansNeedingVoteSchema = z.object({
+  total: z.number().int().nonnegative(),
+  plans: z.array(PlanNeedingVoteSchema),
+});
+
 export type ActivityRequest       = z.infer<typeof ActivityRequestSchema>;
 export type CreateActivityRequest = z.infer<typeof CreateActivityRequestSchema>;
 export type UpdateActivityRequest = z.infer<typeof UpdateActivityRequestSchema>;
@@ -150,3 +176,5 @@ export type Vote                  = z.infer<typeof VoteSchema>;
 export type PlanCardVote           = z.infer<typeof PlanCardVoteSchema>;
 export type PlanCard               = z.infer<typeof PlanCardSchema>;
 export type GroupPlanCards         = z.infer<typeof GroupPlanCardsSchema>;
+export type PlanNeedingVote        = z.infer<typeof PlanNeedingVoteSchema>;
+export type PlansNeedingVote       = z.infer<typeof PlansNeedingVoteSchema>;
