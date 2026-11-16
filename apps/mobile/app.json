@@ -43,8 +43,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Choose photos to share in Wibez posts and stories.",
-          "cameraPermission": false,
+          "photosPermission": "Choose photos for posts or private expense receipts.",
+          "cameraPermission": "Allow WIBEZ to photograph a bill for an expense draft.",
           "microphonePermission": "Allow WIBEZ to transcribe your voice into a draft message."
         }
       ],

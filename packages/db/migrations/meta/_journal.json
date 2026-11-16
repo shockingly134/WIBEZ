@@ -232,6 +232,20 @@
       "when": 1794715200002,
       "tag": "0029_group_host_default_off",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1794715200003,
+      "tag": "0030_payment_foundation",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1794715200004,
+      "tag": "0031_document_ai_receipts",
+      "breakpoints": true
     }
   ]
 }

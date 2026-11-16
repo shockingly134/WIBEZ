@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { sql } from "../db";
 import { checkLedgerDrift } from "../services/expenses";
@@ -62,6 +63,25 @@ describe("adding an expense", () => {
     expect(shares.filter((s) => s.amount_cents === 2_000)).toHaveLength(4);
   });
 
+  it("uses shared reviewed receipt validation and retries legacy requests without duplicate expenses", async () => {
+    const idempotency_key = randomUUID();
+    const body = { description: "Reviewed legacy receipt", total_cents: 900, split: { mode: "exact", amounts: [{ user_id: owner, amount_cents: 900 }] }, category: "Food", idempotency_key,
+      receipt_itemisation: { items: [{ label: "Meal", amount_cents: 1000, participants: [owner] }], adjustments: [{ label: "Discount", amount_cents: -100 }], total_cents: 900 } };
+    const first = await post(owner, `/groups/${groupId}/expenses`, body);
+    expect(first.status).toBe(201); expect(first.body.data.shares[0].amount_cents).toBe(900);
+    const retry = await post(owner, `/groups/${groupId}/expenses`, body);
+    expect(retry.status).toBe(201); expect(retry.body.data.id).toBe(first.body.data.id);
+    const [details] = await sql`SELECT category FROM wallet_expense_details WHERE expense_id=${first.body.data.id}`;
+    expect(details!.category).toBe("Food");
+    const invalid = await post(owner, `/groups/${groupId}/expenses`, { ...body, idempotency_key: randomUUID(), receipt_itemisation: { ...body.receipt_itemisation, total_cents: 901 } });
+    expect(invalid.status).toBe(400); expect(invalid.body.error.code).toBe("receipt_total_mismatch");
+    const key = randomUUID();
+    const correction = { description: "Reviewed correction", total_cents: 800, split: { mode: "exact", amounts: [{ user_id: owner, amount_cents: 800 }] }, idempotency_key: key };
+    const revised = await post(owner, `/expenses/${first.body.data.id}/revise`, correction);
+    expect(revised.status).toBe(201);
+    const revisedRetry = await post(owner, `/expenses/${first.body.data.id}/revise`, correction);
+    expect(revisedRetry.status).toBe(201); expect(revisedRetry.body.data.id).toBe(revised.body.data.id);
+  });
   it("stores the shares so they sum to the total in the database too", async () => {
     const r = await addExpense({ total_cents: 7_777 });
     const [row] = await sql`
@@ -275,7 +295,7 @@ describe("balances", () => {
 
     const sheet = (await get(owner, `/groups/${gid}/balances`)).body.data;
     expect(sheet.transfers).toEqual([
-      { from_user_id: a, to_user_id: owner, amount_cents: 3_000 },
+      { from_user_id: a, to_user_id: owner, amount_cents: 3_000, pending_cents: 0, additional_cents: 3_000 },
     ]);
   });
 

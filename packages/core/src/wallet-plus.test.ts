@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { convertToSgd, csvCell, decimalMinor, decimalRatio, parseExpenseCsv, receiptSplit, WalletExpenseSchema } from "./wallet-plus";
+import { convertToSgd, csvCell, decimalMinor, decimalRatio, parseExpenseCsv, receiptSplit, reconciledReceiptSplit, WalletExpenseSchema } from "./wallet-plus";
 import { splitExpense } from "./split";
 
 describe("wallet provenance and cent conservation", () => {
@@ -44,5 +44,27 @@ describe("safe CSV import and export", () => {
   });
   it("prevents spreadsheet formulas even after whitespace", () => {
     expect(csvCell("=HYPERLINK(\"evil\")")).toContain("'=HYPERLINK"); expect(csvCell("  @SUM(A1)")).toContain("'  @SUM"); expect(csvCell("Dinner")).toBe('"Dinner"');
+  });
+});
+
+describe("reviewed receipt bill adjustments", () => {
+  it("has no implicit taxes or service charge", () => {
+    expect(receiptSplit([{ label: "Meal", amount_cents: 1000, participants: ["a"] }]).total_cents).toBe(1000);
+  });
+  it("allocates bill discounts and charges proportionally with exact cents", () => {
+    const result = reconciledReceiptSplit({ items: [{ label: "Meal", amount_cents: 1000, participants: ["a"] }, { label: "Drink", amount_cents: 500, participants: ["b"] }], adjustments: [{ label: "Discount", amount_cents: -200 }, { label: "Service", amount_cents: 50 }], total_cents: 1350 });
+    expect(result.split).toEqual({ mode: "exact", amounts: [{ user_id: "a", amount_cents: 900 }, { user_id: "b", amount_cents: 450 }] });
+  });
+  it("rejects unmatched totals, missing assignments and negative final totals", () => {
+    const items = [{ label: "Meal", amount_cents: 1000, participants: ["a"] }];
+    expect(() => reconciledReceiptSplit({ items, adjustments: [], total_cents: 1001 })).toThrow(/reconcile/);
+    expect(() => reconciledReceiptSplit({ items: [{ ...items[0]!, participants: [] }], adjustments: [], total_cents: 1000 })).toThrow(/assign/);
+    expect(() => reconciledReceiptSplit({ items, adjustments: [{ label: "Discount", amount_cents: -1100 }], total_cents: -100 })).toThrow();
+  });
+  it("conserves every cent for shared items and rounding ties", () => {
+    for (let total = 1; total <= 200; total++) {
+      const result = reconciledReceiptSplit({ items: [{ label: "Shared", amount_cents: 200, participants: ["a", "b", "c"] }], adjustments: [{ label: "Bill adjustment", amount_cents: total - 200 }], total_cents: total });
+      expect(result.split.mode === "exact" && result.split.amounts.reduce((sum, share) => sum + share.amount_cents, 0)).toBe(total);
+    }
   });
 });

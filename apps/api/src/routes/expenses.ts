@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { z } from "zod";
 import {
@@ -7,24 +8,23 @@ import {
   pairwiseDebts,
   settlementReference,
   simplifyDebts,
-  splitExpense,
+  WalletExpenseSchema,
   convertToSgd, SettlementCreateSchema,
   type SettlementCreateInput, type SettlementForeignPayment, type WalletRate,
-  type SplitInput,
 } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, conflict, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
 import { membershipOf, requireGroupWritable } from "../services/groups";
 import { isBlockedBetween } from "../services/blocks";
-import { enqueueExpenseNotifications, enqueueSettlementNotification } from "../services/notification-reminders";
+import { saveWalletExpense } from "../services/wallet-plus";
+import { enqueueSettlementNotification } from "../services/notification-reminders";
 import {
   forbiddenPairs,
   ledgerFor,
   requireSplitParticipant,
   requireExpenseWriteAccess,
   toExpenseError,
-  toSplitError,
 } from "../services/expenses";
 
 /**
@@ -65,34 +65,11 @@ for (const path of EXPENSE_PATHS) expenseRoutes.use(path, requireAuth);
 /* ── validation ───────────────────────────────────────────────────────────── */
 
 const uuid = z.string().uuid();
-const cents = z.number().int();
 
-const SplitInputSchema: z.ZodType<SplitInput> = z.discriminatedUnion("mode", [
-  z.object({ mode: z.literal("equal"), participants: z.array(uuid) }),
-  z.object({ mode: z.literal("exact"),
-    amounts: z.array(z.object({ user_id: uuid, amount_cents: cents })) }),
-  z.object({ mode: z.literal("percent"),
-    parts: z.array(z.object({ user_id: uuid, basis_points: cents })) }),
-  z.object({ mode: z.literal("shares"),
-    weights: z.array(z.object({ user_id: uuid, weight: cents })) }),
-  z.object({ mode: z.literal("adjustment"), participants: z.array(uuid),
-    adjustments: z.array(z.object({ user_id: uuid, delta_cents: cents })) }),
-  z.object({ mode: z.literal("itemised"),
-    items: z.array(z.object({
-      label: z.string().min(1).max(80),
-      amount_cents: cents,
-      participants: z.array(uuid),
-    })) }),
-]);
-
-const CreateExpenseSchema = z.object({
-  request_id:  uuid.nullish(),
-  /** Who is out of pocket. Defaults to the caller, which is the normal case. */
-  paid_by:     uuid.nullish(),
-  description: z.string().min(1).max(140),
-  total_cents: z.number().int().positive().max(MAX_EXPENSE_CENTS),
-  spent_at:    z.string().datetime({ offset: true }).nullish(),
-  split:       SplitInputSchema,
+// Legacy clients may omit time and retry keys. All expense fields use the core schema.
+const CreateExpenseSchema = WalletExpenseSchema.innerType().omit({ group_id: true }).extend({
+  spent_at: WalletExpenseSchema.innerType().shape.spent_at.nullish(),
+  idempotency_key: WalletExpenseSchema.innerType().shape.idempotency_key.optional(),
 });
 
 const parse = async <S extends z.ZodTypeAny>(
@@ -105,37 +82,6 @@ const parse = async <S extends z.ZodTypeAny>(
   }
   return parsed.data;
 };
-
-/** Everybody a split input names, deduplicated. */
-function participantsOf(input: SplitInput): string[] {
-  const out = new Set<string>();
-  if (input.mode === "equal") input.participants.forEach((p) => out.add(p));
-  else if (input.mode === "exact") input.amounts.forEach((a) => out.add(a.user_id));
-  else if (input.mode === "percent") input.parts.forEach((p) => out.add(p.user_id));
-  else if (input.mode === "shares") input.weights.forEach((w) => out.add(w.user_id));
-  else if (input.mode === "adjustment") input.participants.forEach((p) => out.add(p));
-  else for (const item of input.items) item.participants.forEach((p) => out.add(p));
-  return [...out];
-}
-
-/**
- * Everyone on an expense has to actually be in the group.
- *
- * `left_at IS NULL` on purpose: somebody who has left keeps their existing
- * debts, but cannot be added to a new bill for a night they were not part of.
- */
-async function assertAllInGroup(groupId: string, userIds: readonly string[]) {
-  if (userIds.length === 0) return;
-  const rows = await sql`
-    SELECT user_id FROM group_members
-    WHERE group_id = ${groupId}::uuid AND left_at IS NULL
-      AND user_id = ANY(${[...userIds]}::uuid[])`;
-  const present = new Set(rows.map((r) => r.user_id as string));
-  const missing = userIds.filter((id) => !present.has(id));
-  if (missing.length > 0) {
-    throw badRequest("not_a_group_member", `${missing.length} person(s) are not in this group`);
-  }
-}
 
 async function loadExpense(id: string) {
   const [row] = await sql`SELECT * FROM expenses WHERE id = ${id}::uuid`;
@@ -150,90 +96,18 @@ const withShares = async (expenseId: string) => sql`
   WHERE es.expense_id = ${expenseId}::uuid
   ORDER BY u.display_name`;
 
-/* ── writing an expense ───────────────────────────────────────────────────── */
-
-/**
- * Create an expense and its shares in one transaction.
- *
- * The shares come from the same `splitExpense` the mobile composer used to
- * render its preview, so what the group saw before tapping and what lands in
- * the database are the same arithmetic. Postgres then checks the sum at COMMIT
- * — if the two ever disagree, the write fails rather than banking a lost cent.
- */
-async function insertExpense(args: {
-  groupId: string;
-  actorId: string;
-  paidBy: string | null;
-  collectedBy: "member" | "wibez";
-  body: z.infer<typeof CreateExpenseSchema>;
-  roundingOffset: number;
-  supersedes?: string | null;
-}) {
-  const result = splitExpense({
-    total_cents: args.body.total_cents,
-    input: args.body.split,
-    rounding_offset: args.roundingOffset,
-  });
-  if (!result.ok) throw toSplitError(result.error, result.detail);
-
-  try {
-    return await sql.begin(async (tx) => {
-      const access=await requireExpenseWriteAccess(tx,args.groupId,args.actorId,!!args.supersedes);
-      const people=[...new Set([...participantsOf(args.body.split),...(args.paidBy?[args.paidBy]:[])])];
-      const members=await tx`SELECT user_id FROM group_members WHERE group_id=${args.groupId}::uuid AND user_id=ANY(${people}::uuid[]) AND left_at IS NULL FOR SHARE`;
-      if(members.length!==people.length)throw badRequest("not_a_group_member","A selected participant or payer has left this group.");
-      if (args.body.request_id) {
-        const [request] = await tx`SELECT 1 FROM activity_requests
-          WHERE id = ${args.body.request_id} AND group_id = ${args.groupId}`;
-        if (!request) throw badRequest("request_not_in_group", "That plan belongs to another group");
-      }
-      if (args.supersedes) {
-        const [original] = await tx`SELECT * FROM expenses WHERE id = ${args.supersedes} FOR UPDATE`;
-        if (!original || original.voided_at) throw conflict("expense_already_voided", "That expense has already been removed");
-        if(original.group_id!==args.groupId)throw forbidden("expense_group_mismatch","That expense belongs to another group.");
-        if(original.collected_by!=="member")throw forbidden("managed_expense","Booking-collected expenses must be handled through the booking console.");
-        if(original.created_by!==args.actorId&&original.paid_by!==args.actorId&&!access.platformAdmin&&!['owner','admin'].includes(access.role??''))throw forbidden("not_your_expense","Only its creator, payer or a group admin can correct this expense.");
-        await tx`SELECT set_config('app.expense_correction_reason',${access.platformAdmin?"Platform administrator approved this expense correction.":"Expense correction approved by an authorised group member."},true)`;
-        await tx`UPDATE expenses SET voided_at = NOW(), voided_by = ${args.actorId} WHERE id = ${args.supersedes}`;
-      }
-      const [expense] = await tx`
-        INSERT INTO expenses
-          (group_id, request_id, collected_by, paid_by, created_by, description,
-           total_cents, split_mode, split_input, rounding_offset, spent_at, supersedes)
-        VALUES (${args.groupId}::uuid, ${args.body.request_id ?? null},
-                ${args.collectedBy}, ${args.paidBy}, ${args.actorId},
-                ${args.body.description}, ${args.body.total_cents},
-                ${args.body.split.mode}, ${JSON.stringify(args.body.split)},
-                ${args.roundingOffset},
-                ${args.body.spent_at ?? new Date().toISOString()},
-                ${args.supersedes ?? null})
-        RETURNING *`;
-
-      const id = expense!.id as string;
-      for (const share of result.shares) {
-        await tx`
-          INSERT INTO expense_shares (expense_id, user_id, amount_cents, input_value)
-          VALUES (${id}, ${share.user_id}::uuid, ${share.amount_cents}, ${share.input_value})`;
-      }
-      return expense!;
-    });
-  } catch (err) {
-    throw toExpenseError(err);
-  }
-}
-
-/**
- * The rounding offset for the next expense in a group.
- *
- * Somebody has to take the leftover cent, and over a year of Fridays it should
- * not always be whoever sorts first. The pure function cannot rotate fairly on
- * its own — that needs state — so the counter lives here and is stored on the
- * row, which keeps any re-derivation exact.
- */
-async function nextRoundingOffset(groupId: string): Promise<number> {
-  const [row] = await sql`
-    SELECT count(*)::int AS n FROM expenses WHERE group_id = ${groupId}::uuid`;
-  return (row?.n as number) ?? 0;
+/** Adapt the historical response while every ledger write uses the shared transaction. */
+async function legacyExpense(actor: Parameters<typeof saveWalletExpense>[0], groupId: string, body: z.infer<typeof CreateExpenseSchema>, original?: Record<string, unknown>) {
+  const result = await saveWalletExpense(actor, {
+    ...body, group_id: groupId,
+    paid_by: body.paid_by ?? (original?.paid_by as string | null | undefined) ?? actor.id,
+    spent_at: body.spent_at ?? new Date().toISOString(),
+    idempotency_key: body.idempotency_key ?? randomUUID(),
+    supersedes: original ? original.id as string : body.supersedes,
+    correction_reason: original ? body.correction_reason ?? "Expense correction approved by an authorised group member." : body.correction_reason,
+  }, { defaultSpentAt: !body.spent_at });
+  const expense = await loadExpense(result.id);
+  return { ...expense, shares: await withShares(result.id) };
 }
 
 expenseRoutes.post("/groups/:groupId/expenses", async (c) => {
@@ -246,26 +120,7 @@ expenseRoutes.post("/groups/:groupId/expenses", async (c) => {
 
   await requireGroupWritable(groupId, actor);
   const body = await parse(c, CreateExpenseSchema);
-  const paidBy = body.paid_by ?? actor.id;
-
-  // Recording that somebody *else* paid is fine and common — it only ever
-  // creates a credit for them. They still have to be in the group.
-  await assertAllInGroup(groupId, [...new Set([...participantsOf(body.split), paidBy])]);
-
-  if (body.request_id) {
-    const [req] = await sql`
-      SELECT 1 FROM activity_requests
-      WHERE id = ${body.request_id}::uuid AND group_id = ${groupId}::uuid`;
-    if (!req) throw badRequest("request_not_in_group", "That plan belongs to another group");
-  }
-
-  const expense = await insertExpense({
-    groupId, actorId: actor.id, paidBy, collectedBy: "member", body,
-    roundingOffset: await nextRoundingOffset(groupId),
-  });
-  await enqueueExpenseNotifications(expense.id as string).catch(()=>console.error("Expense notification could not be queued"));
-
-  return ok(c, { ...expense, shares: await withShares(expense.id as string) }, 201);
+  return ok(c, await legacyExpense(actor, groupId, body), 201);
 });
 
 expenseRoutes.get("/groups/:groupId/expenses", async (c) => {
@@ -290,10 +145,18 @@ expenseRoutes.get("/groups/:groupId/expenses", async (c) => {
 });
 
 expenseRoutes.get("/expenses/:id", async (c) => {
+  c.header("Cache-Control", "private, no-store");
   const actor = c.get("actor");
   const expense = await loadExpense(c.req.param("id"));
   await requireSplitParticipant(expense.group_id as string, actor);
-  return ok(c, { ...expense, shares: await withShares(expense.id as string) });
+  const [details] = await sql`SELECT CASE WHEN r.user_id=${actor.id} THEN r.id ELSE NULL END AS receipt_id,
+    u.display_name AS paid_by_name,u.avatar_url AS paid_by_avatar,
+    (SELECT count(*)::int FROM expense_shares s WHERE s.expense_id=e.id) AS participant_count,
+    (SELECT s.amount_cents FROM expense_shares s WHERE s.expense_id=e.id AND s.user_id=${actor.id}) AS your_share_cents
+    FROM expenses e LEFT JOIN users u ON u.id=e.paid_by LEFT JOIN wallet_expense_details d ON d.expense_id=e.id LEFT JOIN wallet_receipts r ON r.id=d.receipt_id WHERE e.id=${expense.id}`;
+  const [member] = await sql`SELECT m.role FROM group_members m JOIN groups g ON g.id=m.group_id WHERE m.group_id=${expense.group_id} AND m.user_id=${actor.id} AND m.left_at IS NULL AND g.archived_at IS NULL`;
+  const canAmend = expense.collected_by === "member" && !expense.voided_at && (actor.role === "admin" || (!!member && (expense.created_by === actor.id || expense.paid_by === actor.id || member.role === "owner" || member.role === "admin")));
+  return ok(c, { ...expense, ...details, can_amend: canAmend, receipt_id: details?.receipt_id ?? null, shares: await withShares(expense.id as string) });
 });
 
 /**
@@ -324,33 +187,8 @@ expenseRoutes.post("/expenses/:id/revise", async (c) => {
   const original = await loadExpense(c.req.param("id"));
   await assertMayAmend(original, actor.id, actor.role);
 
-  if (original.voided_at) {
-    throw conflict("expense_already_voided", "That expense has already been removed");
-  }
-  const [superseded] = await sql`
-    SELECT 1 FROM expenses WHERE supersedes = ${original.id}`;
-  if (superseded) {
-    throw conflict("expense_superseded", "That expense has already been corrected");
-  }
-
-  const groupId = original.group_id as string;
   const body = await parse(c, CreateExpenseSchema);
-  const paidBy = body.paid_by ?? (original.paid_by as string | null) ?? actor.id;
-  await assertAllInGroup(groupId, [...new Set([...participantsOf(body.split), paidBy])]);
-
-  const revision = await insertExpense({
-    groupId, actorId: actor.id, paidBy,
-    collectedBy: original.collected_by as "member" | "wibez",
-    body, roundingOffset: await nextRoundingOffset(groupId),
-    supersedes: original.id as string,
-  });
-  await enqueueExpenseNotifications(revision.id as string).catch(()=>console.error("Expense revision notification could not be queued"));
-
-  return ok(c, {
-    ...revision,
-    shares: await withShares(revision.id as string),
-    supersedes: original.id,
-  }, 201);
+  return ok(c, await legacyExpense(actor, original.group_id as string, body, original), 201);
 });
 
 expenseRoutes.post("/expenses/:id/void", async (c) => {
@@ -422,7 +260,12 @@ expenseRoutes.get("/groups/:groupId/balances", async (c) => {
       avatar_url:   byId.get(b.user_id)?.avatar_url ?? null,
       has_left:     byId.get(b.user_id)?.has_left ?? true,
     })),
-    transfers,
+    transfers: await Promise.all(transfers.map(async (transfer) => {
+      const [pending] = await sql`SELECT coalesce(sum(amount_cents),0)::bigint AS cents FROM settlements
+        WHERE group_id=${groupId}::uuid AND from_user_id=${transfer.from_user_id} AND to_user_id=${transfer.to_user_id} AND status='claimed'`;
+      const pending_cents = Number(pending?.cents ?? 0);
+      return { ...transfer, pending_cents, additional_cents: Math.max(0, transfer.amount_cents - pending_cents) };
+    })),
     /** What the caller personally owes or is owed. */
     you: balances.find((b) => b.user_id === actor.id)?.net_cents ?? 0,
   });
@@ -434,6 +277,7 @@ function assertSameSettlement(existing: Record<string, unknown> | undefined, act
   const fx = existing?.foreign_payment as SettlementForeignPayment | null;
   if (!existing || existing.from_user_id !== actorId || existing.to_user_id !== body.to_user_id
     || existing.amount_cents !== body.amount_cents || existing.method !== (body.method ?? "paynow")
+    || (existing.intent_id ?? null) !== (body.intent_id ?? null)
     || existing.note !== (body.note ?? null)
     || (fx?.currency ?? null) !== (body.foreign?.currency ?? null)
     || (fx?.amount_minor ?? null) !== (body.foreign?.amount_minor ?? null)
@@ -500,6 +344,7 @@ expenseRoutes.post("/groups/:groupId/settlements", async (c) => {
   }
 
   const settlementId = crypto.randomUUID();
+  let reference = settlementReference(settlementId);
   const row=await sql.begin(async(tx)=>{
     const parties=[actor.id,body.to_user_id].sort();
     const active=await tx`SELECT id FROM users WHERE id=ANY(${parties}::uuid[]) AND deleted_at IS NULL ORDER BY id FOR SHARE`;
@@ -512,11 +357,19 @@ expenseRoutes.post("/groups/:groupId/settlements", async (c) => {
         OR EXISTS(SELECT 1 FROM settlements WHERE group_id=${groupId}::uuid AND (from_user_id=${party} OR to_user_id=${party}))`;
       if(!eligible)throw forbidden("not_a_member","Both people need a membership or existing ledger relationship to settle this group.");
     }
+    if (body.intent_id) {
+      const [intent] = await tx`SELECT * FROM peer_payment_intents WHERE id=${body.intent_id} FOR UPDATE`;
+      if (!intent || intent.from_user_id !== actor.id || intent.to_user_id !== body.to_user_id || intent.group_id !== groupId || intent.amount_cents !== body.amount_cents || body.method !== "paynow") throw badRequest("intent_mismatch", "Open PayNow again for these payment details");
+      const [claimed] = await tx`SELECT * FROM settlements WHERE intent_id=${body.intent_id}`;
+      if (claimed) { assertSameSettlement(claimed, actor.id, { ...body, idempotency_key: undefined }); return claimed; }
+      if (new Date(intent.expires_at as string).getTime() <= Date.now()) throw conflict("intent_expired", "This PayNow instruction expired; open a new one");
+      reference = String(intent.reference);
+    }
     const [saved]=await tx`
     INSERT INTO settlements
-      (id, reference, group_id, from_user_id, to_user_id, amount_cents, method, note, idempotency_key, foreign_payment)
-    VALUES (${settlementId}, ${settlementReference(settlementId)}, ${groupId}::uuid, ${actor.id}, ${body.to_user_id}::uuid, ${body.amount_cents},
-            ${body.method}, ${body.note ?? null}, ${body.idempotency_key ?? null}, ${foreignPayment ? JSON.stringify(foreignPayment) : null}::jsonb)
+      (id, reference, group_id, from_user_id, to_user_id, amount_cents, method, note, idempotency_key, foreign_payment, intent_id)
+    VALUES (${settlementId}, ${reference}, ${groupId}::uuid, ${actor.id}, ${body.to_user_id}::uuid, ${body.amount_cents},
+            ${body.method}, ${body.note ?? null}, ${body.idempotency_key ?? null}, ${foreignPayment ? JSON.stringify(foreignPayment) : null}::jsonb, ${body.intent_id ?? null})
     ON CONFLICT (group_id, idempotency_key) WHERE idempotency_key IS NOT NULL
     DO NOTHING
     RETURNING *`;
@@ -533,7 +386,7 @@ expenseRoutes.post("/groups/:groupId/settlements", async (c) => {
   }
 
   await enqueueSettlementNotification(row.id as string).catch(()=>console.error("Settlement notification could not be queued"));
-  return ok(c, { ...row, reference: settlementReference(row.id as string) }, 201);
+  return ok(c, row, 201);
 });
 
 expenseRoutes.get("/groups/:groupId/settlements", async (c) => {
@@ -664,6 +517,12 @@ expenseRoutes.get("/groups/:groupId/settlements/:toUserId/paynow", async (c) => 
     throw forbidden("blocked", "You cannot settle up with them");
   }
 
+  await requireSplitParticipant(groupId, { ...actor, id: toUserId, role: "member" }).catch(() => {
+    throw badRequest("payee_not_in_group", "They are not part of this group’s money");
+  });
+  const [activePayee] = await sql`SELECT id FROM users WHERE id=${toUserId}::uuid AND deleted_at IS NULL`;
+  if (!activePayee) throw forbidden("account_unavailable", "This account is unavailable");
+
   const [proxy] = await sql`
     SELECT p.kind, p.value, p.display_name, p.shared_at, u.display_name AS user_name
     FROM payout_proxies p JOIN users u ON u.id = p.user_id
@@ -689,7 +548,15 @@ expenseRoutes.get("/groups/:groupId/settlements/:toUserId/paynow", async (c) => 
     throw badRequest("invalid_amount", "How much are you sending?");
   }
 
-  const reference = settlementReference(crypto.randomUUID());
+  const intent = await sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`peer:${groupId}:${actor.id}:${toUserId}:${amount}`},0))`;
+    const [existing] = await tx`SELECT i.* FROM peer_payment_intents i WHERE group_id=${groupId}::uuid AND from_user_id=${actor.id} AND to_user_id=${toUserId}::uuid AND amount_cents=${amount} AND expires_at>now() AND NOT EXISTS(SELECT 1 FROM settlements s WHERE s.intent_id=i.id) ORDER BY created_at DESC LIMIT 1`;
+    if (existing) return existing;
+    const id = crypto.randomUUID();
+    const [created] = await tx`INSERT INTO peer_payment_intents(id,group_id,from_user_id,to_user_id,amount_cents,reference) VALUES(${id},${groupId}::uuid,${actor.id},${toUserId}::uuid,${amount},${settlementReference(id)}) RETURNING *`;
+    return created!;
+  });
+  const reference = String(intent.reference);
   const payload = buildPayNowPayload({
     proxy: { kind: proxy.kind as "mobile" | "uen", value: proxy.value as string },
     amount_cents: amount,
@@ -699,6 +566,8 @@ expenseRoutes.get("/groups/:groupId/settlements/:toUserId/paynow", async (c) => 
 
   return ok(c, {
     qr_payload: payload,
+    intent_id: String(intent.id),
+    expires_at: intent.expires_at,
     reference,
     amount_cents: amount,
     /** Shown above the QR so the payer can check it against their banking app

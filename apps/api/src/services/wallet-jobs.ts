@@ -1,3 +1,4 @@
+import { processDocumentAiReceipt } from "./document-ai";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -28,7 +29,7 @@ export function nextRecurringDate(from: Date, cadence: "weekly" | "monthly", anc
 }
 async function scanOneReceipt() {
   const receipt = await sql.begin(async (tx) => {
-    const [row] = await tx`SELECT r.id,r.image_bytes,r.user_id FROM wallet_receipts r JOIN users u ON u.id=r.user_id
+    const [row] = await tx`SELECT r.id,r.image_bytes,r.user_id,r.provider,r.mime_type,r.cloud_consented_at FROM wallet_receipts r JOIN users u ON u.id=r.user_id
       WHERE u.deleted_at IS NULL AND (r.status='queued' OR (r.status='processing' AND r.started_at<now()-interval '5 minutes' AND r.attempts<3))
       ORDER BY r.created_at LIMIT 1 FOR UPDATE OF r SKIP LOCKED`;
     if (row) await tx`UPDATE wallet_receipts SET status='processing',started_at=now(),attempts=attempts+1,error=NULL WHERE id=${row.id}`;
@@ -39,6 +40,13 @@ async function scanOneReceipt() {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let expired = false;
   try {
+    if (receipt.provider === "google_document_ai") {
+      if (!receipt.cloud_consented_at) throw new Error("Cloud processing consent missing");
+      const result = await processDocumentAiReceipt(receipt.image_bytes as Buffer, receipt.mime_type as string);
+      const saved = await sql`UPDATE wallet_receipts SET status='ready',ocr_text=${result.text},ocr_lines=${JSON.stringify(result.structured.items.filter((item) => item.amount_cents != null).map((item) => ({ label: item.label, amount_cents: item.amount_cents })))},structured=${JSON.stringify(result.structured)} WHERE id=${receipt.id} AND status='processing' RETURNING id`;
+      if (saved.length) await enqueueNotification({ userId: receipt.user_id as string, category: "expense", title: "Receipt ready to review", body: "Check the suggested items, prices and participants before saving.", dedupeKey: `receipt:${receipt.id}`, data: { url: `/wallet/compose?receipt=${receipt.id}` } });
+      return;
+    }
     const { createWorker } = await import("tesseract.js");
     const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => { expired = true; reject(new Error("OCR timed out")); }, 90_000); });
     const cachePath = process.env.OCR_CACHE_DIR || join(tmpdir(), "wibez-ocr");

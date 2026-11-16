@@ -1,9 +1,11 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ScrollView, Text, TextInput, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import * as Crypto from "expo-crypto";
 import QRCode from "react-native-qrcode-svg";
-import { convertToSgd, decimalMinor, foreignForSgd, formatForeignMinor, settlementRateLabel, MAX_EXPENSE_CENTS, type SettlementCreateInput, type SettlementForeignPayment, type WalletRate } from "@wibez/core";
+import * as Clipboard from "expo-clipboard";
+import { saveQr, type QrImage } from "@/lib/wallet-files";
+import { parseDecimalCents, convertToSgd, decimalMinor, foreignForSgd, formatForeignMinor, settlementRateLabel, MAX_EXPENSE_CENTS, type SettlementCreateInput, type SettlementForeignPayment, type WalletRate } from "@wibez/core";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { money } from "@/lib/format";
@@ -18,7 +20,21 @@ type Method = "paynow" | "cash" | "other";
 export default function SettleScreen() {
   const { t } = useTheme(), s = useStyles();
   const { groupId, userId, amount } = useLocalSearchParams<{ groupId: string; userId: string; amount?: string }>();
-  const amountCents = Number(amount ?? 0);
+  const balances = useApi(() => api.money.balances(groupId!), [groupId]);
+  const settlements = useApi(() => api.money.settlements(groupId!), [groupId]);
+  const me = useApi(() => api.me(), []);
+  const [entered, setEntered] = useState("");
+  const [prepared, setPrepared] = useState(false);
+  const [otherMethods, setOtherMethods] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const qrImage = useRef<QrImage | null>(null);
+  const [amountCents, setAmountCents] = useState(Number(amount ?? 0));
+  const outgoing = (settlements.data ?? []).filter(s => s.from_user_id === me.data?.id && s.to_user_id === userId && s.status === "claimed");
+  const pendingCents = outgoing.reduce((sum, s) => sum + s.amount_cents, 0);
+  const pair = balances.data?.transfers.find(t => t.from_user_id === me.data?.id && t.to_user_id === userId);
+  const outstanding = pair?.amount_cents ?? 0;
+  const additional = Math.max(0, outstanding - pendingCents);
+  useEffect(() => { if (!prepared && balances.data && !entered) setEntered((additional / 100).toFixed(2)); }, [additional, balances.data, prepared, entered]);
   const valid = Number.isSafeInteger(amountCents) && amountCents > 0 && amountCents <= MAX_EXPENSE_CENTS;
   const [currency, setCurrency] = useState("SGD");
   const [paymentDate, setPaymentDate] = useState(() => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Singapore" }));
@@ -28,7 +44,7 @@ export default function SettleScreen() {
   const [savedFx, setSavedFx] = useState<SettlementForeignPayment | null>(null);
   const rateGeneration = useRef(0), sending = useRef(false), intent = useRef<SettlementCreateInput | null>(null);
   const payee = useApi(() => api.publicProfile(userId!), [userId]);
-  const qr = useApi(() => valid && currency === "SGD" ? api.money.peerPaynow(groupId!, userId!, amountCents) : Promise.resolve(null), [groupId, userId, amountCents, currency, valid]);
+  const qr = useApi(() => valid && prepared && currency === "SGD" ? api.money.peerPaynow(groupId!, userId!, amountCents) : Promise.resolve(null), [groupId, userId, amountCents, currency, valid, prepared]);
   function invalidateRate() { rateGeneration.current++; setRate(null); setOriginal(""); setRateLoading(false); setError(""); }
   async function getRate() {
     const generation = ++rateGeneration.current;
@@ -54,7 +70,7 @@ export default function SettleScreen() {
     if (!intent.current) {
       rateGeneration.current++;
       intent.current = {
-        to_user_id: userId!, amount_cents: converted, method, idempotency_key: Crypto.randomUUID(),
+        to_user_id: userId!, amount_cents: converted, method, intent_id: method === "paynow" ? qr.data?.intent_id : undefined, idempotency_key: Crypto.randomUUID(),
         foreign: currency !== "SGD" && rate ? { currency, amount_minor: originalMinor, rate_id: rate.id, payment_date: paymentDate } : null,
       };
       setLocked(true);
@@ -65,7 +81,19 @@ export default function SettleScreen() {
     } catch (e) { setError(e instanceof Error ? e.message : "Could not record the payment. Retry the same payment below."); }
     finally { sending.current = false; setBusy(false); }
   }
-  if (!valid) return <Screen><ErrorNotice message="Choose a valid SGD balance from your group before recording a payment." /></Screen>;
+  if (!prepared) return <Screen><ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
+    <Text style={s.title}>Pay someone back</Text><Text style={s.body}>To {payee.data?.display_name ?? "your group member"}</Text>
+    {balances.error && <ErrorNotice message={balances.error} onRetry={balances.reload} />}
+    {settlements.error && <ErrorNotice message={settlements.error} onRetry={settlements.reload} />}
+    <Text style={s.body}>Outstanding: {money(outstanding)}</Text>
+    {!!pendingCents && <Card style={{ gap: 12 }}><Text style={s.label}>{money(pendingCents)} awaiting confirmation</Text><Text style={s.body}>You already recorded this payment. Check its status before sending more. Your balance changes only when the recipient confirms receipt.</Text>{outgoing.map(entry => <View key={entry.id} style={{ gap: 8 }}><Text style={s.body}>{money(entry.amount_cents)} · {entry.reference}</Text><Button label="View payment in group" variant="secondary" onPress={() => router.push(`/groups/${groupId}/money`)} /></View>)}</Card>}
+    <Text style={s.label}>Amount to send · SGD</Text><TextInput accessibilityLabel="Partial or full repayment amount SGD" value={entered} onChangeText={setEntered} style={s.input} keyboardType="decimal-pad" />
+    <Text style={s.small}>Suggested additional payment: {money(additional)}. You can repay a smaller amount.</Text>
+    {error && <ErrorNotice message={error} />}
+    <Button label="Continue to payment" disabled={balances.loading || settlements.loading || !!balances.error || !!settlements.error || !me.data || additional <= 0} onPress={() => { const cents = parseDecimalCents(entered); if (cents === null || cents <= 0 || cents > additional) { setError(`Enter an amount above zero and no more than ${money(additional)}.`); return; } setAmountCents(cents); setPrepared(true); setError(""); }} />
+    <Button label="Back to group" variant="secondary" onPress={() => router.replace(`/groups/${groupId}/money`)} />
+  </ScrollView></Screen>;
+  if (!valid) return <Screen><ErrorNotice message="Choose a valid repayment amount." onRetry={() => setPrepared(false)} /></Screen>;
   if (sent) return <Screen><View style={s.content}>
     <Text style={s.title}>Payment recorded</Text>
     <Text style={s.body}>Pending recipient confirmation. Your balance changes only after they confirm receipt.</Text>
@@ -74,12 +102,13 @@ export default function SettleScreen() {
   </View></Screen>;
   return <Screen><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
     <View style={{ gap: 8 }}><Text style={s.title}>Pay someone back</Text><Text style={s.body}>To {payee.data?.display_name ?? "your group member"}</Text><Text style={s.body}>Selected balance: <Text style={{ color: t.text, fontWeight: "700" }}>{money(amountCents)}</Text></Text></View>
-    <View style={{ gap: 12 }}>
+    <Button label={otherMethods ? "Hide other payment methods" : "Other payment methods · cash or foreign currency"} variant="ghost" disabled={locked} onPress={() => setOtherMethods(!otherMethods)} />
+    {otherMethods && <View style={{ gap: 12 }}>
       <Text style={s.label}>Payment currency</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, padding: 6 }}>
         {currencies.map(c => <Touchable key={c} accessibilityRole="tab" selected={currency === c} disabled={locked} onPress={() => { invalidateRate(); setCurrency(c); }} style={[s.chip, currency === c && { backgroundColor: t.violetSoft }]}><Text style={{ color: currency === c ? t.violet : t.muted, fontWeight: "600" }}>{c}</Text></Touchable>)}
       </ScrollView>
-    </View>
+    </View>}
     {currency !== "SGD" ? <Card style={{ gap: 16 }}>
       <Text style={s.label}>Payment date · Singapore</Text>
       <TextInput accessibilityLabel="Payment date YYYY-MM-DD" editable={!locked} style={s.input} value={paymentDate} onChangeText={v => { invalidateRate(); setPaymentDate(v); }} placeholder="YYYY-MM-DD" placeholderTextColor={t.muted} />
@@ -99,16 +128,20 @@ export default function SettleScreen() {
     </Card> : <View style={{ gap: 16 }}>
       {qr.data ? <>
         <Text style={s.body}>PayNow to {qr.data.payee_display_name} · SGD only</Text>
-        <View style={{ alignSelf: "center", backgroundColor: "#FFFFFF", padding: 24, borderRadius: 24 }}><QRCode value={qr.data.qr_payload} size={216} /></View>
-        <Text style={s.small}>{qr.data.reference} · Check the recipient’s name in your banking app.</Text>
+        <View style={{ alignSelf: "center", backgroundColor: "#FFFFFF", padding: 24, borderRadius: 24 }}><QRCode value={qr.data.qr_payload} size={216} getRef={(value: QrImage | null) => { qrImage.current = value; }} /></View>
+        <Text selectable style={s.small}>{qr.data.reference} · Check the recipient’s name in your banking app.</Text>
+        <Button label="Save QR" variant="secondary" onPress={() => void saveQr(qrImage.current).catch(e => setError(e.message))} />
+        <Button label={copied ? "Reference copied" : "Copy reference"} variant="secondary" onPress={() => void Clipboard.setStringAsync(qr.data!.reference).then(() => setCopied(true)).catch(() => setError("Could not copy the reference. Select it above to copy."))} />
+        <Text style={s.small}>Save the QR, then import it in your banking app if supported. WIBEZ cannot check the bank transfer.</Text>
       </> : <Text style={s.body}>{qr.loading ? "Loading PayNow details…" : "PayNow unavailable. You can still record a cash payment or an external transfer."}</Text>}
     </View>}
     {!!error && <ErrorNotice message={error} />}
     <Text style={s.label}>{locked ? "Retry this same payment" : "After you have paid"}</Text>
+    {!locked && <Button label="Change repayment amount" variant="ghost" onPress={() => { setPrepared(false); setCopied(false); }} />}
     {locked ? <Button label={busy ? "Recording…" : "Retry recording payment"} disabled={busy} onPress={() => void markSent(intent.current!.method ?? "other")} /> : <>
       {currency === "SGD" && <Button label="I sent it with PayNow" disabled={busy || !qr.data} onPress={() => void markSent("paynow")} />}
-      <Button label="Record external transfer" disabled={busy || rateLoading || !converted || !!inputError} onPress={() => void markSent("other")} />
-      <Button label={`Record cash payment${currency !== "SGD" ? ` · ${currency}` : ""}`} variant="secondary" disabled={busy || rateLoading || !converted || !!inputError} onPress={() => void markSent("cash")} />
+      {otherMethods && <><Button label="Record external transfer" disabled={busy || rateLoading || !converted || !!inputError} onPress={() => void markSent("other")} />
+      <Button label={`Record cash payment${currency !== "SGD" ? ` · ${currency}` : ""}`} variant="secondary" disabled={busy || rateLoading || !converted || !!inputError} onPress={() => void markSent("cash")} /></>}
     </>}
     <Text style={s.small}>WIBEZ records the payment and holds no funds. Claims remain pending until the recipient confirms. The recorded rate stays fixed.</Text>
   </ScrollView></Screen>;

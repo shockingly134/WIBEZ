@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   KeyboardAvoidingView,
   Modal,
@@ -6,17 +6,14 @@ import {
   RefreshControl,
   ScrollView,
   Text,
-  TextInput,
   View,
 } from "react-native";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import QRCode from "react-native-qrcode-svg";
-import { buildPayNowPayload } from "@wibez/core";
 import { api } from "@/lib/session";
-import { walletAmountCents, walletTotals } from "@/lib/wallet";
+import { walletTotals } from "@/lib/wallet";
+import { readWalletDrafts, type OfflineWalletDraft } from "@/lib/wallet-drafts";
 import { useReducedMotion } from "@/lib/motion";
 import { useAdaptiveLayout } from "@/lib/adaptive-layout";
 import { SettlementConversion } from "@/components/settlement-conversion";
@@ -46,10 +43,9 @@ type WalletGroup = {
   settlements: Awaited<ReturnType<typeof api.money.settlements>>;
 };
 async function loadWallet() {
-  const [me, groups, proxy] = await Promise.all([
+  const [me, groups] = await Promise.all([
     api.me(),
     api.listGroups(true),
-    api.payoutProxy.get(),
   ]);
   const loaded = await Promise.allSettled(
     groups.map(async (group) => {
@@ -63,7 +59,6 @@ async function loadWallet() {
   );
   return {
     me,
-    proxy,
     groups: loaded.flatMap((result) =>
       result.status === "fulfilled" ? [result.value] : [],
     ) as WalletGroup[],
@@ -82,7 +77,7 @@ type Activity = {
   type: "expense" | "in" | "out";
   status: string;
 };
-type Sheet = "qr" | "settle" | "expense" | null;
+type Sheet = "settle" | "expense" | null;
 
 export default function WalletScreen() {
   const reduced = useReducedMotion();
@@ -91,10 +86,18 @@ export default function WalletScreen() {
   const { columns, gutter } = useAdaptiveLayout();
   const insets = useSafeAreaInsets();
   const wallet = useApi(loadWallet);
+  const month = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Singapore" }).slice(0, 7);
+  const spending = useApi(() => api.walletPlus.overview({ month }), [month]);
+  const receipts = useApi(() => api.walletPlus.receipts(), []);
+  const previousDate = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 2, 1);
+  const previousMonth = `${previousDate.getFullYear()}-${String(previousDate.getMonth() + 1).padStart(2, "0")}`;
+  const previousSpending = useApi(() => api.walletPlus.overview({ month: previousMonth }), [previousMonth]);
+  const [offlineDrafts, setOfflineDrafts] = useState<OfflineWalletDraft[]>([]);
+  const draftOwner = wallet.data?.me.id;
+  useFocusEffect(useCallback(() => { let active = true; setOfflineDrafts([]); if (draftOwner) void readWalletDrafts(draftOwner).then(rows => { if (active) setOfflineDrafts(rows); }).catch(() => undefined); return () => { active = false; }; }, [draftOwner]));
   const [hidden, setHidden] = useState(false);
   const [filter, setFilter] = useState<"All" | "Expenses" | "Transfers">("All");
   const [sheet, setSheet] = useState<Sheet>(null);
-  const [amount, setAmount] = useState("");
   const data = wallet.data;
   const activity = useMemo<Activity[]>(() => {
     if (!data) return [];
@@ -142,20 +145,6 @@ export default function WalletScreen() {
       ])
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   }, [data]);
-  const cents = walletAmountCents(amount);
-  const qr = useMemo(() => {
-    if (!data?.proxy || cents === null) return null;
-    try {
-      return buildPayNowPayload({
-        proxy: data.proxy,
-        amount_cents: cents,
-        reference: "WIBEZ",
-        merchant_name: data.proxy.display_name ?? data.me.display_name,
-      });
-    } catch {
-      return null;
-    }
-  }, [data, cents]);
   if (wallet.loading && !data)
     return (
       <Screen>
@@ -199,7 +188,6 @@ export default function WalletScreen() {
   const display = (value: number) =>
     hidden ? "••••" : data.missing ? "Unavailable" : money(value);
   const open = (next: Sheet) => {
-    setAmount("");
     setSheet(next);
   };
   return (
@@ -218,65 +206,34 @@ export default function WalletScreen() {
           <View style={{ flex: 1 }}>
             <Text style={s.title}>Wallet</Text>
           </View>
-          <Touchable
-            accessibilityLabel="Open your profile"
-            onPress={() => router.push("/profile")}
-          >
-            <Avatar
-              name={data.me.display_name}
-              url={data.me.avatar_url}
-              size={46}
-            />
+          <Touchable accessibilityLabel="Payment methods" onPress={() => router.push("/wallet/methods" as never)} style={s.close}>
+            <Ionicons name="settings-outline" size={23} color={t.text} />
           </Touchable>
         </View>
         <Text style={s.greeting}>Group balances and payments</Text>
         <View style={[s.dashboard, columns === 2 && { flexDirection: "row", alignItems: "flex-start" }]}>
         <View style={[s.dashboardPane, columns === 2 && { flex: 1 }]}>
-        <FadeIn>
-          <View style={s.cardStack}>
-            <View style={s.backCard}>
-              <Ionicons name="sparkles-outline" size={20} color={t.onSun} />
-              <Text style={s.backLabel}>WIBEZ SOCIAL CLUB</Text>
-              <Text style={s.backLabel}>SGD</Text>
-            </View>
-            <LinearGradient
-              colors={[t.walletStart, t.walletEnd]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={s.balanceCard}
-            >
-              <View style={s.rowBetween}>
-                <Text style={s.cardLabel}>Group balances</Text>
-                <Touchable
-                  accessibilityLabel={hidden ? "Show amounts" : "Hide amounts"}
-                  onPress={() => setHidden(!hidden)}
-                  style={s.eye}
-                >
-                  <Ionicons
-                    name={hidden ? "eye-off-outline" : "eye-outline"}
-                    size={21}
-                    color={t.onWallet}
-                  />
-                </Touchable>
-              </View>
-              <Text style={s.cardLabel}>You&apos;re owed</Text>
-              <Text style={s.amount}>{display(owed)}</Text>
-              <View style={s.cardBottom}>
-                <View>
-                  <Text style={s.cardLabel}>You owe</Text>
-                  <Text style={s.secondaryAmount}>{display(owing)}</Text>
-                </View>
-                <View style={{ alignItems: "flex-end" }}>
-                  <Text style={s.cardLabel}>{data.me.display_name}</Text>
-                  <Text style={s.cardLabel}>
-                    {data.groups.length}{" "}
-                    {data.groups.length === 1 ? "group" : "groups"}
-                  </Text>
-                </View>
-              </View>
-            </LinearGradient>
-          </View>
-        </FadeIn>
+        {(pending > 0 || (spending.data?.drafts.length ?? 0) > 0 || offlineDrafts.length > 0 || receipts.data?.some(receipt => !receipt.attached_expense_id)) && <View style={{ gap: 8 }}>
+          <Text style={s.sectionTitle}>Needs attention</Text>
+          {activity.filter(item => item.status === "Pending confirmation").map(item => <Touchable key={item.key} style={s.pending} onPress={() => router.push(`/groups/${item.groupId}/money`)}><Ionicons name="time-outline" size={22} color={t.amber} /><View style={{ flex: 1 }}><Text style={s.rowTitle}>{item.type === "in" ? "Confirm payment received" : "Payment awaiting confirmation"}</Text><Text style={s.meta}>{item.title} · {item.group}{!hidden && item.amount !== null ? ` · ${money(item.amount)}` : ""}</Text></View><Ionicons name="chevron-forward" size={18} color={t.muted} /></Touchable>)}
+          {spending.data?.drafts.map(draft => <Touchable key={draft.id} style={s.pending} onPress={() => router.push(`/wallet/compose?draft=${draft.id}` as never)}><Ionicons name="document-text-outline" size={22} color={t.amber} /><View style={{ flex: 1 }}><Text style={s.rowTitle}>Review {draft.label}</Text><Text style={s.meta}>Draft · not yet in ledger</Text></View><Ionicons name="chevron-forward" size={18} color={t.muted} /></Touchable>)}
+          {receipts.data?.filter(receipt => !receipt.attached_expense_id).map(receipt => <Touchable key={receipt.id} style={s.pending} onPress={() => router.push(`/wallet/compose?receipt=${receipt.id}${receipt.group_id ? `&group_id=${receipt.group_id}` : ""}` as never)}><Ionicons name="receipt-outline" size={22} color={t.amber} /><View style={{ flex: 1 }}><Text style={s.rowTitle}>Review receipt</Text><Text style={s.meta}>{sgDate(receipt.created_at)} · {receipt.status}</Text></View><Ionicons name="chevron-forward" size={18} color={t.muted} /></Touchable>)}
+          {offlineDrafts.map(draft => <Touchable key={draft.id} style={s.pending} onPress={() => router.push(`/wallet/compose?offline=${draft.id}` as never)}><Ionicons name="document-text-outline" size={22} color={t.amber} /><View style={{ flex: 1 }}><Text style={s.rowTitle}>Review {draft.label}</Text><Text style={s.meta}>Saved on this device · not yet in ledger</Text></View><Ionicons name="chevron-forward" size={18} color={t.muted} /></Touchable>)}
+        </View>}
+        <View style={s.rowBetween}>
+          <Text style={s.sectionTitle}>Balances</Text>
+          <Touchable accessibilityLabel={hidden ? "Show amounts" : "Hide amounts"} onPress={() => setHidden(!hidden)} style={s.close}>
+            <Ionicons name={hidden ? "eye-off-outline" : "eye-outline"} size={21} color={t.text} />
+          </Touchable>
+        </View>
+        <View style={{ flexDirection: "row", gap: 12 }}>
+          <Touchable accessibilityLabel={`You owe ${display(owing)}. Open balances`} onPress={() => open("settle")} style={[s.balanceSummary, { flex: 1 }]}>
+            <Text style={s.meta}>You owe</Text><Text style={s.balanceValue}>{display(owing)}</Text>
+          </Touchable>
+          <Touchable accessibilityLabel={`You are owed ${display(owed)}. Open balances`} onPress={() => open("settle")} style={[s.balanceSummary, { flex: 1 }]}>
+            <Text style={s.meta}>You&apos;re owed</Text><Text style={s.balanceValue}>{display(owed)}</Text>
+          </Touchable>
+        </View>
         <Text style={s.disclosure}>
           Expense balances across your current groups, including archived
           groups. Payments go directly between banks; WIBEZ holds no funds.
@@ -295,60 +252,15 @@ export default function WalletScreen() {
             />
           </Card>
         )}
-        <View style={s.quickActions}>
-          {(
-            [
-              {
-                title: "Settle up",
-                icon: "arrow-up-outline",
-                action: () => open("settle"),
-              },
-              {
-                title: "My QR",
-                icon: "qr-code-outline",
-                action: () => open("qr"),
-              },
-              {
-                title: "Expense",
-                icon: "add-outline",
-                action: () => open("expense"),
-              },
-              {
-                title: "PayNow",
-                icon: "options-outline",
-                action: () => router.push("/profile/settings"),
-              },
-            ] as const
-          ).map((action) => (
-            <View key={action.title} style={{ flex: 1 }}>
-              <Touchable onPress={action.action} style={s.quickAction}>
-                <View style={s.quickIcon}>
-                  <Ionicons name={action.icon} size={23} color={t.text} />
-                </View>
-                <Text style={s.actionText}>{action.title}</Text>
-              </Touchable>
-            </View>
-          ))}
+        <View style={{ flexDirection: "row", gap: 12 }}>
+          <View style={{ flex: 1 }}><Button label="Add expense" onPress={() => open("expense")} /></View>
+          <View style={{ flex: 1 }}><Button label="Settle up" variant="secondary" onPress={() => open("settle")} /></View>
         </View>
-        {pending > 0 && (
-          <Touchable onPress={() => open("settle")} style={s.pending}>
-            <Ionicons name="time-outline" size={22} color={t.amber} />
-            <View style={{ flex: 1 }}>
-              <Text style={s.rowTitle}>
-                {pending} pending confirmation{pending === 1 ? "" : "s"}
-              </Text>
-              <Text style={s.meta}>
-                A claimed payment is not a confirmed payment.
-              </Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color={t.muted} />
-          </Touchable>
-        )}
-        <Button label="Money tools · Budgets, receipts & insights" variant="secondary" onPress={() => router.push("/wallet/tools")} />
+        <Touchable style={s.spendingLink} onPress={() => router.push("/wallet/tools")}><View style={{ flex: 1 }}><Text style={s.rowTitle}>Spending</Text><Text style={s.meta}>{spending.data ? `${hidden ? "••••" : money(spending.data.personal_spent_cents)} your share this month${previousSpending.data && !hidden ? ` · ${money(previousSpending.data.personal_spent_cents)} last month` : ""}` : "Your shares, categories and monthly limits"}</Text></View><Ionicons name="chevron-forward" size={20} color={t.muted} /></Touchable>
         </View>
         <View style={[s.dashboardPane, columns === 2 && { flex: 1 }]}>
         <View style={s.rowBetween}>
-          <Text style={s.sectionTitle}>Activity</Text>
+          <Text style={s.sectionTitle}>Recent activity</Text>
           <Text style={s.meta}>Expenses & transfers</Text>
         </View>
         <View style={s.filters}>
@@ -472,11 +384,7 @@ export default function WalletScreen() {
             <View style={s.sheetHandle} />
             <View style={s.rowBetween}>
               <Text style={s.sectionTitle}>
-                {sheet === "qr"
-                  ? "Your PayNow QR"
-                  : sheet === "expense"
-                    ? "Split something good"
-                    : "Choose a group"}
+                {sheet === "expense" ? "Choose a group" : "Choose a group"}
               </Text>
               <Touchable
                 accessibilityLabel="Close wallet panel"
@@ -490,89 +398,7 @@ export default function WalletScreen() {
               contentContainerStyle={{ gap: 16, paddingBottom: 12 }}
               keyboardShouldPersistTaps="handled"
             >
-              {sheet === "qr" ? (
-                data.proxy ? (
-                  <>
-                    <Text style={s.body}>
-                      Enter the amount you want to receive. Confirm your saved
-                      number or UEN is linked to PayNow before showing this
-                      code.
-                    </Text>
-                    <Text style={s.rowTitle}>Amount (SGD)</Text>
-                    <TextInput
-                      accessibilityLabel="PayNow request amount in Singapore dollars"
-                      value={amount}
-                      onChangeText={setAmount}
-                      keyboardType="decimal-pad"
-                      placeholder="0.00"
-                      placeholderTextColor={t.dim}
-                      maxLength={9}
-                      style={s.amountInput}
-                    />
-                    {amount.length > 0 && cents === null && (
-                      <Text accessibilityRole="alert" style={{ color: t.red }}>
-                        Enter a positive amount with up to two decimal places.
-                      </Text>
-                    )}
-                    <View style={s.qrFrame}>
-                      {qr ? (
-                        <QRCode
-                          value={qr}
-                          size={210}
-                          backgroundColor="#FFFFFF"
-                          color="#111111"
-                        />
-                      ) : (
-                        <View
-                          style={{ padding: 30, alignItems: "center", gap: 10 }}
-                        >
-                          <Ionicons
-                            name="qr-code-outline"
-                            size={64}
-                            color={t.qrInk}
-                          />
-                          <Text style={[s.meta, { color: t.qrInk }]}>
-                            {cents === null
-                              ? "Enter an amount to generate your QR."
-                              : "Update your saved PayNow details to generate a QR."}
-                          </Text>
-                        </View>
-                      )}
-                    </View>
-                    <Text style={s.rowTitle}>
-                      {data.proxy.display_name ?? data.me.display_name}
-                    </Text>
-                    <Text style={s.meta}>{data.proxy.value}</Text>
-                    <Text style={s.body}>
-                      This QR contains your PayNow number or UEN. Sharing it
-                      reveals that detail. Generating a QR does not record or
-                      confirm a payment.
-                    </Text>
-                    <Button
-                      label="Edit PayNow details"
-                      variant="secondary"
-                      onPress={() => {
-                        setSheet(null);
-                        router.push("/profile/settings");
-                      }}
-                    />
-                  </>
-                ) : (
-                  <>
-                    <Text style={s.body}>
-                      Add your PayNow number in settings before creating a
-                      personal QR request.
-                    </Text>
-                    <Button
-                      label="Set up PayNow"
-                      onPress={() => {
-                        setSheet(null);
-                        router.push("/profile/settings");
-                      }}
-                    />
-                  </>
-                )
-              ) : (
+              {
                 <>
                   <Text style={s.body}>
                     {sheet === "expense"
@@ -624,7 +450,7 @@ export default function WalletScreen() {
                     </Text>
                   )}
                 </>
-              )}
+              }
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
@@ -633,6 +459,9 @@ export default function WalletScreen() {
   );
 }
 const useStyles = makeStyles((t) => ({
+  balanceSummary: { backgroundColor: t.surface, borderRadius: 18, padding: 18, gap: 6, minHeight: 96 },
+  balanceValue: { ...type.title, color: t.text, fontVariant: ["tabular-nums"] },
+  spendingLink: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 14 },
   content: {
     padding: 20,
     gap: 20,

@@ -8,6 +8,7 @@ export const SettlementCreateSchema = z.object({
   method: z.enum(["paynow", "cash", "other"]).default("paynow"),
   note: z.string().max(280).nullish(),
   idempotency_key: z.string().min(8).max(64).nullish(),
+  intent_id: z.string().uuid().nullish(),
   foreign: z.object({
     currency: z.string().regex(/^[A-Z]{3}$/).refine(c => c !== "SGD", "Use the SGD payment option"),
     amount_minor: z.number().int().positive().max(MAX_EXPENSE_CENTS),
