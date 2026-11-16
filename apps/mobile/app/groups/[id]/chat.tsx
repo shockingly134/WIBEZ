@@ -287,7 +287,7 @@ export default function ChatScreen() {
   const insets = useSafeAreaInsets();
   const { t } = useTheme();
   const styles = useStylesSheet();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, reveal } = useLocalSearchParams<{ id: string; reveal?: string }>();
   const focused = useIsFocused();
   const sendIntent = useRef<{ body: string; reply: string | null; nonce: string } | null>(null);
   const group = useApi(() => api.getGroup(id!), [id]);
@@ -296,6 +296,7 @@ export default function ChatScreen() {
     ? { id: me.data.id, display_name: me.data.display_name, avatar_url: me.data.avatar_url ?? null }
     : null, [me.data]);
   const cards = usePlanCards(id, meCard);
+  const refreshCards = cards.refresh;
   const planList = cards.state.order.map(planId => cards.state.plans[planId]!.server);
   const activePlans = planList.filter(p => !["cancelled", "expired", "declined", "self_serve"].includes(p.status) && (p.status !== "booked" || p.preferred_windows.some(window => new Date(window.end).getTime() > Date.now())));
 
@@ -315,7 +316,8 @@ export default function ChatScreen() {
   /** Per-plan counters; bumping one tints that card briefly. */
   const [highlights, setHighlights] = useState<Record<string, number>>({});
   /** A plan the strip asked to show whose card is not loaded yet. */
-  const scrollTarget = useRef<{ planId: string; attempts: number } | null>(null);
+  const scrollTarget = useRef<{ planId: string; attempts: number; awaitCardUntil?: number } | null>(null);
+  const revealed = useRef<string | null>(null);
   const [identity, setIdentity] = useState(0);
   const [reloadChat, setReloadChat] = useState(0);
   const nearBottom = useRef(true);
@@ -527,11 +529,20 @@ export default function ChatScreen() {
     setHighlights(h => ({ ...h, [planId]: (h[planId] ?? 0) + 1 }));
     return true;
   }, [reduced]);
+  // The composer sends the member back here with the new plan's id: show its card.
+  useEffect(() => {
+    if (!reveal || revealed.current === reveal) return;
+    revealed.current = reveal;
+    scrollTarget.current = { planId: reveal, attempts: 0, awaitCardUntil: Date.now() + 8000 };
+    void refreshCards();
+  }, [reveal, refreshCards]);
   // A card older than the loaded history: load older pages until it appears.
   useEffect(() => {
     const target = scrollTarget.current;
     if (!target || !messages) return;
     if (revealPlan(target.planId, items)) return;
+    // A plan just made in the composer reaches the card list on the next refresh.
+    if (target.awaitCardUntil && !cards.state.plans[target.planId] && Date.now() < target.awaitCardUntil) return;
     if (reachedStart || target.attempts >= 20) {
       // Not in this conversation's history at all: the plan page still has it.
       scrollTarget.current = null;

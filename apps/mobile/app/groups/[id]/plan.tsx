@@ -1,215 +1,192 @@
-import { useState } from "react";
-import {
-  Alert, Pressable, ScrollView, Switch, Text, TextInput, View,
-} from "react-native";
-import { router, useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from "react-native";
+import { router, useLocalSearchParams, useNavigation } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "@/lib/session";
-import { Button, Card, Screen } from "@/components/ui";
-import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
-import { sgDate } from "@/lib/format";
-import { parseBudgetCents } from "@/lib/plan-budget";
+import { useApi } from "@/lib/use-api";
+import { confirmAction } from "@/lib/dialog";
+import { Button, Screen } from "@/components/ui";
+import { makeStyles, space, type } from "@/components/theme";
+import {
+  StepDetails, StepIndicator, StepTransition, StepWhat, StepWhen, focusField, type Register,
+} from "@/components/plan-composer-steps";
+import {
+  LIMIT_MESSAGE, composerSummary, createPayload, creatorVote, defaultHeadcount, hasEntries, initialState,
+  suggestWindows, toggleWindow, validateAll, validateStep, withName,
+  type ComposerField, type ComposerIssue, type ComposerState, type ComposerStep,
+} from "@/lib/plan-composer";
 
 /**
- * The manual request composer. The AI host automates this in Sprint 3 — the
- * shape of what it produces is exactly what this form collects, so the two
- * cannot drift.
+ * The manual plan composer, in three short steps: what, when, details. Nothing
+ * is sent until the last one. The AI host will draft the same shape later, so
+ * the state and payloads live in `plan-composer.ts`, not here.
  */
-const ACTIVITIES = [
-  "badminton", "bowling", "karaoke", "dining",
-  "bouldering", "futsal", "board games", "kayaking",
-];
-
-/** Candidate windows, generated rather than typed — a date picker is Sprint 1 polish. */
-function nextWeekends(count = 4): { start: Date; end: Date }[] {
-  const out: { start: Date; end: Date }[] = [];
-  const d = new Date();
-  d.setHours(19, 0, 0, 0);
-  while (out.length < count) {
-    d.setDate(d.getDate() + 1);
-    if (d.getDay() === 6 || d.getDay() === 0) {
-      const start = new Date(d);
-      const end = new Date(d);
-      end.setHours(21, 0, 0, 0);
-      out.push({ start, end });
-    }
-  }
-  return out;
-}
-
 export default function PlanScreen() {
-  const { t } = useTheme();
-  const styles = useStylesSheet();
+  const s = useStyles();
+  const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const windows = nextWeekends();
+  const group = useApi(() => api.getGroup(id!), [id]);
 
-  const [activity, setActivity] = useState(ACTIVITIES[0]!);
-  const [title, setTitle] = useState("");
-  const [headcount, setHeadcount] = useState("4");
-  const [budget, setBudget] = useState("15");
-  const [needsBooking, setNeedsBooking] = useState(true);
-  const [picked, setPicked] = useState<number[]>([0]);
+  // Offered once, when the screen opens, so a pick never shifts under the member.
+  const [options] = useState(() => suggestWindows());
+  const [state, setState] = useState<ComposerState>(initialState);
+  const [step, setStep] = useState<ComposerStep>(1);
+  const [direction, setDirection] = useState<1 | -1>(1);
+  const [issue, setIssue] = useState<ComposerIssue | null>(null);
+  const [focusTick, setFocusTick] = useState(0);
+  const [limitMessage, setLimitMessage] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const toggleWindow = (i: number) =>
-    setPicked((p) => (p.includes(i) ? p.filter((x) => x !== i) : [...p, i]));
+  const scroll = useRef<ScrollView>(null);
+  const nodes = useRef<Partial<Record<ComposerField, { group?: unknown; error?: unknown }>>>({});
+  const reg: Register = (field, kind) => (node) => { (nodes.current[field] ??= {})[kind] = node; };
+  const headcountTouched = useRef(false);
+  const submitted = useRef(false);
+  /** A plan that was created but whose vote failed: a retry must not create a second one. */
+  const created = useRef<{ id: string; version: number } | null>(null);
 
-  async function submit() {
-    const heads = Number(headcount);
-    if (!Number.isInteger(heads) || heads < 1) {
-      Alert.alert("How many people?", "Enter a whole number.");
-      return;
-    }
-    if (picked.length === 0) {
-      Alert.alert("When?", "Pick at least one window.");
-      return;
-    }
-    const budgetCents = parseBudgetCents(budget);
-    if (needsBooking && budgetCents === null) {
-      Alert.alert("Check the budget", "Enter an amount like 15 or 12.50.");
-      return;
-    }
+  // The group's size is the natural headcount, until the member picks their own.
+  const memberCount = group.data?.member_count;
+  useEffect(() => {
+    if (!headcountTouched.current && memberCount) setState((c) => ({ ...c, headcount: defaultHeadcount(memberCount) }));
+  }, [memberCount]);
 
+  // Leaving with entries asks first. Once shared, it does not.
+  const dirty = useRef(false);
+  dirty.current = hasEntries(state) && !submitted.current;
+  useEffect(() => navigation.addListener("beforeRemove", (e) => {
+    if (!dirty.current) return;
+    e.preventDefault();
+    confirmAction("Leave this plan?", "What you have entered will be lost.",
+      () => { dirty.current = false; navigation.dispatch(e.data.action); }, "Leave");
+  }), [navigation]);
+
+  const edit = useCallback((patch: (c: ComposerState) => ComposerState) => {
+    setState(patch);
+    setIssue(null);
+    setSubmitError(null);
+  }, []);
+
+  const show = (problem: ComposerIssue) => { setIssue(problem); setFocusTick((n) => n + 1); };
+  // Focus waits for the message to render so a screen reader reads it.
+  useEffect(() => {
+    if (!issue || focusTick === 0) return;
+    const timer = setTimeout(() => focusField(nodes.current, issue.field), 60);
+    return () => clearTimeout(timer);
+    // Only a new attempt moves focus, not every edit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusTick]);
+
+  const goTo = (to: ComposerStep) => {
+    setDirection(to > step ? 1 : -1);
+    setStep(to);
+    setIssue(null);
+    setLimitMessage(null);
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  };
+
+  async function share() {
+    const problem = validateAll(state);
+    if (problem) { goTo(problem.step); setTimeout(() => show(problem), 0); return; }
     setBusy(true);
+    setSubmitError(null);
     try {
-      const request = await api.createRequest(id!, {
-        activity_type: activity,
-        title: title.trim() || `${activity} with the group`,
-        preferred_windows: picked.map((i, n) => ({
-          start: windows[i]!.start.toISOString(),
-          end: windows[i]!.end.toISOString(),
-          preference: n,
-        })),
-        headcount_requested: heads,
-        // Integer cents, always — CLAUDE.md rule 2.
-        budget_per_head_cents: needsBooking ? budgetCents ?? undefined : undefined,
-        needs_booking: needsBooking,
-      });
-      await api.vote(request.id, "in", [0], request.version);
-      router.replace(`/requests/${request.id}`);
+      let plan = created.current;
+      if (!plan) {
+        const request = await api.createRequest(id!, createPayload(state));
+        plan = { id: request.id, version: request.version };
+        created.current = plan;
+      }
+      const vote = creatorVote(plan, state);
+      await api.vote(vote.requestId, vote.vote, vote.windowPrefs, vote.planVersion);
+      submitted.current = true;
+      // Back to the conversation, pointed at the new card.
+      router.dismissTo(`/groups/${id}/chat?reveal=${plan.id}`);
     } catch (e) {
-      Alert.alert("Could not save it", e instanceof Error ? e.message : "Try again");
+      const reason = e instanceof Error ? e.message : "Try again.";
+      setSubmitError(created.current
+        ? `Your plan is made, but your own answer was not saved. ${reason} Press the button to try again.`
+        : `The plan was not shared. ${reason}`);
     } finally {
       setBusy(false);
     }
   }
 
+  function next() {
+    if (busy) return;
+    const problem = validateStep(step, state);
+    if (problem) { show(problem); return; }
+    if (step === 3) void share(); else goTo((step + 1) as ComposerStep);
+  }
+
   return (
     <Screen>
-      <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.heading}>Plan something</Text>
+      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
+        <View style={s.header}>
+          <Text accessibilityRole="header" style={s.heading}>Plan something</Text>
+          <StepIndicator step={step} />
+        </View>
 
-        <Card style={{ gap: space.lg }}>
-          <View>
-            <Text style={styles.label}>What</Text>
-            <View style={styles.chips}>
-              {ACTIVITIES.map((a) => (
-                <Pressable key={a} onPress={() => setActivity(a)}
-                           style={[styles.chip, activity === a && styles.chipOn]}>
-                  <Text style={[styles.chipText, activity === a && styles.chipTextOn]}>{a}</Text>
-                </Pressable>
-              ))}
-            </View>
-          </View>
+        <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
+          <StepTransition step={step} direction={direction}>
+            {step === 1 && (
+              <StepWhat state={state} issue={issue} reg={reg} onSubmit={next}
+                onActivity={(a) => edit((c) => ({ ...c, activity: a }))}
+                onName={(text) => edit((c) => withName(c, text))} />
+            )}
+            {step === 2 && (
+              <StepWhen options={options} selected={state.selected} issue={issue} reg={reg} limitMessage={limitMessage}
+                onToggle={(pick) => {
+                  const result = toggleWindow(state.selected, pick);
+                  setLimitMessage(result.limitReached ? LIMIT_MESSAGE : null);
+                  if (!result.limitReached) edit((c) => ({ ...c, selected: toggleWindow(c.selected, pick).selected }));
+                }} />
+            )}
+            {step === 3 && (
+              <StepDetails state={state} issue={issue} reg={reg}
+                onHeadcount={(n) => { headcountTouched.current = true; edit((c) => ({ ...c, headcount: n })); }}
+                onBudget={(budget) => edit((c) => ({ ...c, budget }))}
+                onBooking={(needsBooking) => edit((c) => ({ ...c, needsBooking }))} />
+            )}
+          </StepTransition>
+        </ScrollView>
 
-          <View>
-            <Text style={styles.label}>Call it something (optional)</Text>
-            <TextInput
-              value={title} onChangeText={setTitle}
-              placeholder={`${activity} with the group`} placeholderTextColor={t.dim}
-              style={styles.input} maxLength={140}
-            />
-          </View>
-
-          <View>
-            <Text style={styles.label}>When could you go</Text>
-            <View style={{ gap: space.sm }}>
-              {windows.map((w, i) => (
-                <Pressable key={i} onPress={() => toggleWindow(i)}
-                           style={[styles.window, picked.includes(i) && styles.windowOn]}>
-                  <Text style={[styles.windowText, picked.includes(i) && styles.windowTextOn]}>
-                    {sgDate(w.start)}, 7pm
-                  </Text>
-                  {picked.includes(i) && (
-                    <Text style={styles.windowRank}>#{picked.indexOf(i) + 1}</Text>
-                  )}
-                </Pressable>
-              ))}
-            </View>
-            <Text style={styles.hint}>Tap in the order you would prefer them.</Text>
-          </View>
-
-          <View style={styles.inline}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.label}>How many of you</Text>
-              <TextInput
-                value={headcount} onChangeText={setHeadcount} keyboardType="number-pad"
-                style={styles.input} maxLength={2}
-              />
-            </View>
-            {needsBooking && (
-              <View style={{ flex: 1 }}>
-                <Text style={styles.label}>Most you would pay each</Text>
-                <TextInput
-                  value={budget} onChangeText={setBudget} keyboardType="decimal-pad"
-                  style={styles.input} maxLength={6}
-                />
+        <View style={[s.bar, { paddingBottom: Math.max(insets.bottom, space.md) }]}>
+          <Text accessibilityLabel={`Summary. ${composerSummary(state)}`} style={s.summary} numberOfLines={3}>
+            {composerSummary(state)}
+          </Text>
+          {submitError && (
+            <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={s.submitError}>{submitError}</Text>
+          )}
+          <View style={s.actions}>
+            {step > 1 && (
+              <View style={s.back}>
+                <Button label="Back" variant="ghost" onPress={() => goTo((step - 1) as ComposerStep)} />
               </View>
             )}
-          </View>
-
-          <View style={styles.switchRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.switchLabel}>We need this booked</Text>
-              <Text style={styles.hint}>
-                Turn this off for a picnic, a run, someone&apos;s place — anything you can
-                just turn up to. Those stay free and we stay out of the way.
-              </Text>
+            <View style={s.primary}>
+              <Button label={busy ? "Sharing…" : step === 3 ? "Share with the group" : "Next"} onPress={next} disabled={busy} />
             </View>
-            <Switch
-              value={needsBooking} onValueChange={setNeedsBooking}
-              trackColor={{ true: t.brand, false: t.surfaceAlt }} thumbColor={t.surface}
-            />
           </View>
-        </Card>
-
-        <View style={{ gap: space.sm, marginTop: space.lg }}>
-          <Button label={busy ? "Saving…" : "Save and ask the group"}
-                  onPress={submit} disabled={busy} />
-          <Button label="Cancel" variant="ghost" onPress={() => router.back()} />
         </View>
-      </ScrollView>
+      </KeyboardAvoidingView>
     </Screen>
   );
 }
 
-const useStylesSheet = makeStyles((t) => ({
-  content: { padding: space.lg },
-  heading: { ...type.display, color: t.text, marginBottom: space.lg },
-  label: { ...type.micro, color: t.dim, marginBottom: 8, textTransform: "uppercase" },
-  hint: { ...type.micro, color: t.dim, marginTop: 7, letterSpacing: 0, lineHeight: 17 },
-  input: {
-    backgroundColor: t.surfaceAlt, borderRadius: radius.md,
-    paddingHorizontal: space.md, paddingVertical: 13,
-    ...type.body, color: t.text,
+const useStyles = makeStyles((t) => ({
+  header: { width: "100%", maxWidth: 560, alignSelf: "center", paddingHorizontal: space.lg, paddingTop: space.lg, gap: space.md },
+  heading: { ...type.heading, color: t.dim },
+  content: { width: "100%", maxWidth: 560, alignSelf: "center", padding: space.lg, paddingBottom: space.xxl },
+  bar: {
+    width: "100%", maxWidth: 560, alignSelf: "center", paddingHorizontal: space.lg, paddingTop: space.md, gap: space.sm,
+    borderTopWidth: 1, borderTopColor: t.border, backgroundColor: t.bg,
   },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
-  chip: {
-    paddingHorizontal: 13, paddingVertical: 8, borderRadius: 999,
-    backgroundColor: t.surfaceAlt,
-  },
-  chipOn: { backgroundColor: t.brand },
-  chipText: { ...type.smallMed, color: t.muted },
-  chipTextOn: { color: t.onBrand },
-  window: {
-    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
-    paddingHorizontal: space.md, paddingVertical: 13,
-    borderRadius: radius.md, backgroundColor: t.surfaceAlt,
-  },
-  windowOn: { backgroundColor: t.brandSoft },
-  windowText: { ...type.small, color: t.muted },
-  windowTextOn: { color: t.text, fontWeight: "600" },
-  windowRank: { ...type.micro, color: t.brandText },
-  inline: { flexDirection: "row", gap: space.md },
-  switchRow: { flexDirection: "row", alignItems: "flex-start", gap: space.md },
-  switchLabel: { ...type.bodyMed, color: t.text },
+  summary: { ...type.small, color: t.muted, fontVariant: ["tabular-nums"] },
+  submitError: { ...type.small, color: t.red },
+  actions: { flexDirection: "row", alignItems: "center", gap: space.sm },
+  back: { flexShrink: 0, minWidth: 96 },
+  primary: { flex: 1 },
 }));
