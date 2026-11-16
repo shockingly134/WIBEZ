@@ -1,5 +1,5 @@
 import type { GroupPlanCards, PlanCard, PlanCardVote, RequestStatus, Vote } from "@wibez/core";
-import { REQUEST_STATUS_COPY, sgTime } from "./format";
+import { REQUEST_STATUS_COPY, sgCompactRange, sgTime } from "./format";
 
 /**
  * Pure logic behind the chat's plan cards: who said what, what the card should
@@ -34,16 +34,10 @@ export function settledWindow(plan: Pick<PlanCard, "status" | "selected_window_i
 }
 
 /**
- * A time option in Singapore time: "Sat, 6 Dec, 7:00 pm – 9:00 pm", with the
- * date repeated only when the option runs past midnight.
+ * A time option in Singapore time on one line: "Sat 6 Dec, 7pm–9pm", with
+ * both dates only when the option runs past midnight.
  */
-export function windowLabel(w: { start: string; end: string }): string {
-  const day = (iso: string) => sgTime(iso, { hour: undefined, minute: undefined, weekday: "short" });
-  const end = day(w.start) === day(w.end)
-    ? sgTime(w.end, { day: undefined, month: undefined })
-    : sgTime(w.end, { weekday: "short" });
-  return `${sgTime(w.start, { weekday: "short" })} – ${end}`;
-}
+export const windowLabel = (w: { start: string; end: string }): string => sgCompactRange(w.start, w.end);
 
 /** The status pill. Reuses the app's member-facing copy; unknown statuses show as-is. */
 export const statusCopy = (status: string) => REQUEST_STATUS_COPY[status] ?? status;

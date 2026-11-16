@@ -86,12 +86,10 @@ describe("status copy", () => {
 describe("time labels", () => {
   it("shows Singapore time and drops the repeated date for a same-day option", () => {
     // 11:00Z is 7 pm in Singapore; 13:00Z is 9 pm.
-    const label = windowLabel({ start: "2026-12-05T11:00:00.000Z", end: "2026-12-05T13:00:00.000Z" });
-    expect(label).toMatch(/^Sat.*5 Dec.*7:00\s?pm – 9:00\s?pm$/i);
+    expect(windowLabel({ start: "2026-12-05T11:00:00.000Z", end: "2026-12-05T13:00:00.000Z" })).toBe("Sat 5 Dec, 7pm–9pm");
   });
   it("repeats the date when the option runs past midnight in Singapore", () => {
-    const label = windowLabel({ start: "2026-12-05T14:00:00.000Z", end: "2026-12-05T17:00:00.000Z" });
-    expect(label).toMatch(/Sat.*5 Dec.* – Sun.*6 Dec/);
+    expect(windowLabel({ start: "2026-12-05T14:00:00.000Z", end: "2026-12-05T17:00:00.000Z" })).toBe("Sat 5 Dec, 10pm – Sun 6 Dec, 1am");
   });
 });
 

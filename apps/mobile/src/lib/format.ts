@@ -38,3 +38,50 @@ export const REQUEST_STATUS_COPY: Record<string, string> = {
   cancelled:    "Cancelled",
   held:         "On hold",
 };
+
+/* ── Singapore wall clock, by arithmetic ─────────────────────────────────────
+ * Singapore is UTC+8 all year with no daylight saving, so shifting the instant
+ * by eight hours and reading the UTC fields gives the Singapore wall clock on
+ * any device, in any timezone, without depending on ICU data. */
+
+export const SG_OFFSET_MS = 8 * 3_600_000;
+const SG_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+const SG_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+
+/** The Singapore calendar date and clock time of an instant. `weekday` is 0 for Sunday. */
+export function sgParts(at: number | string | Date) {
+  const d = new Date(new Date(at).getTime() + SG_OFFSET_MS);
+  return {
+    year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate(),
+    weekday: d.getUTCDay(), hour: d.getUTCHours(), minute: d.getUTCMinutes(),
+  };
+}
+
+/** The instant at which the Singapore wall clock reads the given date and time. */
+export const sgInstant = (year: number, month: number, day: number, hour = 0, minute = 0) =>
+  Date.UTC(year, month - 1, day, hour, minute) - SG_OFFSET_MS;
+
+const clock = (p: { hour: number; minute: number }) => {
+  const h = p.hour % 12 === 0 ? 12 : p.hour % 12;
+  return `${h}${p.minute === 0 ? "" : `:${String(p.minute).padStart(2, "0")}`}${p.hour < 12 ? "am" : "pm"}`;
+};
+const dayLabel = (p: ReturnType<typeof sgParts>) => `${SG_WEEKDAYS[p.weekday]} ${p.day} ${SG_MONTHS[p.month - 1]}`;
+
+/** "Sat 21 Nov, 7pm" in Singapore time. */
+export function sgCompactStart(at: string | number | Date): string {
+  const p = sgParts(at);
+  return `${dayLabel(p)}, ${clock(p)}`;
+}
+
+/**
+ * A time option on one line: "Thu 1 Oct, 11:28am–1:28pm", or with both dates
+ * when it runs past midnight: "Sat 5 Dec, 10pm – Sun 6 Dec, 1am".
+ */
+export function sgCompactRange(startIso: string | number | Date, endIso: string | number | Date): string {
+  const a = sgParts(startIso);
+  const b = sgParts(endIso);
+  if (a.year === b.year && a.month === b.month && a.day === b.day) {
+    return `${dayLabel(a)}, ${clock(a)}–${clock(b)}`;
+  }
+  return `${dayLabel(a)}, ${clock(a)} – ${dayLabel(b)}, ${clock(b)}`;
+}
