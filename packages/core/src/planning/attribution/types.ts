@@ -113,6 +113,12 @@ export interface GroupRelease {
 
 export interface LiftWitness {
   attacker: MemberId;
+  /**
+   * Only under public view selection, where the check covers every record an
+   * attacker could hold: whether the attaining record is the attacker's real
+   * one or a hypothetical one.
+   */
+  attackerRecord?: "real" | "hypothetical";
   target: MemberId;
   predicate: ProtectedPredicate;
   prior: number;
@@ -135,6 +141,11 @@ export interface ViewEvaluation {
   ledgerDelta: LeakLedger | null;
   passesLift: boolean;
   passesBudget: boolean;
+  /**
+   * Only under "public": this content passed its own check but was withdrawn
+   * into `none`, because releasing it would have made `none` fail.
+   */
+  withdrawn?: boolean;
 }
 
 /**
@@ -152,6 +163,14 @@ export interface GatePrivateDiagnostics {
   evaluations: ViewEvaluation[];
   /** Members whose hard-gate facts alone, replaced by "no constraint", change the full view. */
   pivotal: MemberId[];
+  /** Which selection rule produced the release (the params' viewSelection). */
+  viewSelection: "actual" | "public";
+  /**
+   * Under "public": how many contents (over all worlds, not just the real
+   * one) passed their own check but were withdrawn so that `none` could
+   * pass. Always 0 under "actual".
+   */
+  withdrawnContents: number;
 }
 
 export interface GateResult {
