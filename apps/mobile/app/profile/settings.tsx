@@ -1,5 +1,4 @@
-import { useEffect, useState } from "react";
-import { Alert, Platform, Pressable, ScrollView, Share, Switch, Text, TextInput, View } from "react-native";
+import { Alert, Platform, Pressable, ScrollView, Share, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { api , signOut } from "@/lib/session";
@@ -13,38 +12,6 @@ export default function SettingsScreen() {
   const { t, mode, scheme, setMode } = useTheme();
   const styles = useStylesSheet();
   const blocks = useApi(() => api.listBlocks());
-  const proxy = useApi(() => api.payoutProxy.get(), []);
-
-  const [payNow, setPayNow] = useState("");
-  const [bankName, setBankName] = useState("");
-  const [shared, setShared] = useState(false);
-  const [savingProxy, setSavingProxy] = useState(false);
-  const [payoutMessage, setPayoutMessage] = useState<string | null>(null);
-  const [payoutError, setPayoutError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!proxy.data) return;
-    setPayNow(proxy.data.value);
-    setBankName(proxy.data.display_name ?? "");
-    setShared(proxy.data.shared_at !== null);
-  }, [proxy.data]);
-
-  async function savePayout() {
-    setSavingProxy(true); setPayoutMessage(null); setPayoutError(null);
-    try {
-      await api.payoutProxy.set({
-        kind: "mobile", value: payNow.trim(),
-        display_name: bankName.trim() || undefined, shared,
-      });
-      await proxy.reload();
-      setPayoutMessage(shared ? "PayNow details saved and shared with people you split with." : "PayNow details saved privately. Your personal QR is ready in Wallet.");
-    } catch (e) {
-      setPayoutError(e instanceof Error ? e.message : "Could not save your PayNow details.");
-    } finally {
-      setSavingProxy(false);
-    }
-  }
-
   /**
    * Hands over the whole export as a file (B21). On web that is a download; on
    * a phone it is the share sheet, where "Save to Files" or mail keeps it. The
@@ -152,40 +119,8 @@ export default function SettingsScreen() {
         </Card>
 
         <Card style={{ gap: space.md }}>
-          <Text style={styles.cardTitle}>Getting paid back</Text>
-          <Text style={styles.body}>
-            Add a PayNow number so people who owe you can pay you in one tap. We
-            never touch this money — it goes straight from their bank to yours.
-          </Text>
-          <Text style={styles.switchLabel}>PayNow mobile number</Text>
-          <TextInput accessibilityLabel="PayNow mobile number" style={styles.input} value={payNow} onChangeText={setPayNow}
-                     placeholder="Mobile number" placeholderTextColor={t.dim}
-                     keyboardType="phone-pad" />
-          <Text style={styles.switchLabel}>Name shown by your bank (optional)</Text>
-          <TextInput accessibilityLabel="PayNow bank display name" style={styles.input} value={bankName} onChangeText={setBankName}
-                     placeholder="Name your bank shows (optional)" placeholderTextColor={t.dim} />
-          <View style={styles.switchRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.switchLabel}>Share it with people you split with</Text>
-              {/* Said plainly: the number is inside the QR in plaintext. There is
-                  no version of this where they get the QR and not the number. */}
-              <Text style={styles.switchHint}>
-                They&apos;ll be able to see the number — it&apos;s part of the QR code.
-              </Text>
-            </View>
-            <Switch value={shared} onValueChange={setShared} />
-          </View>
-          {payoutError && <Text accessibilityRole="alert" style={{ color: t.red }}>{payoutError}</Text>}
-          {payoutMessage && <Text accessibilityLiveRegion="polite" style={{ color: t.green }}>{payoutMessage}</Text>}
-          <Button label={savingProxy ? "Saving…" : "Save"} onPress={savePayout}
-                  disabled={savingProxy || payNow.trim().length < 8} />
-          {proxy.data ? (
-            <Button label="Remove it" variant="secondary" onPress={async () => {
-              await api.payoutProxy.remove();
-              setPayNow(""); setBankName(""); setShared(false);
-              await proxy.reload();
-            }} />
-          ) : null}
+          <Text style={styles.cardTitle}>Payments</Text>
+          <Button label="Cards and PayNow receiving details" variant="secondary" onPress={() => router.push("/wallet/methods")} />
         </Card>
 
         <Card style={{ gap: space.md }}>

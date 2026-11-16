@@ -21,6 +21,7 @@ export const WalletExpenseSchema = z.object({
   correction_reason: z.string().trim().min(3).max(280).nullish(),
   idempotency_key: z.string().min(8).max(100),
   foreign: z.object({ currency: z.string().regex(/^[A-Z]{3}$/), amount_minor: amount, rate_id: uuid }).nullish(),
+  receipt_itemisation: z.object({ items: z.array(z.object({ label: z.string().trim().min(1).max(80), amount_cents: amount, participants: z.array(uuid).min(1).max(50) })).min(1).max(100), adjustments: z.array(z.object({ label: z.string().trim().min(1).max(80), amount_cents: z.number().int().min(-MAX_EXPENSE_CENTS).max(MAX_EXPENSE_CENTS) })).max(30), total_cents: amount }).nullish(),
   itemisation: z.object({ items: z.array(z.object({ label: z.string().trim().min(1).max(80), amount_cents: amount, participants: z.array(uuid).min(1).max(50) })).min(1).max(100), service_basis_points: z.number().int().min(0).max(10000), gst_basis_points: z.number().int().min(0).max(10000) }).nullish(),
 }).superRefine((value, ctx) => {
   if (value.supersedes && !value.correction_reason) ctx.addIssue({ code: "custom", path: ["correction_reason"], message: "Explain why this expense is being corrected" });
@@ -34,6 +35,7 @@ export const WalletBudgetSchema = z.object({
 });
 export type WalletBudget = z.infer<typeof WalletBudgetSchema> & { id: string; spent_cents: number; warning: boolean };
 export type WalletExpense = {
+  collected_by: "member" | "wibez";
   id: string; group_id: string; request_id: string | null; group_name: string; description: string;
   total_cents: number; your_share_cents: number; spent_at: string; paid_by_name: string;
   category: string; currency: string | null; original_minor: number | null; rate_date: string | null;
@@ -50,7 +52,16 @@ export type WalletOverview = {
   budgets: WalletBudget[]; templates: WalletTemplate[]; recurring: WalletRecurring[]; drafts: WalletDraft[];
 };
 export type WalletFilters = { q?: string; group_id?: string; category?: string; month?: string };
-export type ReceiptResult = { id: string; group_id: string | null; mime_type: string; status: "queued" | "processing" | "ready" | "failed"; error: string | null; text: string | null; lines: { label: string; amount_cents: number }[]; created_at: string };
+export type ReceiptEvidence = { text: string; confidence: number | null; page: number | null; uncertain: boolean };
+export type ReceiptField<T> = { value: T; evidence: ReceiptEvidence };
+export type ReceiptExtraction = {
+  merchant: ReceiptField<string> | null; date: ReceiptField<string> | null; currency: ReceiptField<string> | null;
+  total: ReceiptField<number> | null;
+  items: { id: string; label: string; quantity: string | null; amount_cents: number | null; evidence: ReceiptEvidence }[];
+  adjustments: { label: string; amount_cents: number | null; kind: "charge" | "discount"; evidence: ReceiptEvidence }[];
+  warnings: string[];
+};
+export type ReceiptResult = { attached_expense_id: string | null; provider: "local" | "google_document_ai"; structured: ReceiptExtraction | null; id: string; group_id: string | null; mime_type: string; status: "queued" | "processing" | "ready" | "failed"; error: string | null; text: string | null; lines: { label: string; amount_cents: number }[]; created_at: string };
 export type WalletRevision = { expense_id: string; supersedes: string | null; description: string; total_cents: number; voided_at: string | null; created_at: string; reason: string | null; actor_name: string };
 export type ImportRow = { index: number; date: string; description: string; amount_cents: number; fingerprint: string; duplicate: boolean };
 export type ImportPreview = { id: string; rows: ImportRow[]; warnings: string[] };
@@ -74,7 +85,7 @@ export function createWalletPlusClient(request: Request) {
     deleteDraft: (id: string) => request<{ deleted: boolean }>("DELETE", `/wallet/drafts/${id}`),
     previewImport: (body: { csv: string; group_id: string; participant_ids: string[] }) => request<ImportPreview>("POST", "/wallet/imports/preview", body),
     confirmImport: (id: string, indexes: number[]) => request<{ created: string[]; skipped: number }>("POST", `/wallet/imports/${id}/confirm`, { indexes }),
-    uploadReceipt: (body: { base64: string; mime_type: "image/jpeg" | "image/png"; group_id?: string }) => request<ReceiptResult>("POST", "/wallet/receipts", body),
+    uploadReceipt: (body: { base64: string; mime_type: "image/jpeg" | "image/png" | "application/pdf"; group_id?: string; cloud_processing_consent?: boolean }) => request<ReceiptResult>("POST", "/wallet/receipts", body),
     receipt: (id: string) => request<ReceiptResult>("GET", `/wallet/receipts/${id}`),
     receipts: () => request<ReceiptResult[]>("GET", "/wallet/receipts"),
     receiptImage: (id: string) => request<{ base64: string; mime_type: string }>("GET", `/wallet/receipts/${id}/image`),
@@ -117,7 +128,7 @@ export function convertToSgd(minor: number, rate: Pick<WalletRate, "numerator" |
   return Number(result);
 }
 /** Shared items are apportioned by the existing cent-conserving splitter. */
-export function receiptSplit(items: readonly SplitItem[], serviceBasisPoints = 1000, gstBasisPoints = 900): { total_cents: number; split: SplitInput } {
+export function receiptSplit(items: readonly SplitItem[], serviceBasisPoints = 0, gstBasisPoints = 0): { total_cents: number; split: SplitInput } {
   for (const value of [serviceBasisPoints, gstBasisPoints]) if (!Number.isInteger(value) || value < 0 || value > 10000) throw new Error("Invalid tax or service percentage");
   const subtotal = items.reduce((sum, item) => sum + item.amount_cents, 0);
   if (!Number.isSafeInteger(subtotal) || subtotal <= 0) throw new Error("Add receipt items first");
@@ -136,6 +147,21 @@ export function receiptSplit(items: readonly SplitItem[], serviceBasisPoints = 1
   const ordered = [...shares].sort((a, b) => a.remainder === b.remainder ? a.user_id.localeCompare(b.user_id) : a.remainder > b.remainder ? -1 : 1);
   for (const share of ordered) { if (remainder <= 0) break; share.amount_cents++; remainder--; }
   return { total_cents: total, split: { mode: "exact", amounts: shares.map(({ user_id, amount_cents }) => ({ user_id, amount_cents })) } };
+}
+/** Reviewed signed bill adjustments are apportioned with largest remainders, once. */
+export function reconciledReceiptSplit(input: { items: readonly SplitItem[]; adjustments: readonly { label: string; amount_cents: number }[]; total_cents: number }): { total_cents: number; split: SplitInput } {
+  const { items, adjustments, total_cents } = input;
+  if (!items.length || items.length > 100 || adjustments.length > 30) throw new Error("Add and assign every receipt item");
+  for (const item of items) if (!Number.isSafeInteger(item.amount_cents) || item.amount_cents <= 0 || !item.participants.length) throw new Error("Add and assign every receipt item");
+  for (const adjustment of adjustments) if (!Number.isSafeInteger(adjustment.amount_cents) || Math.abs(adjustment.amount_cents) > MAX_EXPENSE_CENTS) throw new Error("Invalid receipt adjustment");
+  const subtotal = items.reduce((sum, item) => sum + item.amount_cents, 0);
+  if (!Number.isSafeInteger(subtotal) || !Number.isSafeInteger(total_cents) || total_cents <= 0 || total_cents > MAX_EXPENSE_CENTS || subtotal + adjustments.reduce((sum, item) => sum + item.amount_cents, 0) !== total_cents) throw new Error("Receipt items and adjustments must reconcile to the reviewed total");
+  const base = splitExpense({ total_cents: subtotal, input: { mode: "itemised", items } });
+  if (!base.ok) throw new Error(base.detail);
+  const shares = base.shares.map((share) => { const n = BigInt(total_cents) * BigInt(share.amount_cents); return { user_id: share.user_id, amount_cents: Number(n / BigInt(subtotal)), remainder: n % BigInt(subtotal) }; });
+  let remaining = total_cents - shares.reduce((sum, share) => sum + share.amount_cents, 0);
+  for (const share of [...shares].sort((a, b) => a.remainder === b.remainder ? a.user_id.localeCompare(b.user_id) : a.remainder > b.remainder ? -1 : 1)) { if (remaining-- <= 0) break; share.amount_cents++; }
+  return { total_cents, split: { mode: "exact", amounts: shares.map(({ user_id, amount_cents }) => ({ user_id, amount_cents })) } };
 }
 export function csvCell(value: unknown): string {
   // Spreadsheet formula injection matters even for an expense description.
