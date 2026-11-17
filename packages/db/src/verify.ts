@@ -40,12 +40,18 @@ const TRIGGERS: [table: string, trigger: string][] = [
   ["member_planning_constraints", "live_private_owner"],
   ["member_planning_constraints", "planning_constraints_live_member"],
   ["group_members", "group_member_departure_purges_planning"],
+  // 0032: suggestion sets and reactions come from live members; unshared
+  // drafts die with the membership.
+  ["suggestion_sets", "suggestion_set_live_creator"],
+  ["suggestion_reactions", "suggestion_reaction_live_member"],
+  ["group_members", "group_member_departure_purges_suggestion_drafts"],
 ];
 
 const FUNCTIONS = [
   "transition_request", "is_active_member", "claim_host_run", "finish_host_run",
   "extend_host_run_lease", "grant_app_role",
   "require_live_private_owner", "require_live_planning_member", "purge_departed_planning_constraints",
+  "require_live_suggestion_creator", "require_live_suggestion_reactor", "purge_departed_suggestion_drafts",
 ];
 
 const CONSTRAINTS = [
@@ -60,12 +66,16 @@ const CONSTRAINTS = [
   "member_planning_constraints_home_station_coarse",
   "member_planning_constraints_membership_fk",
   "waitlist_signups_email_normalised",
+  "suggestion_sets_status_known", "suggestion_sets_versions_valid", "suggestion_sets_refinements_bounded",
+  "suggestion_sets_budget_nonnegative", "suggestion_sets_failed_has_reason",
+  "suggestions_price_valid", "suggestions_over_budget_needs_price", "suggestions_availability_known",
+  "suggestions_hours_snippet_shape", "suggestions_no_booking_claims", "suggestion_reactions_value_known",
 ];
 
 const UNIQUE_INDEXES = [
   "group_members_one_owner", "expenses_one_revision", "dev_messages_client_nonce_key",
   "activity_requests_intent_key", "host_runs_idempotency_key", "payments_reference_key",
-  "waitlist_signups_email_key",
+  "waitlist_signups_email_key", "suggestion_sets_client_nonce_key", "suggestions_set_version_position_key",
 ];
 
 type Result = { check: string; ok: boolean; detail?: string };
@@ -144,6 +154,12 @@ async function main() {
       WHERE NOT EXISTS (SELECT 1 FROM group_members gm JOIN users u ON u.id = gm.user_id
         WHERE gm.group_id = p.group_id AND gm.user_id = p.user_id
           AND gm.left_at IS NULL AND u.deleted_at IS NULL)`],
+    ["no unshared suggestion draft outlives its creator's membership", sql`
+      SELECT count(*)::int AS n FROM suggestion_sets s
+      WHERE s.shared_at IS NULL AND NOT EXISTS (SELECT 1 FROM group_members gm
+        WHERE gm.group_id = s.group_id AND gm.user_id = s.created_by AND gm.left_at IS NULL)`],
+    ["no suggestion claims a free slot", sql`
+      SELECT count(*)::int AS n FROM suggestions WHERE availability NOT IN ('not_checked','hours_listed')`],
   ];
   for (const [check, query] of invariants) {
     const [{ n }] = await query;
