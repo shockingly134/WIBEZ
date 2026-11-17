@@ -7,6 +7,7 @@ import type { GroupSummary } from "@wibez/core";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { REQUEST_STATUS_COPY, relative } from "@/lib/format";
+import { activityLabel } from "@/lib/plan-activities";
 import {
   Avatar, Button, Empty, ErrorNotice, FadeIn, ListSkeleton, Screen, Touchable,
 } from "@/components/ui";
@@ -72,7 +73,8 @@ function RingedAvatar({ group, unread }: { group: GroupSummary; unread: boolean 
 /** Activity type and neighbourhood — the two facts that tell groups apart. */
 function MetaChips({ group }: { group: GroupSummary }) {
   const styles = useStylesSheet();
-  const chips = [group.live_request?.activity_type, group.neighbourhood]
+  const activity = group.live_request?.activity_type;
+  const chips = [activity ? activityLabel(activity) : null, group.neighbourhood]
     .filter(Boolean) as string[];
 
   if (chips.length === 0) return null;

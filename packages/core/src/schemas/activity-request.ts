@@ -12,10 +12,13 @@ export const RequestStatusSchema = z.enum([
 
 export const RequestSourceSchema = z.enum(["host", "manual"]);
 
+/** The most time options one plan can offer. The preference rank runs 0 to MAX_PREFERRED_WINDOWS - 1. */
+export const MAX_PREFERRED_WINDOWS = 5;
+
 export const PreferredWindowSchema = z.object({
   start:      z.string().datetime({ offset: true }),
   end:        z.string().datetime({ offset: true }),
-  preference: z.number().int().min(0).max(2).default(1),
+  preference: z.number().int().min(0).max(MAX_PREFERRED_WINDOWS - 1).default(1),
 }).refine((w) => Date.parse(w.end) > Date.parse(w.start), {
   message: "A window has to end after it starts",
   path: ["end"],
@@ -78,6 +81,9 @@ export const CreateActivityRequestSchema = ActivityRequestSchema.pick({
    * the same id returns the plan it already made instead of a second one.
    */
   client_intent_id:      z.string().uuid().optional(),
+  /** Capped on the way in only; a stored plan is never re-validated against it. */
+  preferred_windows:     z.array(PreferredWindowSchema)
+    .max(MAX_PREFERRED_WINDOWS, `Offer at most ${MAX_PREFERRED_WINDOWS} times`),
 });
 
 /**
