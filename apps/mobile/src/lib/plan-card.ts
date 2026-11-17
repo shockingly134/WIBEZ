@@ -39,6 +39,41 @@ export function settledWindow(plan: Pick<PlanCard, "status" | "selected_window_i
  */
 export const windowLabel = (w: { start: string; end: string }): string => sgCompactRange(w.start, w.end);
 
+/* ── long lists of times ────────────────────────────────────────────────── */
+
+/** A plan can offer up to five times; the card shows this many until asked for the rest. */
+export const VISIBLE_TIMES = 3;
+
+export const hiddenTimeCount = (total: number) => Math.max(0, total - VISIBLE_TIMES);
+export const isTimeShown = (index: number, expanded: boolean) => expanded || index < VISIBLE_TIMES;
+
+/** "2 more times", "1 more time". */
+export const moreTimesLabel = (hidden: number) => `${hidden} more ${hidden === 1 ? "time" : "times"}`;
+export const FEWER_TIMES_LABEL = "Show fewer times";
+
+/**
+ * Whether a card opens with every time showing: when something the member
+ * should see sits among the hidden ones, which is a time they picked or the
+ * time that was settled on.
+ */
+export function startsExpanded(total: number, ownPrefs: readonly number[], settled: number | null): boolean {
+  if (hiddenTimeCount(total) === 0) return false;
+  const hidden = (i: number) => i >= VISIBLE_TIMES && i < total;
+  return ownPrefs.some(hidden) || (settled !== null && hidden(settled));
+}
+
+/**
+ * Cards that have been opened out, by plan id. The list scrolls cards off and
+ * on screen, which would otherwise close them; a card is forgotten when its
+ * screen is left.
+ */
+const openedTimes = new Set<string>();
+export const timesOpened = (planId: string) => openedTimes.has(planId);
+export function rememberTimes(planId: string, open: boolean) {
+  if (open) openedTimes.add(planId); else openedTimes.delete(planId);
+}
+export const forgetOpenedTimes = () => openedTimes.clear();
+
 /** The status pill. Reuses the app's member-facing copy; unknown statuses show as-is. */
 export const statusCopy = (status: string) => REQUEST_STATUS_COPY[status] ?? status;
 

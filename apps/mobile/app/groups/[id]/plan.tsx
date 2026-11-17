@@ -11,8 +11,8 @@ import {
   StepDetails, StepIndicator, StepTransition, StepWhat, StepWhen, focusField, type Register,
 } from "@/components/plan-composer-steps";
 import {
-  LIMIT_MESSAGE, composerSummary, createPayload, creatorVote, defaultHeadcount, hasEntries, initialState,
-  suggestWindows, toggleWindow, validateAll, validateStep, withName,
+  chooseActivity, chooseOther, composerSummary, createPayload, creatorVote, defaultHeadcount, hasEntries, initialState,
+  validateAll, validateStep, withName, withOtherText,
   type ComposerField, type ComposerIssue, type ComposerState, type ComposerStep,
 } from "@/lib/plan-composer";
 
@@ -28,14 +28,11 @@ export default function PlanScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const group = useApi(() => api.getGroup(id!), [id]);
 
-  // Offered once, when the screen opens, so a pick never shifts under the member.
-  const [options] = useState(() => suggestWindows());
   const [state, setState] = useState<ComposerState>(initialState);
   const [step, setStep] = useState<ComposerStep>(1);
   const [direction, setDirection] = useState<1 | -1>(1);
   const [issue, setIssue] = useState<ComposerIssue | null>(null);
   const [focusTick, setFocusTick] = useState(0);
-  const [limitMessage, setLimitMessage] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -83,7 +80,6 @@ export default function PlanScreen() {
     setDirection(to > step ? 1 : -1);
     setStep(to);
     setIssue(null);
-    setLimitMessage(null);
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
 
@@ -132,16 +128,14 @@ export default function PlanScreen() {
           <StepTransition step={step} direction={direction}>
             {step === 1 && (
               <StepWhat state={state} issue={issue} reg={reg} onSubmit={next}
-                onActivity={(a) => edit((c) => ({ ...c, activity: a }))}
+                onPick={(a) => edit((c) => chooseActivity(c, a))}
+                onOther={() => edit((c) => chooseOther(c))}
+                onOtherText={(text) => edit((c) => withOtherText(c, text))}
                 onName={(text) => edit((c) => withName(c, text))} />
             )}
             {step === 2 && (
-              <StepWhen options={options} selected={state.selected} issue={issue} reg={reg} limitMessage={limitMessage}
-                onToggle={(pick) => {
-                  const result = toggleWindow(state.selected, pick);
-                  setLimitMessage(result.limitReached ? LIMIT_MESSAGE : null);
-                  if (!result.limitReached) edit((c) => ({ ...c, selected: toggleWindow(c.selected, pick).selected }));
-                }} />
+              <StepWhen selected={state.selected} issue={issue} reg={reg}
+                onChange={(selected) => edit((c) => ({ ...c, selected }))} />
             )}
             {step === 3 && (
               <StepDetails state={state} issue={issue} reg={reg}

@@ -1,13 +1,14 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useContext, useEffect, useRef, useState } from "react";
 import { Animated, Easing, Platform, Text, View, useWindowDimensions } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
+import { NavigationContext } from "@react-navigation/native";
 import type { Vote } from "@wibez/core";
 import { useReducedMotion } from "@/lib/motion";
 import {
-  STALE_PLAN_NOTICE, canChangeTimes, closedCardLabel, closedSummary, computeTally, displayChoice, displayVotes, isVotable,
-  optionCounts, planMoney, settledWindow, statusCopy, statusTone, tallySentence, tallyText,
-  windowLabel, type CardEntry, type Me,
+  FEWER_TIMES_LABEL, STALE_PLAN_NOTICE, canChangeTimes, closedCardLabel, closedSummary, computeTally, displayChoice, displayVotes,
+  forgetOpenedTimes, hiddenTimeCount, isTimeShown, isVotable, moreTimesLabel, optionCounts, planMoney, rememberTimes, settledWindow,
+  startsExpanded, statusCopy, statusTone, tallySentence, tallyText, timesOpened, windowLabel, type CardEntry, type Me,
 } from "@/lib/plan-card";
 import { AvatarStack, Pill, Touchable } from "./ui";
 import { makeStyles, radius, space, type, useTheme } from "./theme";
@@ -86,6 +87,22 @@ export const PlanCard = memo(function PlanCard({
   const timesEditable = votable && canChangeTimes(plan.status);
   const stacked = fontScale >= 1.4;
 
+  // Only the first few times show until asked; the card opens out when the member's own pick or the settled time is hidden.
+  const total = plan.preferred_windows.length;
+  const hiddenTimes = hiddenTimeCount(total);
+  const [expanded, setExpanded] = useState(() => timesOpened(plan.id) || startsExpanded(total, choice.prefs, settled));
+  const setTimesOpen = (open: boolean) => { setExpanded(open); rememberTimes(plan.id, open); };
+  const ownPickHidden = startsExpanded(total, choice.prefs, null);
+  const hadOwnPickHidden = useRef(ownPickHidden);
+  useEffect(() => {
+    // A pick that arrives later (from another device, or once the votes load) opens the card once.
+    if (ownPickHidden && !hadOwnPickHidden.current) { setExpanded(true); rememberTimes(plan.id, true); }
+    hadOwnPickHidden.current = ownPickHidden;
+  }, [ownPickHidden, plan.id]);
+  // Leaving the conversation forgets which cards were opened out.
+  const navigation = useContext(NavigationContext);
+  useEffect(() => navigation?.addListener("beforeRemove", forgetOpenedTimes), [navigation]);
+
   // A brief surface tint when the plan strip points here. None under Reduce Motion.
   const tint = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -161,6 +178,7 @@ export const PlanCard = memo(function PlanCard({
       {plan.preferred_windows.length > 0 && (
         <View style={s.times}>
           {plan.preferred_windows.map((w, i) => {
+            if (!isTimeShown(i, expanded)) return null;
             const label = windowLabel(w);
             const countText = `${counts[i]} ${counts[i] === 1 ? "person" : "people"}`;
             if (!timesEditable) {
@@ -196,6 +214,16 @@ export const PlanCard = memo(function PlanCard({
               </Touchable>
             );
           })}
+          {hiddenTimes > 0 && (
+            <Touchable accessibilityRole="button" expanded={expanded} haptic="none" surfaceFeedback
+              accessibilityLabel={expanded ? FEWER_TIMES_LABEL : moreTimesLabel(hiddenTimes)}
+              onPress={() => setTimesOpen(!expanded)} style={s.moreTimes}>
+              <View style={s.moreTimesInner}>
+                <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={18} color={t.violet} />
+                <Text style={s.moreTimesText}>{expanded ? FEWER_TIMES_LABEL : moreTimesLabel(hiddenTimes)}</Text>
+              </View>
+            </Touchable>
+          )}
           {timeHint && <Text style={s.hint}>{timeHint} Singapore time.</Text>}
           {!timeHint && <Text style={s.hint}>Singapore time.</Text>}
         </View>
@@ -271,6 +299,9 @@ const useStyles = makeStyles((t) => ({
   rank: { ...type.micro, color: t.violet, letterSpacing: 0, fontVariant: ["tabular-nums"], minWidth: 22, textAlign: "right" },
   count: { ...type.smallMed, color: t.muted, fontVariant: ["tabular-nums"], minWidth: 20, textAlign: "right" },
   hint: { ...type.micro, color: t.muted, letterSpacing: 0, lineHeight: 17 },
+  moreTimes: { alignSelf: "flex-start", borderRadius: radius.md },
+  moreTimesInner: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: space.md, minHeight: 48 },
+  moreTimesText: { ...type.smallMed, color: t.violet },
   chips: { flexDirection: "row", gap: space.sm },
   chipsStacked: { flexDirection: "column" },
   chip: { borderRadius: radius.md, backgroundColor: t.surfaceAlt, minHeight: 48, justifyContent: "center", paddingHorizontal: space.md },

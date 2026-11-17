@@ -1,108 +1,27 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { CreateActivityRequestSchema } from "@wibez/core";
-import { sgInstant, sgParts } from "./format";
+import { sgInstant } from "./format";
 import {
-  BUDGET_MESSAGE, DEFAULT_HEADCOUNT, LIMIT_MESSAGE, MAX_HEADCOUNT, MAX_WINDOWS, composerSummary, createPayload,
-  creatorVote, defaultHeadcount, hasEntries, initialState, moneyShort, ordinal, stepHeadcount, suggestTitle,
-  suggestWindows, titleOf, toggleWindow, validateAll, validateStep, withName, budgetCents, type ComposerState,
+  BUDGET_MESSAGE, DEFAULT_HEADCOUNT, LIMIT_MESSAGE, MAX_HEADCOUNT, MAX_WINDOWS, composerSummary,
+  createPayload, creatorVote, defaultHeadcount, hasEntries, initialState, moneyShort, ordinal, pickChipLabel, stepHeadcount,
+  suggestTitle, titleOf, validateAll, validateStep, withName, budgetCents, type ComposerState,
 } from "./plan-composer";
 
 const at = (y: number, m: number, d: number, h = 12, min = 0) => sgInstant(y, m, d, h, min);
-const sgDays = (now: number) => suggestWindows(now).map((w) => {
-  const p = sgParts(w.start);
-  return `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][p.weekday]} ${p.month}/${p.day} ${p.hour}:${String(p.minute).padStart(2, "0")}`;
-});
-
-const ORIGINAL_TZ = process.env.TZ;
-afterEach(() => { if (ORIGINAL_TZ === undefined) delete process.env.TZ; else process.env.TZ = ORIGINAL_TZ; });
 
 // Wednesday 18 Nov 2026, noon in Singapore.
 const WED = at(2026, 11, 18);
 
-describe("suggested times", () => {
-  it("offers the next two Saturdays, Sundays and Fridays at 7pm Singapore time, soonest first", () => {
-    expect(sgDays(WED)).toEqual([
-      "Fri 11/20 19:00", "Sat 11/21 19:00", "Sun 11/22 19:00",
-      "Fri 11/27 19:00", "Sat 11/28 19:00", "Sun 11/29 19:00",
-    ]);
-  });
-
-  it("makes each one a two-hour window", () => {
-    for (const w of suggestWindows(WED)) expect(Date.parse(w.end) - Date.parse(w.start)).toBe(2 * 3_600_000);
-  });
-
-  it("includes today when 7pm is still ahead in Singapore", () => {
-    expect(sgDays(at(2026, 11, 21, 15))[0]).toBe("Sat 11/21 19:00");
-  });
-
-  it("skips today once 7pm has passed", () => {
-    expect(sgDays(at(2026, 11, 21, 19, 1))[0]).toBe("Sun 11/22 19:00");
-  });
-
-  it("never offers a start that is not strictly in the future", () => {
-    expect(sgDays(at(2026, 11, 21, 19, 0))[0]).toBe("Sun 11/22 19:00");
-  });
-
-  it("handles late on a Sunday night: today's 7pm has gone and the week starts over", () => {
-    const sundayLate = at(2026, 11, 22, 23, 30);
-    expect(sgDays(sundayLate)).toEqual([
-      "Fri 11/27 19:00", "Sat 11/28 19:00", "Sun 11/29 19:00",
-      "Fri 12/4 19:00", "Sat 12/5 19:00", "Sun 12/6 19:00",
-    ]);
-  });
-
-  it("uses the Singapore day, not the UTC one, just after Singapore midnight", () => {
-    // 00:30 Monday in Singapore is still Sunday 16:30 UTC.
-    const mondayEarly = at(2026, 11, 23, 0, 30);
-    expect(new Date(mondayEarly).getUTCDay()).toBe(0);
-    expect(sgDays(mondayEarly)[0]).toBe("Fri 11/27 19:00");
-  });
-
-  it("crosses a year end", () => {
-    expect(sgDays(at(2026, 12, 30))).toContain("Sat 1/2 19:00");
-  });
-
-  it.each(["UTC", "America/Los_Angeles", "Asia/Tokyo", "Pacific/Kiritimati"])(
-    "produces the same instants whatever the device timezone (%s)", (zone) => {
-      process.env.TZ = zone;
-      // Prove the process really changed zone, so the assertion below means something.
-      expect(new Date("2026-07-01T12:00:00Z").toString()).not.toBe("");
-      const out = suggestWindows(Date.UTC(2026, 10, 18, 4, 0));
-      expect(out.map((w) => w.start)).toEqual([
-        "2026-11-20T11:00:00.000Z", "2026-11-21T11:00:00.000Z", "2026-11-22T11:00:00.000Z",
-        "2026-11-27T11:00:00.000Z", "2026-11-28T11:00:00.000Z", "2026-11-29T11:00:00.000Z",
-      ]);
-      expect(out[0]!.end).toBe("2026-11-20T13:00:00.000Z");
-    });
-
-  it("runs under genuinely different device offsets", () => {
-    const offsets = ["UTC", "America/Los_Angeles", "Asia/Tokyo"].map((zone) => {
-      process.env.TZ = zone;
-      return new Date(2026, 10, 18, 12).getTimezoneOffset();
-    });
-    expect(new Set(offsets).size).toBe(3);
-  });
-});
-
-describe("choosing times in order", () => {
-  it("numbers picks in the order tapped", () => {
-    let sel: string[] = [];
-    for (const id of ["b", "a", "c"]) sel = toggleWindow(sel, id).selected;
-    expect(sel).toEqual(["b", "a", "c"]);
-  });
-  it("deselecting renumbers the rest", () => {
-    expect(toggleWindow(["b", "a", "c"], "b").selected).toEqual(["a", "c"]);
-    expect(toggleWindow(["a", "c"], "b").selected).toEqual(["a", "c", "b"]);
-  });
-  it("stops at the maximum and says so, leaving the picks alone", () => {
-    const full = ["a", "b", "c"];
-    expect(MAX_WINDOWS).toBe(3);
-    const r = toggleWindow(full, "d");
-    expect(r).toEqual({ selected: full, limitReached: true });
-    expect(toggleWindow(full, "a").limitReached).toBe(false);
-  });
+describe("ordinals and chip labels", () => {
   it("words ranks as ordinals", () => {
-    expect([1, 2, 3, 4, 11, 12, 13, 21, 22].map(ordinal)).toEqual(["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd"]);
+    expect([1, 2, 3, 4, 5, 11, 12, 13, 21, 22].map(ordinal)).toEqual(["1st", "2nd", "3rd", "4th", "5th", "11th", "12th", "13th", "21st", "22nd"]);
+  });
+  it("labels a pick with its place, day and range in Singapore time", () => {
+    expect(pickChipLabel(0, "2026-11-21T11:00:00.000Z")).toBe("1st · Sat 21 Nov, 7pm–9pm");
+    expect(pickChipLabel(4, "2026-11-22T02:30:00.000Z")).toBe("5th · Sun 22 Nov, 10:30am–12:30pm");
+  });
+  it("allows five times in all", () => {
+    expect(MAX_WINDOWS).toBe(5);
   });
 });
 
@@ -178,9 +97,18 @@ describe("validation names the field each problem belongs to", () => {
   it("step 2 refuses a time that has passed since it was offered", () => {
     expect(validateStep(2, good(), at(2026, 11, 22))).toMatchObject({ field: "windows" });
   });
-  it("step 2 refuses more than the maximum", () => {
-    const four = suggestWindows(now).slice(0, 4).map((w) => w.id);
-    expect(validateStep(2, good({ selected: four }), now)).toMatchObject({ field: "windows", message: LIMIT_MESSAGE });
+  it("step 2 refuses more than five in all", () => {
+    const six = [20, 21, 22, 27, 28, 29].map((d) => new Date(at(2026, 11, d, 19)).toISOString());
+    expect(validateStep(2, good({ selected: six }), now)).toMatchObject({ field: "windows", message: LIMIT_MESSAGE });
+    expect(LIMIT_MESSAGE).toBe("Up to 5 times in all");
+  });
+  it("step 2 accepts five, two to a day", () => {
+    const five = [[20, 10], [20, 19], [21, 14], [21, 19], [22, 19]].map(([d, h]) => new Date(at(2026, 11, d!, h!)).toISOString());
+    expect(validateStep(2, good({ selected: five }), now)).toBeNull();
+  });
+  it("step 2 refuses a third time on one day", () => {
+    const three = [10, 14, 19].map((h) => new Date(at(2026, 11, 21, h)).toISOString());
+    expect(validateStep(2, good({ selected: three }), now)).toMatchObject({ field: "windows", message: "Up to 2 times on one day" });
   });
   it("step 3 checks headcount and the budget", () => {
     expect(validateStep(3, good({ headcount: 0 }), now)).toMatchObject({ field: "headcount" });

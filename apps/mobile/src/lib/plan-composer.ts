@@ -1,77 +1,29 @@
 import type { CreateActivityRequest } from "@wibez/core";
-import { sgCompactRange, sgCompactStart, sgInstant, sgParts } from "./format";
+import { sgCompactStart } from "./format";
+import { activityLabel, checkOtherActivity } from "./plan-activities";
+import { DAY_LIMIT_MESSAGE, MAX_PER_DAY, MAX_WINDOWS, TOTAL_LIMIT_MESSAGE, keyOfPick, pickRange, windowEnd } from "./plan-calendar";
 import { parseBudgetCents } from "./plan-budget";
 
-/**
- * Pure logic behind the three-step plan composer: suggested times, which ones
- * are picked and in what order, what each step needs, the one-line summary and
- * the exact payloads sent to the API. Nothing here touches React or the network.
- */
+export { MAX_PER_DAY, MAX_WINDOWS, windowEnd } from "./plan-calendar";
+export { activityLabel } from "./plan-activities";
 
-export const ACTIVITIES = [
-  "badminton", "bowling", "karaoke", "dining",
-  "bouldering", "futsal", "board games", "kayaking",
-] as const;
+/**
+ * Pure logic behind the three-step plan composer: which activity and times are
+ * picked and in what order, what each step needs, the one-line summary and the
+ * exact payloads sent to the API. The calendar and the time slots live in
+ * `plan-calendar.ts`, the activity catalogue in `plan-activities.ts`. Nothing
+ * here touches React or the network.
+ */
 
 /* ── Limits ───────────────────────────────────────────────────────────────── */
 
-/**
- * Each window carries a `preference` the API accepts from 0 to 2
- * (PreferredWindowSchema), and the composer sends the pick order as that number.
- * Three windows is therefore the most that can be ranked; a fourth would be
- * refused with a 400. The array itself has no length limit in the schema.
- */
-export const MAX_WINDOWS = 3;
 /** `headcount_requested` is a positive integer with no upper bound; two digits is what the field always allowed. */
 export const MIN_HEADCOUNT = 1;
 export const MAX_HEADCOUNT = 99;
 export const DEFAULT_HEADCOUNT = 4;
 export const TITLE_MAX = 140;
 
-/* ── Suggested times ──────────────────────────────────────────────────────── */
-
-export const START_HOUR = 19;
-/** Same two hours the form has always used (7pm to 9pm). */
-export const WINDOW_HOURS = 2;
-const HOUR_MS = 3_600_000;
-
-export type WindowOption = { id: string; start: string; end: string };
-
-/** A time option's id is its start instant, so it stays stable across renders. */
-export const windowEnd = (startIso: string) => new Date(Date.parse(startIso) + WINDOW_HOURS * HOUR_MS).toISOString();
-export const optionFor = (startIso: string): WindowOption => ({ id: startIso, start: startIso, end: windowEnd(startIso) });
-
-/**
- * Suggested times in Singapore time, soonest first: the next two Saturdays, the
- * next two Sundays and the next two Fridays, each at 7pm for two hours. Friday
- * is the weekday evening because it is the night groups most often go out and
- * the one a weekend plan is most often confused with. Today counts when 7pm is
- * still ahead; a start that has passed is never offered.
- */
-export function suggestWindows(now: number | Date = Date.now()): WindowOption[] {
-  const at = new Date(now).getTime();
-  const today = sgParts(at);
-  const wanted = new Map<number, number>([[6, 2], [0, 2], [5, 2]]);
-  const out: WindowOption[] = [];
-  for (let i = 0; i <= 21 && wanted.size > 0; i++) {
-    const start = sgInstant(today.year, today.month, today.day + i, START_HOUR);
-    if (start <= at) continue;
-    const weekday = sgParts(start).weekday;
-    const left = wanted.get(weekday);
-    if (left === undefined) continue;
-    out.push(optionFor(new Date(start).toISOString()));
-    if (left <= 1) wanted.delete(weekday); else wanted.set(weekday, left - 1);
-  }
-  return out.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
-}
-
-/* ── Picking times in order of preference ─────────────────────────────────── */
-
-export function toggleWindow(selected: string[], id: string, max = MAX_WINDOWS): { selected: string[]; limitReached: boolean } {
-  if (selected.includes(id)) return { selected: selected.filter((x) => x !== id), limitReached: false };
-  if (selected.length >= max) return { selected, limitReached: true };
-  return { selected: [...selected, id], limitReached: false };
-}
+/* ── Time options, in order of preference ─────────────────────────────────── */
 
 /** "1st", "2nd", "3rd", "4th"… */
 export function ordinal(n: number): string {
@@ -80,7 +32,11 @@ export function ordinal(n: number): string {
   return `${n}${({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th"}`;
 }
 
-export const LIMIT_MESSAGE = `You can offer up to ${MAX_WINDOWS} times. Tap one you picked to swap it out.`;
+/** The message for too many times in all; the per-day one is DAY_LIMIT_MESSAGE. */
+export const LIMIT_MESSAGE = TOTAL_LIMIT_MESSAGE;
+
+/** A chosen time as a chip reads: "1st · Sat 21 Nov, 7pm–9pm". `index` is its place in the picks, from 0. */
+export const pickChipLabel = (index: number, id: string) => `${ordinal(index + 1)} · ${pickRange(id)}`;
 
 /* ── State ────────────────────────────────────────────────────────────────── */
 
@@ -88,7 +44,11 @@ export const BUDGET_CHIPS = [1000, 1500, 2000, 3000] as const;
 export type BudgetChoice = { kind: "chip"; cents: number } | { kind: "other"; text: string };
 
 export type ComposerState = {
+  /** What is stored as `activity_type`: a catalogue value or the member's own text, lower-cased. */
   activity: string | null;
+  /** "other" while the member types their own; `activity` then follows `otherText` once it is valid. */
+  activityMode: "list" | "other";
+  otherText: string;
   /** null follows the suggestion; a string (even blank) is the member's own. */
   name: string | null;
   /** Window ids (start instants) in order of preference. */
@@ -100,7 +60,7 @@ export type ComposerState = {
 };
 
 export const initialState = (): ComposerState => ({
-  activity: null, name: null, selected: [], headcount: DEFAULT_HEADCOUNT,
+  activity: null, activityMode: "list", otherText: "", name: null, selected: [], headcount: DEFAULT_HEADCOUNT,
   budget: { kind: "chip", cents: 1500 }, needsBooking: true,
 });
 
@@ -115,15 +75,27 @@ export const stepHeadcount = (n: number, delta: 1 | -1) => clampHeadcount(n + de
 
 /** True once the member has typed or picked something worth asking about before leaving. */
 export const hasEntries = (s: ComposerState) =>
-  s.activity !== null || s.selected.length > 0 || (s.name ?? "").trim() !== "";
+  s.activity !== null || s.otherText.trim() !== "" || s.selected.length > 0 || (s.name ?? "").trim() !== "";
+
+/* ── Activity ─────────────────────────────────────────────────────────────── */
+
+/** Picks a catalogue activity: a tile, or a row in the longer list. */
+export const chooseActivity = (s: ComposerState, activity: string): ComposerState =>
+  ({ ...s, activity, activityMode: "list", otherText: "" });
+
+/** The member's own text. Nothing is chosen until it is valid; then `activity` is the lower-cased text. */
+export function withOtherText(s: ComposerState, text: string): ComposerState {
+  const check = checkOtherActivity(text);
+  return { ...s, activityMode: "other", otherText: text, activity: check.ok ? check.value : null };
+}
+
+/** "Something else": switches to typing, keeping whatever was already typed. */
+export const chooseOther = (s: ComposerState): ComposerState => withOtherText(s, s.otherText);
 
 /* ── Name ─────────────────────────────────────────────────────────────────── */
 
-const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-export const activityLabel = capitalise;
-
 /** What the plan is called when the member leaves the name alone. */
-export const suggestTitle = (activity: string | null) => (activity ? `${capitalise(activity)} with the group` : "");
+export const suggestTitle = (activity: string | null) => (activity ? `${activityLabel(activity)} with the group` : "");
 
 export const titleOf = (s: ComposerState) => (s.name ?? "").trim() || suggestTitle(s.activity);
 
@@ -158,12 +130,19 @@ export const BUDGET_MESSAGE = "Enter an amount like 15 or 12.50.";
 
 export function validateStep(step: ComposerStep, s: ComposerState, now: number = Date.now()): ComposerIssue | null {
   if (step === 1) {
+    if (s.activityMode === "other") {
+      const check = checkOtherActivity(s.otherText);
+      if (!check.ok) return { step, field: "activity", message: check.message };
+    }
     if (!s.activity) return { step, field: "activity", message: "Pick what you want to do." };
     if (titleOf(s).length > TITLE_MAX) return { step, field: "name", message: `Keep the name under ${TITLE_MAX} characters.` };
   }
   if (step === 2) {
     if (s.selected.length === 0) return { step, field: "windows", message: "Pick at least one time." };
-    if (s.selected.length > MAX_WINDOWS) return { step, field: "windows", message: LIMIT_MESSAGE };
+    if (s.selected.length > MAX_WINDOWS) return { step, field: "windows", message: TOTAL_LIMIT_MESSAGE };
+    const perDay = new Map<string, number>();
+    for (const id of s.selected) perDay.set(keyOfPick(id), (perDay.get(keyOfPick(id)) ?? 0) + 1);
+    if ([...perDay.values()].some((n) => n > MAX_PER_DAY)) return { step, field: "windows", message: DAY_LIMIT_MESSAGE };
     if (s.selected.some((id) => !(Date.parse(id) > now))) {
       return { step, field: "windows", message: "One of those times has already passed. Pick again." };
     }
@@ -189,7 +168,7 @@ export function validateAll(s: ComposerState, now: number = Date.now()): Compose
 /* ── Summary ──────────────────────────────────────────────────────────────── */
 
 /**
- * "Badminton · Sat 21 Nov, 7pm (+1 more) · 4 people · up to S$15 each".
+ * "Badminton · Sat 21 Nov, 7pm (+4 more) · 5 people · up to S$15 each".
  * Anything not chosen yet is named as still to pick rather than left out, so the
  * line always has the shape of what will be created.
  */
@@ -204,9 +183,6 @@ export function composerSummary(s: ComposerState): string {
   return [what, when, people, money].join(" · ");
 }
 
-/** A selected time's label for the list, the same format as the plan card. */
-export const optionLabel = (o: WindowOption) => sgCompactRange(o.start, o.end);
-
 /* ── API payloads ─────────────────────────────────────────────────────────── */
 
 /** The create-plan body. Throws if the state is incomplete; validate first. */
@@ -217,7 +193,7 @@ export function createPayload(s: ComposerState, now: number = Date.now()): Creat
   return {
     activity_type: s.activity,
     title: titleOf(s),
-    // In the order the member ranked them; the position is the API's `preference`.
+    // In the order the member ranked them; the position is the API's `preference` (0 to 4).
     preferred_windows: s.selected.map((id, preference) => ({ start: id, end: windowEnd(id), preference })),
     headcount_requested: s.headcount,
     // Integer cents, always — CLAUDE.md rule 2. A free plan carries no budget.
