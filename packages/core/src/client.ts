@@ -16,6 +16,7 @@ import type { WaitlistSignup, WaitlistSignupResult } from "./schemas/waitlist";
 import { createAssistantClient } from "./assistant";
 import { createNotificationsClient } from "./notifications";
 import { createWalletPlusClient } from "./wallet-plus";
+import { createPlanSuggestionsClient } from "./plan-suggestions";
 
 export type ApiEnvelope<T> =
   | { data: T; error?: never }
@@ -224,6 +225,8 @@ export function createClient(opts: ClientOptions) {
     assistant: createAssistantClient(request),
     notifications: createNotificationsClient(request),
     walletPlus: createWalletPlusClient(request),
+    /** AI-suggested plan options — docs/PLAN-SUGGESTIONS.md. */
+    suggestions: createPlanSuggestionsClient(request),
 
     health: () => request<{ status: string; timestamp: string }>("GET", "/health"),
 

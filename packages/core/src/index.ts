@@ -23,3 +23,4 @@ export * from "./wallet-plus";
 export * from "./settlement-fx";
 export * from "./planning";
 export * from "./planning-constraints";
+export * from "./plan-suggestions";
