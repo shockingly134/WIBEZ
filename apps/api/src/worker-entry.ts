@@ -2,6 +2,7 @@ import { registerAssistantJobs, processAssistantSuggestions } from "./services/a
 import { syncChangedCalendarEvents } from "./services/calendar";
 import { processWalletJobs } from "./services/wallet-jobs";
 import { startWorker } from "./worker";
+import { registerPlanSuggestionJobs } from "./services/plan-suggestions";
 import { createServer } from "node:http";
 import { sql } from "./db";
 
@@ -19,6 +20,7 @@ if (process.env.WORKER_HEALTH_PORT) {
 }
 
 registerAssistantJobs();
+registerPlanSuggestionJobs();
 void startWorker({ assistant: processAssistantSuggestions, calendar: syncChangedCalendarEvents, wallet: processWalletJobs }).catch(() => {
   console.error("Background worker could not start. Check database connectivity and migrations.");
   process.exitCode = 1;

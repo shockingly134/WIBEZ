@@ -34,6 +34,9 @@ importers:
       '@hono/node-server':
         specifier: ^1.19.19
         version: 1.19.19(hono@4.13.18)
+      '@wibez/ai':
+        specifier: workspace:*
+        version: link:../../packages/ai
       '@wibez/core':
         specifier: workspace:*
         version: link:../../packages/core

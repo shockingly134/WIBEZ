@@ -22,6 +22,7 @@ import { assistantRoutes, calendarCallbackRoutes } from "./routes/assistant";
 import { notificationRoutes } from "./routes/notifications";
 import { walletPlusRoutes } from "./routes/wallet-plus";
 import { waitlistRoutes } from "./routes/waitlist";
+import { planSuggestionRoutes } from "./routes/plan-suggestions";
 
 export function createApp() {
   const app = new Hono();
@@ -83,6 +84,7 @@ export function createApp() {
   app.route("/", paymentRoutes);
   app.route("/", expenseRoutes);
   app.route("/", assistantRoutes);
+  app.route("/", planSuggestionRoutes);
   app.route("/", notificationRoutes);
   app.route("/", walletPlusRoutes);
   app.route("/admin", adminRoutes);
@@ -107,6 +109,9 @@ export function createApp() {
     // A planning-constraints write that raced the member leaving (0027): the
     // same answer a non-member gets from requireMember.
     if (code === "P0023") return fail(c, new HttpError(403, "not_a_member", "You are not a member of this group"));
+    // Suggestion sets and reactions (0032): a write that raced a departure.
+    if (code === "P0024") return fail(c, new HttpError(403, "not_a_member", "You are not a member of this group"));
+    if (code === "P0025") return fail(c, new HttpError(409, "suggestions_not_shared", "Share these options with the group first."));
     if (code === "P0019") return fail(c, new HttpError(409, "payment_plan_mismatch", "That payment belongs to another member or plan"));
     if (code === "22P02") {
       return fail(c, new HttpError(400, "invalid_id", "That is not a valid id"));
