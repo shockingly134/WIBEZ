@@ -9,7 +9,7 @@ import { makeStyles, space, type, useTheme } from "./theme";
 const MARKER = 24;
 
 /** The marker settles over 180ms when the plan moves on. None under Reduce Motion. */
-function Marker({ state, done, bad }: { state: StepState; done?: boolean; bad?: boolean }) {
+function Marker({ state, done, ended }: { state: StepState; done?: boolean; ended?: "bad" | "neutral" }) {
   const { t } = useTheme();
   const reduced = useReducedMotion();
   const scale = useRef(new Animated.Value(1)).current;
@@ -25,15 +25,15 @@ function Marker({ state, done, bad }: { state: StepState; done?: boolean; bad?: 
   }, [state, reduced, scale]);
 
   const current = state === "current";
-  const background = bad ? t.redSoft : done && current ? t.green : current ? t.violet : state === "done" ? t.violetSoft : "transparent";
+  const background = ended === "bad" ? t.redSoft : ended ? t.surfaceAlt : done && current ? t.green : current ? t.violet : state === "done" ? t.violetSoft : "transparent";
   const border = state === "upcoming" ? t.dim : "transparent";
-  const ink = bad ? t.red : done && current ? t.onBrand : current ? t.onViolet : t.violet;
+  const ink = ended === "bad" ? t.red : ended ? t.muted : done && current ? t.onBrand : current ? t.onViolet : t.violet;
   return (
     <Animated.View aria-hidden importantForAccessibility="no-hide-descendants"
       style={{ width: MARKER, height: MARKER, borderRadius: MARKER / 2, alignItems: "center", justifyContent: "center",
         backgroundColor: background, borderWidth: state === "upcoming" ? 1.5 : 0, borderColor: border, transform: [{ scale }] }}>
       {state === "upcoming" ? null
-        : <Ionicons name={bad ? "close" : state === "done" || done ? "checkmark" : "ellipse"} size={bad || state === "done" || done ? 15 : 9} color={ink} />}
+        : <Ionicons name={ended ? "close" : state === "done" || done ? "checkmark" : "ellipse"} size={ended || state === "done" || done ? 15 : 9} color={ink} />}
     </Animated.View>
   );
 }
@@ -50,7 +50,7 @@ export function PlanTimeline({ timeline, next }: { timeline: Timeline; next: str
     return (
       <Card style={s.card}>
         <View accessible accessibilityLabel={`Ended: ${timeline.label}. ${timeline.reason}`} style={s.endedRow}>
-          <Marker state="current" bad={timeline.tone === "bad"} />
+          <Marker state="current" ended={timeline.tone} />
           <View style={s.body}>
             <Text style={s.currentLabel}>{timeline.label}</Text>
             <Text style={s.reason}>{timeline.reason}</Text>
