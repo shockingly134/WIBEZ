@@ -1,176 +1,197 @@
-import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
-import { useState } from "react";
-import { ApiClientError } from "@wibez/core";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
-import { REQUEST_STATUS_COPY, money, sgTime as sgDate } from "@/lib/format";
+import { confirmAction } from "@/lib/dialog";
+import { money, sgTime as sgDate } from "@/lib/format";
+import { displayVotes, optionCounts, windowLabel, type Me } from "@/lib/plan-card";
+import { usePlanCards } from "@/lib/use-plan-cards";
 import {
-  Avatar, Button, Card, ErrorNotice, Loading, Pill, Screen, SectionLabel, Touchable,
+  CANCEL_CONFIRM, REBOOKABLE_STATUSES, attendanceGroups, attendanceSections, hasActions, nextStep,
+  planActions, planTimeline, popularWindow, type GroupRole, type PlanActionKind,
+} from "@/lib/plan-page";
+import {
+  Avatar, Button, Card, ErrorNotice, Loading, Screen, SectionLabel, Skeleton, Touchable,
 } from "@/components/ui";
+import { PlanCard } from "@/components/plan-card";
+import { PlanTimeline } from "@/components/plan-timeline";
+import { PlanActionBar } from "@/components/plan-action-bar";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
-import { Lottie } from "@/components/lottie";
-import { bookedAnimation, queuedAnimation } from "@/animations";
+import { activityLabel } from "@/lib/plan-activities";
 
-type Vote = { user_id: string; vote: string; window_prefs?: number[]; display_name: string; avatar_url?: string | null };
 type Quote = {
   venue_total_cents: number; platform_fee_cents: number;
   total_cents: number; per_head_cents: number; expires_at: string; status: string;
 } | null;
 
-const VOTE = {
-  in:    { tone: "good" as const, icon: "checkmark" as const, label: "In" },
-  maybe: { tone: "warn" as const, icon: "help" as const, label: "Maybe" },
-  out:   { tone: "neutral" as const, icon: "close" as const, label: "Out" },
-};
+const tabular = { fontVariant: ["tabular-nums" as const] };
+const reason = (e: unknown) => (e instanceof Error ? e.message : "Try again.");
 
 export default function RequestScreen() {
   const { t } = useTheme();
   const styles = useStylesSheet();
+  const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { data, error, loading, reload } = useApi(() => api.getRequest(id!), [id]);
   const pending = useApi(() => api.pendingVoters(id!), [id]);
-  const [nudged, setNudged] = useState<Set<string>>(new Set());
   const me = useApi(() => api.me(), []);
   const members = useApi(() => data ? api.listMembers(data.group_id) : Promise.resolve([]), [data?.group_id]);
-  const [selectedWindow, setSelectedWindow] = useState(0);
-  const [handover, setHandover] = useState(false);
-  const [actionBusy, setActionBusy] = useState(false);
+  const group = useApi(() => data ? api.getGroup(data.group_id) : Promise.resolve(null), [data?.group_id]);
+  const meCard: Me | null = useMemo(() => me.data
+    ? { id: me.data.id, display_name: me.data.display_name, avatar_url: me.data.avatar_url ?? null }
+    : null, [me.data]);
+  const cards = usePlanCards(data?.group_id, meCard);
+  const refreshCards = cards.refresh;
+  const entry = id ? cards.state.plans[id] : undefined;
+
+  const [nudged, setNudged] = useState<Set<string>>(new Set());
+  const [nudgeError, setNudgeError] = useState<string | null>(null);
+  const [chosenWindow, setChosenWindow] = useState<number | null>(null);
+  const [busy, setBusy] = useState<PlanActionKind | null>(null);
+  const [barError, setBarError] = useState<string | null>(null);
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [transferError, setTransferError] = useState<string | null>(null);
+  const [rebookError, setRebookError] = useState<string | null>(null);
+
+  // Someone else changed the plan (a status move, a new version): fetch it again.
+  const entryUpdated = entry?.server.updated_at;
+  const dataUpdated = data?.updated_at;
+  useEffect(() => {
+    if (entryUpdated && dataUpdated && Date.parse(entryUpdated) > Date.parse(dataUpdated)) void reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entryUpdated, dataUpdated]);
+
+  const refreshAll = useCallback(async () => {
+    await Promise.all([reload(), refreshCards(), pending.reload()]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reload, refreshCards, pending.reload]);
 
   if (loading && !data) return <Screen><Loading /></Screen>;
   if (error) return <Screen><ErrorNotice message={error} onRetry={reload} /></Screen>;
 
   const r = data!;
-  const votes = (r.votes ?? []) as Vote[];
   const quote = r.quote as Quote;
-  const canVote = ["draft", "voting", "queued", "info_needed"].includes(r.status);
-  const canSubmit = ["draft", "voting"].includes(r.status);
-  /** Repeating is the most common thing a group does, so offer it where it ended. */
-  const canRebook = ["booked", "declined", "expired", "cancelled", "self_serve"]
-    .includes(r.status);
-  /** The statuses that get a mark of their own, and so do not need a pill too. */
-  const hasMoment = ["booked", "queued", "under_review"].includes(r.status);
-  const pct = Math.min(100, Math.round(
-    (r.headcount_confirmed / Math.max(1, r.headcount_requested)) * 100,
-  ));
+  const windows = r.preferred_windows;
+  const myId = me.data?.id;
+  const isOrganiser = !!myId && (r.organiser_id ?? r.created_by) === myId;
+  const role = (members.data ?? []).find((m) => m.user_id === myId)?.role as GroupRole | undefined;
+  const archived = !!group.data?.archived_at;
+  const others = (members.data ?? []).filter((m) => m.user_id !== myId);
 
-  async function cast(vote: "in" | "out" | "maybe") {
-    try {
-      // Send the version on screen so a vote on a superseded plan is refused,
-      // and the member's saved times, which a vote would otherwise replace.
-      const mine = votes.find((v) => v.user_id === me.data?.id);
-      await api.vote(id!, vote, mine?.window_prefs ?? [], r.version);
-      await reload();
-    } catch (e) {
-      // The plan changed under the voter: show the new one before they vote again.
-      if (e instanceof ApiClientError && e.code === "stale_plan_version") await reload();
-      Alert.alert("Couldn't save your vote", e instanceof Error ? e.message : "Try again");
-    }
+  const actions = planActions({
+    status: r.status, isOrganiser, role: role ?? null, archived, hasOtherMembers: others.length > 0,
+  });
+  const barShown = hasActions(actions);
+  const canAccept = actions.primary === "accept_quote";
+
+  const timeline = planTimeline(r);
+  const sentence = nextStep(r, {
+    isOrganiser, canAccept, organiserName: entry?.server.organiser_name
+      ?? (members.data ?? []).find((m) => m.user_id === (r.organiser_id ?? r.created_by))?.display_name ?? null,
+  });
+
+  const votes = entry && meCard ? displayVotes(entry, meCard) : [];
+  const votable = !archived && ["draft", "voting", "queued", "info_needed"].includes(r.status);
+  const sections = attendanceSections(
+    attendanceGroups(votes, members.data ? members.data : null), { open: votable },
+  );
+  const counts = optionCounts(votes, windows.length);
+  const finalWindow = Math.min(chosenWindow ?? popularWindow(counts), Math.max(0, windows.length - 1));
+  const picksFinalTime = isOrganiser && !archived && ["draft", "voting"].includes(r.status) && windows.length > 1;
+  const canRebook = REBOOKABLE_STATUSES.has(r.status) && !archived;
+
+  async function run(kind: PlanActionKind, work: () => Promise<void>, failed: string, onError = setBarError) {
+    if (busy) return;
+    setBusy(kind);
+    setBarError(null);
+    setTransferError(null);
+    try { await work(); } catch (e) { onError(`${failed} ${reason(e)}`); } finally { setBusy(null); }
   }
 
-  const canDecide = (r.organiser_id ?? r.created_by) === me.data?.id;
-  const waitingOnOthers = (pending.data ?? []).filter((p) => p.user_id !== me.data?.id);
-
-  async function decide() {
-    Alert.alert(
-      "Finalise this plan?",
-      "Only people who explicitly voted yes count as attendees. This confirms your selected time.",
-      [
-        { text: "Not yet", style: "cancel" },
-        {
-          text: "Finalise", onPress: async () => {
-            try {
-              await api.decideRequest(id!, selectedWindow);
-              await reload();
-              await pending.reload();
-            } catch (e) {
-              Alert.alert("Not this one", e instanceof Error ? e.message : "Try again");
-            }
-          },
-        },
-      ],
-    );
+  function onAction(kind: PlanActionKind) {
+    if (kind === "transfer_organiser") { setBarError(null); setTransferError(null); setTransferOpen(true); return; }
+    if (kind === "finalise") {
+      confirmAction(
+        "Finalise this plan?",
+        "Only people who said yes count as attendees. This confirms the time you picked.",
+        () => run("finalise", async () => { await api.decideRequest(id!, finalWindow); await refreshAll(); }, "Couldn't finalise."),
+        "Finalise", { destructive: false, dismissLabel: "Not yet" },
+      );
+    } else if (kind === "cancel") {
+      confirmAction(
+        CANCEL_CONFIRM.title, CANCEL_CONFIRM.message,
+        () => run("cancel", async () => { await api.cancelRequest(id!); await refreshAll(); }, "Couldn't cancel."),
+        "Cancel plan", { dismissLabel: "Keep plan" },
+      );
+    } else {
+      void run("accept_quote", async () => {
+        await api.acceptQuote(id!);
+        await reload();
+        // Accepting and paying are one motion; making them two screens apart is
+        // where a group loses the thread.
+        router.push({ pathname: "/requests/pay", params: { id: id! } });
+      }, "Couldn't accept.");
+    }
   }
 
   async function nudge(userId: string) {
     setNudged((s) => new Set(s).add(userId));
+    setNudgeError(null);
     try {
       await api.nudge(id!, userId);
       await pending.reload();
-    } catch {
+    } catch (e) {
       setNudged((s) => { const n = new Set(s); n.delete(userId); return n; });
+      setNudgeError(`Couldn't send that nudge. ${reason(e)}`);
     }
   }
 
   async function rebook() {
+    setRebookError(null);
     try {
       const res = await api.rebook(id!);
       router.replace(`/requests/${res.request.id}`);
     } catch (e) {
-      Alert.alert("Couldn't set that up", e instanceof Error ? e.message : "Try again");
-    }
-  }
-
-  async function acceptQuote() {
-    try {
-      await api.acceptQuote(id!);
-      await reload();
-      // Accepting and paying are one motion; making them two screens apart is
-      // where a group loses the thread.
-      router.push({ pathname: "/requests/pay", params: { id: id! } });
-    } catch (e) {
-      Alert.alert("Couldn't accept", e instanceof Error ? e.message : "Try again");
+      setRebookError(`Couldn't set that up. ${reason(e)}`);
     }
   }
 
   return (
     <Screen>
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, { paddingBottom: barShown ? space.xl : space.xxl + insets.bottom }]}
         refreshControl={
-          <RefreshControl refreshing={loading} onRefresh={reload} tintColor={t.dim} />
+          <RefreshControl refreshing={loading} onRefresh={refreshAll} tintColor={t.dim} />
         }
       >
-        {/* Two states get a mark of their own: the one the group has been
-            waiting on, and the one that means it actually happened. */}
-        {r.status === "booked" && (
-          <View style={styles.moment}>
-            <Lottie source={bookedAnimation} size={104} playKey={r.id} />
-            <Text style={styles.momentTitle}>Booked</Text>
-            <Text style={styles.momentBody}>
-              It&apos;s done. The details and the receipt are in the group.
-            </Text>
-          </View>
-        )}
-
-        {["queued", "under_review"].includes(r.status) && (
-          <View style={styles.moment}>
-            <Lottie source={queuedAnimation} size={84} loop />
-            <Text style={styles.momentTitle}>
-              {r.status === "queued" ? "In the queue" : "Being looked at"}
-            </Text>
-            <Text style={styles.momentBody}>
-              A person is working through these. You&apos;ll get a price or an honest no.
-            </Text>
-          </View>
-        )}
-
         <View style={styles.head}>
-          {!hasMoment && (
-            <Pill label={REQUEST_STATUS_COPY[r.status] ?? r.status} tone="brand" />
-          )}
-          <Text style={styles.title}>{r.title}</Text>
-          <Text style={styles.sub}>{r.activity_type}</Text>
+          <Text accessibilityRole="header" style={styles.title}>{r.title}</Text>
+          <Text style={styles.sub}>{activityLabel(r.activity_type)}</Text>
         </View>
 
-        {r.decline_reason ? (
-          <Card tone="red" style={{ gap: 6 }}>
-            <Text style={styles.declineLabel}>Why we couldn&apos;t do this one</Text>
-            <Text style={styles.decline}>{r.decline_reason}</Text>
-          </Card>
-        ) : null}
+        <PlanTimeline timeline={timeline} next={sentence} />
+
+        <Card style={{ gap: space.md }}>
+          <SectionLabel>{votable ? "Your answer" : "Answers"}</SectionLabel>
+          {entry && meCard ? (
+            <PlanCard
+              variant="page" entry={entry} me={meCard} memberCount={cards.state.memberCount}
+              readOnlyReason={archived ? "This group is archived, so its plans are read-only." : null}
+              onVote={cards.vote} onTogglePref={cards.togglePref} onDismiss={cards.dismiss}
+            />
+          ) : cards.error ? (
+            <View style={{ gap: space.sm }}>
+              <Text accessibilityRole="alert" style={styles.errorText}>Answers aren&apos;t available right now. {cards.error}</Text>
+              <Button label="Try again" variant="secondary" onPress={() => void refreshCards()} />
+            </View>
+          ) : (
+            <View style={{ gap: space.sm }}><Skeleton height={48} /><Skeleton height={48} /></View>
+          )}
+        </Card>
 
         {quote && ["quoted", "accepted", "booked"].includes(r.status) ? (
           <LinearGradient
@@ -206,112 +227,74 @@ export default function RequestScreen() {
               />
             )}
             {r.status === "quoted" && (
-              <>
-                <Text style={styles.expiry}>
-                  Holds until {sgDate(quote.expires_at)}. After that the slot goes.
-                </Text>
-                {/* The API also allows group owners and admins; this screen does
-                    not load the caller's group role, so only the organiser sees it. */}
-                {canDecide ? (
-                  <Button label="Accept and pay" onPress={acceptQuote} />
-                ) : (
-                  <Text style={styles.expiry}>The plan organiser accepts this quote for the group.</Text>
-                )}
-              </>
+              <Text style={styles.expiry}>
+                Holds until {sgDate(quote.expires_at)}. After that the slot goes.
+              </Text>
             )}
           </LinearGradient>
         ) : null}
 
         <Card style={{ gap: space.md }}>
-          <View style={styles.cardHead}>
-            <SectionLabel>Who&apos;s in</SectionLabel>
-            <Text style={styles.count}>
-              {r.headcount_confirmed}<Text style={styles.countOf}> / {r.headcount_requested}</Text>
+          <SectionLabel>Who&apos;s in</SectionLabel>
+          {sections.length === 0 && (
+            <Text style={styles.quiet}>
+              {members.data ? "Nobody has answered yet." : "Loading the group…"}
             </Text>
-          </View>
-
-          <View style={styles.barTrack}>
-            <View style={[styles.barFill, { width: `${pct}%` }]} />
-          </View>
-
-          <View style={{ gap: space.sm, marginTop: space.xs }}>
-            {votes.map((v) => {
-              const info = VOTE[v.vote as keyof typeof VOTE] ?? VOTE.out;
-              return (
-                <View key={v.user_id} style={styles.voter}>
-                  <Avatar name={v.display_name} url={v.avatar_url} size={28} />
-                  <Text style={styles.voterName} numberOfLines={1}>{v.display_name}</Text>
-                  <Pill label={info.label} tone={info.tone} />
-                </View>
-              );
-            })}
-            {votes.length === 0 && (
-              <Text style={styles.quiet}>
-                {r.headcount_confirmed > 0
-                  ? "Who said what isn't recorded for this one."
-                  : "Nobody has said yet."}
-              </Text>
-            )}
-          </View>
-
-          {canVote && (
-            <View style={styles.voteRow}>
-              {(["in", "maybe", "out"] as const).map((v) => (
-                <Touchable key={v} onPress={() => cast(v)} style={{ flex: 1 }} haptic="medium">
-                  <View style={styles.voteButton}>
-                    <Ionicons name={VOTE[v].icon} size={16} color={t.text} />
-                    <Text style={styles.voteText}>{VOTE[v].label}</Text>
-                  </View>
-                </Touchable>
-              ))}
-            </View>
           )}
+          {sections.map((section) => (
+            <View key={section.key} style={{ gap: space.sm }}>
+              <Text accessibilityRole="header" accessibilityLabel={section.label} style={styles.sectionHead}>
+                {section.title} <Text style={[styles.sectionCount, tabular]}>· {section.people.length}</Text>
+              </Text>
+              {section.people.map((p) => {
+                const wait = section.key === "none" ? (pending.data ?? []).find((x) => x.user_id === p.id) : undefined;
+                const asked = !!wait?.nudged_at || nudged.has(p.id);
+                const canNudge = section.key === "none" && votable && p.id !== myId && !asked;
+                return (
+                  <View key={p.id} style={styles.person}>
+                    <Avatar name={p.display_name} url={p.avatar_url} size={28} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.personName} numberOfLines={1}>{p.id === myId ? `${p.display_name} (you)` : p.display_name}</Text>
+                      {section.key === "none" && asked && (
+                        <Text style={styles.nudgedMeta}>{wait?.nudged_by_name ? `nudged by ${wait.nudged_by_name}` : "nudged"}</Text>
+                      )}
+                    </View>
+                    {canNudge && (
+                      <Touchable accessibilityLabel={`Nudge ${p.display_name}`} onPress={() => void nudge(p.id)} haptic="medium">
+                        <View style={styles.nudge}>
+                          <Ionicons name="hand-left-outline" size={14} color={t.violet} />
+                          <Text style={styles.nudgeText}>Nudge</Text>
+                        </View>
+                      </Touchable>
+                    )}
+                  </View>
+                );
+              })}
+            </View>
+          ))}
+          {nudgeError && <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.errorText}>{nudgeError}</Text>}
         </Card>
 
-        {/* Who hasn't answered, made visible. A vote nobody can tell you skipped
-            is free, and that is exactly why plans rot in a group chat. */}
-        {waitingOnOthers.length > 0 && canVote && (
-          <Card style={{ gap: space.md }}>
-            <SectionLabel>Still waiting on</SectionLabel>
-            {waitingOnOthers.map((p) => (
-              <View key={p.user_id} style={styles.voter}>
-                <Avatar name={p.display_name} url={p.avatar_url} size={28} />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.voterName} numberOfLines={1}>{p.display_name}</Text>
-                  {(p.nudged_at || nudged.has(p.user_id)) && (
-                    <Text style={styles.nudgedMeta}>
-                      {p.nudged_by_name ? `nudged by ${p.nudged_by_name}` : "nudged"}
-                    </Text>
-                  )}
-                </View>
-                {!p.nudged_at && !nudged.has(p.user_id) && (
-                  <Touchable onPress={() => nudge(p.user_id)} haptic="medium">
-                    <View style={styles.nudge}>
-                      <Ionicons name="hand-left-outline" size={14} color={t.brand} />
-                      <Text style={styles.nudgeText}>Nudge</Text>
+        {picksFinalTime && (
+          <Card style={{ gap: space.sm }}>
+            <SectionLabel>Time to finalise on</SectionLabel>
+            <Text style={styles.quiet}>Only people who said yes count. Pick the time you&apos;ll lock in. Singapore time.</Text>
+            <View accessibilityRole="radiogroup" accessibilityLabel="Time to finalise on" style={{ gap: space.xs }}>
+              {windows.map((w, i) => {
+                const on = finalWindow === i;
+                return (
+                  <Touchable key={i} accessibilityRole="radio" checked={on} selected={on} haptic="none" surfaceFeedback
+                    accessibilityLabel={windowLabel(w)} onPress={() => setChosenWindow(i)}
+                    style={[styles.window, on && { backgroundColor: t.violetSoft }]}>
+                    <View style={styles.windowRow}>
+                      <Ionicons name={on ? "radio-button-on" : "radio-button-off"} size={22} color={on ? t.violet : t.muted} />
+                      <Text style={styles.windowText}>{windowLabel(w)}</Text>
+                      <Text style={[styles.windowCount, tabular]}>{counts[i]}</Text>
                     </View>
                   </Touchable>
-                )}
-              </View>
-            ))}
-            {canDecide && (
-              <Text style={styles.decideHint}>
-                Only explicit yes votes count. You can finalise after choosing a time below.
-              </Text>
-            )}
-          </Card>
-        )}
-
-        {r.preferred_windows.length > 0 && (
-          <Card style={{ gap: space.sm }}>
-            <SectionLabel>When</SectionLabel>
-            {r.preferred_windows.map((w, i) => (
-              <Touchable key={i} accessibilityLabel={`Choose ${sgDate(w.start)}`} selected={(canDecide ? selectedWindow : r.selected_window_index) === i} disabled={!canSubmit || !canDecide} onPress={() => setSelectedWindow(i)} style={[styles.window, (canDecide ? selectedWindow : r.selected_window_index) === i && { backgroundColor: t.blueSoft }]}>
-                <Text style={styles.windowRank}>{i + 1}</Text>
-                <Text style={styles.windowText}>{sgDate(w.start)} – {sgDate(w.end)}</Text>
-                {canSubmit && canDecide && <Ionicons name={selectedWindow === i ? "radio-button-on" : "radio-button-off"} size={22} color={t.blue} />}
-              </Touchable>
-            ))}
+                );
+              })}
+            </View>
           </Card>
         )}
 
@@ -323,78 +306,66 @@ export default function RequestScreen() {
               icon={<Ionicons name="repeat" size={17} color={t.onBrand} />}
             />
           )}
-
-          {canSubmit && canDecide && (
-            <Button
-              label="Finalise with yes voters"
-              variant="secondary"
-              onPress={decide}
-              icon={<Ionicons name="flash" size={16} color={t.text} />}
-            />
-          )}
-          {canDecide && <Button label="Transfer plan organiser" variant="secondary" disabled={actionBusy} onPress={() => setHandover(!handover)} />}
-          {canDecide && handover && <Card style={{ gap: 12 }}><Text style={{ color: t.muted }}>Choose the member who will manage this plan. Group ownership stays as it is.</Text>{(members.data ?? []).filter(member => member.user_id !== me.data?.id).map(member => <Button key={member.user_id} label={member.display_name} variant="secondary" disabled={actionBusy} onPress={async () => { setActionBusy(true); try { await api.transferPlanOrganiser(id!, member.user_id); setHandover(false); await reload(); } catch (e) { Alert.alert("Could not transfer", e instanceof Error ? e.message : "Try again"); } finally { setActionBusy(false); } }} />)}</Card>}
+          {rebookError && <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={styles.errorText}>{rebookError}</Text>}
           <Button label="Back to the group" variant="ghost"
                   onPress={() => router.push(`/groups/${r.group_id}`)} />
         </View>
       </ScrollView>
+
+      <PlanActionBar
+        actions={actions} busy={busy} error={barError} onAction={onAction}
+        transfer={{
+          open: transferOpen && actions.secondary.includes("transfer_organiser"),
+          candidates: others.map((m) => ({ id: m.user_id, name: m.display_name })),
+          error: transferError,
+          onClose: () => { setTransferOpen(false); setTransferError(null); },
+          onPick: (userId) => void run("transfer_organiser", async () => {
+            await api.transferPlanOrganiser(id!, userId);
+            setTransferOpen(false);
+            await refreshAll();
+          }, "Couldn't transfer.", setTransferError),
+        }}
+      />
     </Screen>
   );
 }
 
 const useStylesSheet = makeStyles((t) => ({
-  content: { padding: space.lg, gap: space.lg, paddingBottom: space.xxl },
-  head: { gap: space.sm },
-  moment: { alignItems: "center", gap: space.xs, paddingVertical: space.sm },
-  momentTitle: { ...type.title, color: t.text, marginTop: space.xs },
-  momentBody: { ...type.small, color: t.muted, textAlign: "center", lineHeight: 20,
-                paddingHorizontal: space.xl },
+  content: { padding: space.lg, gap: space.lg, width: "100%", maxWidth: 640, alignSelf: "center" },
+  head: { gap: space.xs },
   title: { ...type.display, color: t.text },
   sub: { ...type.small, color: t.dim, textTransform: "capitalize" },
 
   quote: { borderRadius: radius.lg, padding: space.lg, gap: space.md },
   perHeadRow: { flexDirection: "row", alignItems: "baseline", gap: 6 },
-  perHead: { fontSize: 40, fontWeight: "800", color: t.text, letterSpacing: -1.2 },
+  perHead: { fontSize: 40, fontWeight: "800", color: t.text, letterSpacing: -1.2, fontVariant: ["tabular-nums"] },
   perHeadLabel: { ...type.small, color: t.muted },
   lines: { gap: 7 },
   line: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   lineLabel: { ...type.small, color: t.muted },
-  lineValue: { ...type.small, color: t.text },
+  lineValue: { ...type.small, color: t.text, fontVariant: ["tabular-nums"] },
   total: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.border,
            paddingTop: 8, marginTop: 2 },
   totalLabel: { ...type.bodyMed, color: t.text },
-  totalValue: { ...type.bodyMed, color: t.text },
+  totalValue: { ...type.bodyMed, color: t.text, fontVariant: ["tabular-nums"] },
   expiry: { ...type.micro, color: t.dim, lineHeight: 16 },
 
-  cardHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  count: { ...type.title, color: t.text },
-  countOf: { ...type.small, color: t.dim, fontWeight: "400" },
-  barTrack: { height: 6, borderRadius: 999, backgroundColor: t.surfaceAlt, overflow: "hidden" },
-  barFill: { height: "100%", backgroundColor: t.brand, borderRadius: 999 },
-
-  voter: { flexDirection: "row", alignItems: "center", gap: space.md },
-  voterName: { ...type.small, color: t.text, flex: 1 },
-  quiet: { ...type.small, color: t.dim },
+  sectionHead: { ...type.smallMed, color: t.text },
+  sectionCount: { color: t.muted, fontWeight: "400" },
+  person: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 32 },
+  personName: { ...type.small, color: t.text },
+  quiet: { ...type.small, color: t.muted, lineHeight: 20 },
   nudgedMeta: { ...type.micro, color: t.dim, marginTop: 2, letterSpacing: 0 },
   nudge: {
     flexDirection: "row", alignItems: "center", gap: 5,
-    backgroundColor: t.brandSoft, borderRadius: radius.pill,
-    paddingHorizontal: 10, paddingVertical: 5,
+    backgroundColor: t.violetSoft, borderRadius: radius.pill,
+    paddingHorizontal: 12, paddingVertical: 8,
   },
-  nudgeText: { ...type.micro, color: t.brandText },
-  decideHint: { ...type.micro, color: t.dim, letterSpacing: 0, lineHeight: 16 },
+  nudgeText: { ...type.smallMed, color: t.violet },
+  errorText: { ...type.small, color: t.red, lineHeight: 20 },
 
-  voteRow: { flexDirection: "row", gap: space.sm, marginTop: space.xs },
-  voteButton: {
-    flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6,
-    paddingVertical: 11, borderRadius: radius.md, backgroundColor: t.surfaceAlt,
-  },
-  voteText: { ...type.smallMed, color: t.text },
-
-  window: { flexDirection: "row", alignItems: "center", gap: space.md },
-  windowRank: { ...type.micro, color: t.brandText, width: 14 },
-  windowText: { ...type.small, color: t.text },
-
-  declineLabel: { ...type.micro, color: t.red },
-  decline: { ...type.small, color: t.text, lineHeight: 20 },
+  window: { borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: space.sm, minHeight: 48, justifyContent: "center" },
+  windowRow: { flexDirection: "row", alignItems: "center", gap: space.md },
+  windowText: { ...type.small, color: t.text, flex: 1 },
+  windowCount: { ...type.smallMed, color: t.muted, minWidth: 20, textAlign: "right" },
 }));

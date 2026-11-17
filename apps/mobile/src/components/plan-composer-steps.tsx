@@ -1,66 +1,23 @@
-import { useEffect, useRef, type ReactNode } from "react";
-import { AccessibilityInfo, Animated, Easing, Platform, Text, TextInput, View, findNodeHandle, useWindowDimensions } from "react-native";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AccessibilityInfo, Animated, Easing, Platform, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useReducedMotion } from "@/lib/motion";
 import {
-  ACTIVITIES, BUDGET_CHIPS, MAX_HEADCOUNT, MAX_WINDOWS, MIN_HEADCOUNT, TITLE_MAX, activityLabel, moneyShort,
-  optionLabel, ordinal, stepHeadcount, suggestTitle, type BudgetChoice, type ComposerField, type ComposerIssue,
-  type ComposerState, type ComposerStep, type WindowOption,
+  BUDGET_CHIPS, MAX_HEADCOUNT, MIN_HEADCOUNT, TITLE_MAX, moneyShort, stepHeadcount, suggestTitle,
+  type BudgetChoice, type ComposerIssue, type ComposerState, type ComposerStep,
 } from "@/lib/plan-composer";
+import {
+  MAX_PER_DAY, MAX_WINDOWS, blockedMessage, dayKey, parseDayKey, pickSlot, picksByDay, removePick,
+} from "@/lib/plan-calendar";
+import { ActivityPicker } from "./activity-picker";
+import { CalendarGrid } from "./calendar-grid";
+import { DaySlots } from "./day-slots";
+import { PickChips } from "./pick-chips";
+import { FieldError, focusField, useStacked, webKeys, type Register } from "./plan-composer-common";
 import { Touchable } from "./ui";
 import { makeStyles, radius, space, type, useTheme } from "./theme";
 
-/** Large text collapses grids to one column, the same threshold the plan card uses. */
-export const useStacked = () => useWindowDimensions().fontScale >= 1.4;
-
-type Icon = keyof typeof Ionicons.glyphMap;
-const ACTIVITY_ICONS: Record<(typeof ACTIVITIES)[number], Icon> = {
-  badminton: "tennisball-outline", bowling: "bowling-ball-outline", karaoke: "mic-outline", dining: "restaurant-outline",
-  bouldering: "trail-sign-outline", futsal: "football-outline", "board games": "dice-outline", kayaking: "boat-outline",
-};
-
-/** Where each field's focus target lives: the control group (web) and its message (screen readers). */
-export type Register = (field: ComposerField, kind: "group" | "error") => (node: unknown) => void;
-
-/** Moves focus to a field: its first control in the browser, its message to a screen reader. */
-export function focusField(nodes: Partial<Record<ComposerField, { group?: unknown; error?: unknown }>>, field: ComposerField) {
-  const target = nodes[field];
-  if (!target) return;
-  if (Platform.OS === "web") {
-    const root = target.group as HTMLElement | undefined;
-    const control = root?.matches?.("input,textarea,button,[tabindex]") ? root
-      : root?.querySelector?.<HTMLElement>('[role="radio"],[role="checkbox"],input,button,[tabindex="0"]');
-    control?.focus?.();
-  } else if (target.error) {
-    const handle = findNodeHandle(target.error as never);
-    if (handle) AccessibilityInfo.setAccessibilityFocus(handle);
-  }
-}
-
-/** Arrow keys move between the options of a radio group in the browser; Space or Enter picks. */
-const arrowKeys = (e: { key: string; target: unknown; currentTarget: unknown; preventDefault: () => void }) => {
-  const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
-  if (!step) return;
-  const group = e.currentTarget as HTMLElement;
-  const radios = Array.from(group.querySelectorAll<HTMLElement>('[role="radio"]'));
-  const at = radios.findIndex((r) => r === e.target || r.contains(e.target as Node));
-  if (at < 0 || radios.length === 0) return;
-  e.preventDefault();
-  radios[(at + step + radios.length) % radios.length]!.focus();
-};
-const webKeys = (on: boolean) => (Platform.OS === "web" && on ? { onKeyDown: arrowKeys } : {});
-
-function FieldError({ issue, field, reg }: { issue: ComposerIssue | null; field: ComposerField; reg: Register }) {
-  const s = useStyles();
-  const { t } = useTheme();
-  if (!issue || issue.field !== field) return null;
-  return (
-    <View ref={reg(field, "error") as never} accessible accessibilityRole="alert" accessibilityLiveRegion="polite" style={s.error}>
-      <Ionicons name="alert-circle" size={18} color={t.red} />
-      <Text style={s.errorText}>{issue.message}</Text>
-    </View>
-  );
-}
+export { focusField, useStacked, type Register };
 
 /* ── Step indicator ───────────────────────────────────────────────────────── */
 
@@ -100,36 +57,17 @@ function StepMark({ index, name, step }: { index: number; name: string; step: Co
 
 /* ── Step 1: what ─────────────────────────────────────────────────────────── */
 
-export function StepWhat({ state, issue, reg, onActivity, onName, onSubmit }: {
+export function StepWhat({ state, issue, reg, onPick, onOther, onOtherText, onName, onSubmit }: {
   state: ComposerState; issue: ComposerIssue | null; reg: Register;
-  onActivity: (a: string) => void; onName: (text: string) => void; onSubmit: () => void;
+  onPick: (a: string) => void; onOther: () => void; onOtherText: (text: string) => void;
+  onName: (text: string) => void; onSubmit: () => void;
 }) {
   const s = useStyles();
   const { t } = useTheme();
-  const stacked = useStacked();
-  const tabbable = Math.max(0, ACTIVITIES.findIndex((a) => a === state.activity));
   return (
     <View style={s.stepBody}>
       <Text accessibilityRole="header" style={s.question}>What are you up for?</Text>
-      <View ref={reg("activity", "group") as never} accessibilityRole="radiogroup" accessibilityLabel="Activity" style={s.grid}
-        {...webKeys(true)}>
-        {ACTIVITIES.map((a, i) => {
-          const on = state.activity === a;
-          return (
-            <View key={a} style={stacked ? s.cellFull : s.cell}>
-              <Touchable accessibilityRole="radio" checked={on} selected={on} accessibilityLabel={activityLabel(a)} haptic="light"
-                {...(Platform.OS === "web" ? { focusable: i === tabbable } : {})}
-                onPress={() => onActivity(a)} style={[s.tile, on && s.tileOn]}>
-                <View style={[s.tileIcon, on && s.tileIconOn]}>
-                  <Ionicons name={ACTIVITY_ICONS[a]} size={22} color={on ? t.onViolet : t.muted} />
-                </View>
-                <Text style={s.tileLabel} numberOfLines={2}>{activityLabel(a)}</Text>
-              </Touchable>
-            </View>
-          );
-        })}
-      </View>
-      <FieldError issue={issue} field="activity" reg={reg} />
+      <ActivityPicker state={state} issue={issue} reg={reg} onPick={onPick} onOther={onOther} onOtherText={onOtherText} />
 
       <View style={s.field}>
         <Text style={s.label}>Call it something (optional)</Text>
@@ -148,62 +86,59 @@ export function StepWhat({ state, issue, reg, onActivity, onName, onSubmit }: {
 
 /* ── Step 2: when ─────────────────────────────────────────────────────────── */
 
-export function StepWhen({ options, selected, issue, reg, limitMessage, onToggle }: {
-  options: WindowOption[]; selected: string[]; issue: ComposerIssue | null; reg: Register;
-  limitMessage: string | null; onToggle: (id: string) => void;
+/** The current time, refreshed each half minute so slots that start to pass are disabled as they do. */
+function useNow(intervalMs = 30_000) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(timer);
+  }, [intervalMs]);
+  return now;
+}
+
+export function StepWhen({ selected, issue, reg, onChange }: {
+  selected: string[]; issue: ComposerIssue | null; reg: Register; onChange: (next: string[]) => void;
 }) {
   const s = useStyles();
-  const { t } = useTheme();
-  const full = selected.length >= MAX_WINDOWS;
+  const now = useNow();
+  const [openDay, setOpenDay] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const open = openDay ? parseDayKey(openDay) : null;
+  const toggle = (id: string) => {
+    const result = pickSlot(selected, id, now);
+    setNotice(result.blocked ? blockedMessage(result.blocked) : null);
+    if (!result.blocked) onChange(result.selected);
+  };
+
   return (
     <View style={s.stepBody}>
       <Text accessibilityRole="header" style={s.question}>When could you go?</Text>
       <Text style={s.hint}>
-        Tap in the order you would prefer. Pick up to {MAX_WINDOWS}. Singapore time, two hours each.
+        Tap a day, then the times you could make. Up to {MAX_PER_DAY} a day and {MAX_WINDOWS} in all, best first. Singapore time, two hours each.
       </Text>
-      <View ref={reg("windows", "group") as never} accessibilityLabel="Suggested times" style={s.list}>
-        {options.map((o) => {
-          const rank = selected.indexOf(o.id);
-          const on = rank >= 0;
-          const label = optionLabel(o);
-          return (
-            <Touchable key={o.id} accessibilityRole="checkbox" checked={on} selected={on} haptic="light" surfaceFeedback
-              accessibilityLabel={label}
-              accessibilityValue={{ text: on ? `${ordinal(rank + 1)} choice` : full ? "Not selected, limit reached" : "Not selected" }}
-              onPress={() => onToggle(o.id)} style={[s.option, on && s.optionOn]}>
-              <View style={s.optionRow}>
-                <Ionicons name={on ? "checkbox" : "square-outline"} size={22} color={on ? t.violet : t.muted} />
-                <Text style={[s.optionText, !on && full && { color: t.dim }]} numberOfLines={1}>{label}</Text>
-                <Text aria-hidden importantForAccessibility="no-hide-descendants" selectable={false} style={s.rank}>
-                  {on ? ordinal(rank + 1) : ""}
-                </Text>
-              </View>
-            </Touchable>
-          );
-        })}
-      </View>
-      <FieldError issue={issue} field="windows" reg={reg} />
-      {limitMessage && !(issue?.field === "windows") && (
-        <View accessibilityLiveRegion="polite" accessibilityRole="alert" style={s.note}>
-          <Ionicons name="information-circle" size={18} color={t.amber} />
-          <Text style={s.noteText}>{limitMessage}</Text>
-        </View>
+      <CalendarGrid now={now} picks={picksByDay(selected)} openDay={openDay} reg={reg}
+        onOpenDay={(key) => { setOpenDay(key); setNotice(null); }} />
+      {open && (
+        <DaySlots key={dayKey(open)} day={open} now={now} selected={selected} notice={notice} onToggle={toggle} />
       )}
+      <PickChips selected={selected} onRemove={(i) => { setNotice(null); onChange(removePick(selected, i)); }} />
+      <FieldError issue={issue} field="windows" reg={reg} />
     </View>
   );
 }
 
 /* ── Step 3: details ──────────────────────────────────────────────────────── */
 
-export function StepDetails({ state, issue, reg, onHeadcount, onBudget, onBooking }: {
+export function StepDetails({ state, issue, reg, onHeadcount, onBudget, onBooking, children }: {
   state: ComposerState; issue: ComposerIssue | null; reg: Register;
   onHeadcount: (n: number) => void; onBudget: (b: BudgetChoice) => void; onBooking: (needs: boolean) => void;
+  /** Anything that follows the fields, such as the optional "Get options from W" entry. */
+  children?: ReactNode;
 }) {
   const s = useStyles();
   const { t } = useTheme();
-  const stacked = useStacked();
   const bookingOn = (needs: boolean) => state.needsBooking === needs;
-  const otherOn = state.budget.kind === "other";
   const announced = useRef(state.headcount);
   useEffect(() => {
     if (announced.current === state.headcount) return;
@@ -211,13 +146,6 @@ export function StepDetails({ state, issue, reg, onHeadcount, onBudget, onBookin
     // Browsers and Android read the live region; iOS needs an explicit announcement.
     if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(`${state.headcount} ${state.headcount === 1 ? "person" : "people"}`);
   }, [state.headcount]);
-  const chipItems = [
-    ...BUDGET_CHIPS.map((cents) => ({
-      label: moneyShort(cents), on: state.budget.kind === "chip" && state.budget.cents === cents,
-      press: () => onBudget({ kind: "chip", cents }),
-    })),
-    { label: "Other", on: otherOn, press: () => onBudget({ kind: "other", text: state.budget.kind === "other" ? state.budget.text : "" }) },
-  ];
   const bookingOptions = [
     { needs: true, title: "We need it booked", line: "We find options and send a quote. Nothing is booked until it is confirmed." },
     { needs: false, title: "We'll sort it ourselves", line: "A picnic, a run, someone's place. It stays free and we stay out of the way." },
@@ -264,29 +192,49 @@ export function StepDetails({ state, issue, reg, onHeadcount, onBudget, onBookin
         </View>
       </View>
 
-      {state.needsBooking && (
-        <View ref={reg("budget", "group") as never} style={s.field}>
-          <Text style={s.label}>Most you would pay each</Text>
-          <View accessibilityRole="radiogroup" accessibilityLabel="Budget per person" style={s.chips} {...webKeys(true)}>
-            {chipItems.map((item, i) => (
-              <ChipButton key={item.label} label={item.label} on={item.on} stacked={stacked}
-                tabbable={i === Math.max(0, chipItems.findIndex((c) => c.on))} onPress={item.press} />
-            ))}
-          </View>
-          {state.budget.kind === "other" && (
-            <View style={s.moneyRow}>
-              <Text style={s.moneyPrefix}>S$</Text>
-              <TextInput
-                ref={reg("budget", "group") as never}
-                value={state.budget.text} onChangeText={(text) => onBudget({ kind: "other", text })}
-                keyboardType="decimal-pad" maxLength={6} placeholder="12.50" placeholderTextColor={t.dim}
-                accessibilityLabel="Most you would pay each, in Singapore dollars" style={[s.input, s.moneyInput]}
-              />
-            </View>
-          )}
-          <FieldError issue={issue} field="budget" reg={reg} />
+      {state.needsBooking && <BudgetField budget={state.budget} issue={issue} reg={reg} onBudget={onBudget} />}
+
+      {children}
+    </View>
+  );
+}
+
+/** The budget chips and the "Other" amount: one control, used by the details step and by "Get options from W". */
+export function BudgetField({ budget, issue, reg, onBudget }: {
+  budget: BudgetChoice; issue: ComposerIssue | null; reg: Register; onBudget: (b: BudgetChoice) => void;
+}) {
+  const s = useStyles();
+  const { t } = useTheme();
+  const stacked = useStacked();
+  const otherOn = budget.kind === "other";
+  const chipItems = [
+    ...BUDGET_CHIPS.map((cents) => ({
+      label: moneyShort(cents), on: budget.kind === "chip" && budget.cents === cents,
+      press: () => onBudget({ kind: "chip", cents }),
+    })),
+    { label: "Other", on: otherOn, press: () => onBudget({ kind: "other", text: budget.kind === "other" ? budget.text : "" }) },
+  ];
+  return (
+    <View ref={reg("budget", "group") as never} style={s.field}>
+      <Text style={s.label}>Most you would pay each</Text>
+      <View accessibilityRole="radiogroup" accessibilityLabel="Budget per person" style={s.chips} {...webKeys(true)}>
+        {chipItems.map((item, i) => (
+          <ChipButton key={item.label} label={item.label} on={item.on} stacked={stacked}
+            tabbable={i === Math.max(0, chipItems.findIndex((c) => c.on))} onPress={item.press} />
+        ))}
+      </View>
+      {budget.kind === "other" && (
+        <View style={s.moneyRow}>
+          <Text style={s.moneyPrefix}>S$</Text>
+          <TextInput
+            ref={reg("budget", "group") as never}
+            value={budget.text} onChangeText={(text) => onBudget({ kind: "other", text })}
+            keyboardType="decimal-pad" maxLength={6} placeholder="12.50" placeholderTextColor={t.dim}
+            accessibilityLabel="Most you would pay each, in Singapore dollars" style={[s.input, s.moneyInput]}
+          />
         </View>
       )}
+      <FieldError issue={issue} field="budget" reg={reg} />
     </View>
   );
 }
@@ -343,34 +291,12 @@ const useStyles = makeStyles((t) => ({
   hint: { ...type.small, color: t.muted, marginTop: -space.sm },
   field: { gap: 0 },
 
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
-  cell: { width: "48.5%", flexGrow: 1 },
-  cellFull: { width: "100%" },
-  tile: {
-    minHeight: 76, borderRadius: radius.md, borderWidth: 2, borderColor: t.border, backgroundColor: t.surface,
-    flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.md, paddingVertical: space.sm,
-  },
-  tileOn: { borderColor: t.violet, backgroundColor: t.violetSoft },
-  tileIcon: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: t.surfaceAlt },
-  tileIconOn: { backgroundColor: t.violet },
-  tileLabel: { ...type.bodyMed, color: t.text, flexShrink: 1 },
-
   input: {
     backgroundColor: t.surfaceAlt, borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: 13,
     minHeight: 48, ...type.body, color: t.text,
   },
 
   list: { gap: space.sm },
-  option: { borderRadius: radius.md, borderWidth: 2, borderColor: t.border, backgroundColor: t.surface, minHeight: 56, justifyContent: "center", paddingHorizontal: space.md, paddingVertical: space.sm },
-  optionOn: { borderColor: t.violet, backgroundColor: t.violetSoft },
-  optionRow: { flexDirection: "row", alignItems: "center", gap: space.md },
-  optionText: { ...type.small, color: t.text, flex: 1, fontVariant: ["tabular-nums"] },
-  rank: { ...type.smallMed, color: t.violet, fontVariant: ["tabular-nums"], minWidth: 30, textAlign: "right" },
-
-  error: { flexDirection: "row", alignItems: "flex-start", gap: 6, marginTop: space.sm },
-  errorText: { ...type.small, color: t.red, flex: 1 },
-  note: { flexDirection: "row", alignItems: "flex-start", gap: 6, borderRadius: radius.md, padding: space.md, backgroundColor: t.amberSoft },
-  noteText: { ...type.small, color: t.amber, flex: 1 },
 
   stepper: { flexDirection: "row", alignItems: "center", gap: space.lg },
   stepperBtn: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", backgroundColor: t.surfaceAlt },

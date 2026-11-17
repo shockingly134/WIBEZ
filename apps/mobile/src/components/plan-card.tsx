@@ -1,13 +1,15 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useContext, useEffect, useRef, useState } from "react";
 import { Animated, Easing, Platform, Text, View, useWindowDimensions } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
+import { NavigationContext } from "@react-navigation/native";
 import type { Vote } from "@wibez/core";
 import { useReducedMotion } from "@/lib/motion";
 import {
-  STALE_PLAN_NOTICE, canChangeTimes, closedCardLabel, closedSummary, computeTally, displayChoice, displayVotes, isVotable,
-  optionCounts, planMoney, settledWindow, statusCopy, statusTone, tallySentence, tallyText,
-  windowLabel, type CardEntry, type Me,
+  FEWER_TIMES_LABEL, STALE_PLAN_NOTICE, canChangeTimes, closedCardLabel, closedSummary, computeTally, displayChoice, displayVotes,
+  forgetOpenedTimes, hiddenTimeCount, isTimeShown, isVotable, moreTimesLabel, optionCounts, planMoney, rememberTimes, settledWindow,
+  startsExpanded, statusCopy, statusTone, tallySentence, tallyText, timesOpened, votingClosedReason, windowLabel,
+  type CardEntry, type Me,
 } from "@/lib/plan-card";
 import { AvatarStack, Pill, Touchable } from "./ui";
 import { makeStyles, radius, space, type, useTheme } from "./theme";
@@ -50,6 +52,13 @@ function Crossfade({ value, style }: { value: string; style: object }) {
 }
 
 export type PlanCardProps = {
+  /**
+   * `card` is the chat card. `page` is the same answering controls for the plan
+   * page, without the title, status pill, details link or card chrome (the page
+   * has its own), and with a read-only summary in place of the chips once
+   * voting has closed.
+   */
+  variant?: "card" | "page";
   entry: CardEntry;
   me: Me;
   memberCount: number;
@@ -68,7 +77,7 @@ export type PlanCardProps = {
  * moves a neighbouring control.
  */
 export const PlanCard = memo(function PlanCard({
-  entry, me, memberCount, readOnlyReason, highlight = 0, onVote, onTogglePref, onDismiss,
+  variant = "card", entry, me, memberCount, readOnlyReason, highlight = 0, onVote, onTogglePref, onDismiss,
 }: PlanCardProps) {
   const { t } = useTheme();
   const s = useStyles();
@@ -85,6 +94,22 @@ export const PlanCard = memo(function PlanCard({
   const closedReason = readOnlyReason ?? null;
   const timesEditable = votable && canChangeTimes(plan.status);
   const stacked = fontScale >= 1.4;
+
+  // Only the first few times show until asked; the card opens out when the member's own pick or the settled time is hidden.
+  const total = plan.preferred_windows.length;
+  const hiddenTimes = hiddenTimeCount(total);
+  const [expanded, setExpanded] = useState(() => timesOpened(plan.id) || startsExpanded(total, choice.prefs, settled));
+  const setTimesOpen = (open: boolean) => { setExpanded(open); rememberTimes(plan.id, open); };
+  const ownPickHidden = startsExpanded(total, choice.prefs, null);
+  const hadOwnPickHidden = useRef(ownPickHidden);
+  useEffect(() => {
+    // A pick that arrives later (from another device, or once the votes load) opens the card once.
+    if (ownPickHidden && !hadOwnPickHidden.current) { setExpanded(true); rememberTimes(plan.id, true); }
+    hadOwnPickHidden.current = ownPickHidden;
+  }, [ownPickHidden, plan.id]);
+  // Leaving the conversation forgets which cards were opened out.
+  const navigation = useContext(NavigationContext);
+  useEffect(() => navigation?.addListener("beforeRemove", forgetOpenedTimes), [navigation]);
 
   // A brief surface tint when the plan strip points here. None under Reduce Motion.
   const tint = useRef(new Animated.Value(0)).current;
@@ -110,7 +135,9 @@ export const PlanCard = memo(function PlanCard({
     : choice.vote === "out" ? "Times count once you're in or maybe."
     : "Tap the times you can make, best first.";
 
-  if (!votable) {
+  const page = variant === "page";
+
+  if (!votable && !page) {
     const summary = closedSummary(plan, choice, tally);
     return (
       <Animated.View
@@ -150,17 +177,20 @@ export const PlanCard = memo(function PlanCard({
 
   return (
     <Animated.View
-      style={[s.card, { backgroundColor: tint.interpolate({ inputRange: [0, 1], outputRange: [t.surface, t.violetSoft] }) }]}
+      style={page ? s.pageRoot : [s.card, { backgroundColor: tint.interpolate({ inputRange: [0, 1], outputRange: [t.surface, t.violetSoft] }) }]}
     >
-      <View style={s.head}>
-        <Text accessibilityRole="header" style={s.title}>{plan.title}</Text>
-        <Pill label={statusCopy(plan.status)} tone={statusTone(plan.status)} />
-      </View>
-      {!!meta && <Text style={s.meta}>{meta}</Text>}
+      {!page && (
+        <View style={s.head}>
+          <Text accessibilityRole="header" style={s.title}>{plan.title}</Text>
+          <Pill label={statusCopy(plan.status)} tone={statusTone(plan.status)} />
+        </View>
+      )}
+      {!page && !!meta && <Text style={s.meta}>{meta}</Text>}
 
       {plan.preferred_windows.length > 0 && (
         <View style={s.times}>
           {plan.preferred_windows.map((w, i) => {
+            if (!isTimeShown(i, expanded)) return null;
             const label = windowLabel(w);
             const countText = `${counts[i]} ${counts[i] === 1 ? "person" : "people"}`;
             if (!timesEditable) {
@@ -196,12 +226,22 @@ export const PlanCard = memo(function PlanCard({
               </Touchable>
             );
           })}
+          {hiddenTimes > 0 && (
+            <Touchable accessibilityRole="button" expanded={expanded} haptic="none" surfaceFeedback
+              accessibilityLabel={expanded ? FEWER_TIMES_LABEL : moreTimesLabel(hiddenTimes)}
+              onPress={() => setTimesOpen(!expanded)} style={s.moreTimes}>
+              <View style={s.moreTimesInner}>
+                <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={18} color={t.violet} />
+                <Text style={s.moreTimesText}>{expanded ? FEWER_TIMES_LABEL : moreTimesLabel(hiddenTimes)}</Text>
+              </View>
+            </Touchable>
+          )}
           {timeHint && <Text style={s.hint}>{timeHint} Singapore time.</Text>}
           {!timeHint && <Text style={s.hint}>Singapore time.</Text>}
         </View>
       )}
 
-      <View accessibilityRole="radiogroup" accessibilityLabel={`Your answer for ${plan.title}`}
+      {votable && <View accessibilityRole="radiogroup" accessibilityLabel={`Your answer for ${plan.title}`}
         style={[s.chips, stacked && s.chipsStacked]}
         {...(Platform.OS === "web" ? { onKeyDown: onGroupKeyDown } : {})}>
         {CHIPS.map((c, ci) => {
@@ -221,23 +261,34 @@ export const PlanCard = memo(function PlanCard({
             </View>
           );
         })}
-      </View>
+      </View>}
 
-      <View style={s.tally} accessible accessibilityLabel={tallySentence(tally)}>
-        {tally.inPeople.length > 0 && (
-          <AvatarStack size={28} max={5}
-            people={tally.inPeople.map((p) => ({ id: p.id, display_name: p.display_name, avatar_url: p.avatar_url }))} />
-        )}
-        <Crossfade value={tallyText(tally)} style={s.tallyText} />
-      </View>
-
-      <Touchable surfaceFeedback accessibilityLabel={`Details for ${plan.title}`}
-        onPress={() => router.push(`/requests/${plan.id}`)} style={s.details}>
-        <View style={s.detailsInner}>
-          <Text style={s.detailsText}>Details</Text>
-          <Ionicons name="arrow-forward" size={16} color={t.violet} />
+      {!votable && (
+        <View accessible style={s.closed}>
+          <Text style={s.tallyText}>{closedSummary(plan, choice, tally)}</Text>
+          <Text style={s.hint}>{readOnlyReason ?? votingClosedReason(plan.status)}</Text>
         </View>
-      </Touchable>
+      )}
+
+      {!page && (
+        <View style={s.tally} accessible accessibilityLabel={tallySentence(tally)}>
+          {tally.inPeople.length > 0 && (
+            <AvatarStack size={28} max={5}
+              people={tally.inPeople.map((p) => ({ id: p.id, display_name: p.display_name, avatar_url: p.avatar_url }))} />
+          )}
+          <Crossfade value={tallyText(tally)} style={s.tallyText} />
+        </View>
+      )}
+
+      {!page && (
+        <Touchable surfaceFeedback accessibilityLabel={`Details for ${plan.title}`}
+          onPress={() => router.push(`/requests/${plan.id}`)} style={s.details}>
+          <View style={s.detailsInner}>
+            <Text style={s.detailsText}>Details</Text>
+            <Ionicons name="arrow-forward" size={16} color={t.violet} />
+          </View>
+        </Touchable>
+      )}
 
       {entry.notice && (
         <View accessibilityLiveRegion="polite" style={[s.notice, entry.notice === STALE_PLAN_NOTICE ? s.noticeWarn : s.noticeBad]}>
@@ -253,6 +304,8 @@ export const PlanCard = memo(function PlanCard({
 
 const useStyles = makeStyles((t) => ({
   card: { width: "100%", maxWidth: 560, alignSelf: "center", marginVertical: space.md, padding: space.lg, gap: space.md, borderRadius: radius.lg, borderWidth: 1, borderColor: t.border },
+  pageRoot: { gap: space.md },
+  closed: { gap: space.xs },
   cardCompact: { gap: space.xs, paddingVertical: space.md },
   compactBody: { gap: space.xs, flexGrow: 1, flexShrink: 1, flexBasis: 160 },
   compactTitle: { ...type.heading, color: t.text },
@@ -271,6 +324,9 @@ const useStyles = makeStyles((t) => ({
   rank: { ...type.micro, color: t.violet, letterSpacing: 0, fontVariant: ["tabular-nums"], minWidth: 22, textAlign: "right" },
   count: { ...type.smallMed, color: t.muted, fontVariant: ["tabular-nums"], minWidth: 20, textAlign: "right" },
   hint: { ...type.micro, color: t.muted, letterSpacing: 0, lineHeight: 17 },
+  moreTimes: { alignSelf: "flex-start", borderRadius: radius.md },
+  moreTimesInner: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: space.md, minHeight: 48 },
+  moreTimesText: { ...type.smallMed, color: t.violet },
   chips: { flexDirection: "row", gap: space.sm },
   chipsStacked: { flexDirection: "column" },
   chip: { borderRadius: radius.md, backgroundColor: t.surfaceAlt, minHeight: 48, justifyContent: "center", paddingHorizontal: space.md },

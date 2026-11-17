@@ -1,4 +1,5 @@
 import type postgres from "postgres";
+import { purgeSuggestionPersonalData } from "./plan-suggestions";
 
 /** Purge personal working data in the account-deletion transaction. Financial
  * expenses, shares, settlements, immutable receipts, attendance and host audit
@@ -29,6 +30,8 @@ export async function purgeAccountPrivateData(tx:postgres.TransactionSql,userId:
   // Also deleted by the 0027 trigger when the memberships are ended below; explicit
   // here so the purge does not depend on statement order.
   await tx`DELETE FROM member_planning_constraints WHERE user_id=${userId}`;
+  // Suggestion prompts and queries are the creator's words; shared options stay as group content.
+  await purgeSuggestionPersonalData(tx,userId);
   await tx`DELETE FROM sessions WHERE user_id=${userId}`;
   await tx`DELETE FROM payout_proxies WHERE user_id=${userId}`;
   await tx`DELETE FROM personality WHERE user_id=${userId}`;

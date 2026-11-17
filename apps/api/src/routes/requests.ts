@@ -8,7 +8,7 @@ import {
 } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, conflict, forbidden, notFound, ok } from "../http";
-import { requireAuth } from "../middleware/auth";
+import { requireAuth, type Actor } from "../middleware/auth";
 import { membershipOf, requireMember, requireGroupWritable } from "../services/groups";
 import { recomputePriority } from "../services/priority";
 import { transitionRequest, toQueueError } from "../services/request-queue";
@@ -27,6 +27,7 @@ export const requestRoutes = new Hono();
 const REQUEST_PATHS = [
   "/groups/:groupId/requests",
   "/groups/:groupId/plan-cards",
+  "/me/plans-needing-vote",
   "/requests/:id",
   "/requests/:id/*",
 ] as const;
@@ -146,9 +147,12 @@ function tally(
   };
 }
 
-requestRoutes.post("/groups/:groupId/requests", async (c) => {
-  const actor = c.get("actor");
-  const groupId = c.req.param("groupId");
+/**
+ * The one plan-creation path. The route below and "choose a suggestion"
+ * (services/plan-suggestions.ts) both call it, so every invariant — membership,
+ * archive, schema, intent-id idempotency, priority — holds for both.
+ */
+export async function createPlanForGroup(actor: Actor, groupId: string, body: unknown, source: "manual" | "host" = "manual") {
   await requireMember(groupId, actor);
 
   const [group] = await sql`
@@ -157,7 +161,7 @@ requestRoutes.post("/groups/:groupId/requests", async (c) => {
     throw forbidden("group_archived", "That group has been archived");
   }
 
-  const parsed = CreateActivityRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+  const parsed = CreateActivityRequestSchema.safeParse(body);
   if (!parsed.success) {
     throw badRequest("invalid_body", parsed.error.issues.map((i) => i.message).join("; "));
   }
@@ -170,7 +174,7 @@ requestRoutes.post("/groups/:groupId/requests", async (c) => {
       (group_id, created_by, source, activity_type, title, description,
        preferred_windows, headcount_requested, budget_per_head_cents,
        venue_preference, notes, needs_booking, client_intent_id)
-    VALUES (${groupId}::uuid, ${actor.id}, 'manual', ${b.activity_type}, ${b.title},
+    VALUES (${groupId}::uuid, ${actor.id}, ${source}, ${b.activity_type}, ${b.title},
             ${b.description ?? null}, ${JSON.stringify(b.preferred_windows)},
             ${b.headcount_requested}, ${b.budget_per_head_cents ?? null},
             ${b.venue_preference ?? null}, ${b.notes ?? null}, ${b.needs_booking ?? true},
@@ -184,11 +188,16 @@ requestRoutes.post("/groups/:groupId/requests", async (c) => {
       SELECT id FROM activity_requests
       WHERE group_id = ${groupId}::uuid AND created_by = ${actor.id}
         AND client_intent_id = ${b.client_intent_id!}::uuid`;
-    return ok(c, await loadRequest(existing!.id as string), 200);
+    return { created: false, request: await loadRequest(existing!.id as string) };
   }
 
   await recomputePriority(req.id as string);
-  return ok(c, await loadRequest(req.id as string), 201);
+  return { created: true, request: await loadRequest(req.id as string) };
+}
+
+requestRoutes.post("/groups/:groupId/requests", async (c) => {
+  const result = await createPlanForGroup(c.get("actor"), c.req.param("groupId"), await c.req.json().catch(() => ({})));
+  return ok(c, result.request, result.created ? 201 : 200);
 });
 
 requestRoutes.get("/groups/:groupId/requests", async (c) => {
@@ -247,6 +256,67 @@ requestRoutes.get("/groups/:groupId/plan-cards", async (c) => {
   return ok(c, {
     member_count: members!.n as number,
     plans: plans.map((p) => ({ ...p, votes: byPlan.get(p.id as string) ?? [] })),
+  });
+});
+
+/** How many rows the home screen's "Needs you" strip can ever show. */
+const NEEDS_VOTE_LIMIT = 10;
+
+/**
+ * Plans waiting for the caller's answer, across all their groups: votable
+ * status, a group they are currently in that is not archived, and no vote row
+ * from them. Oldest first, capped, with `total` for a "+N more". One query:
+ * the window count runs before the LIMIT, and the per-plan tallies are lateral
+ * subqueries over only the rows that survive it. Read-only.
+ */
+requestRoutes.get("/me/plans-needing-vote", async (c) => {
+  const actor = c.get("actor");
+  const votable = [...VOTABLE];
+  const rows = await sql`
+    WITH waiting AS (
+      SELECT r.id, r.title, r.version, r.group_id, g.name AS group_name,
+             COALESCE(r.organiser_id, r.created_by) AS organiser_id,
+             r.budget_per_head_cents, r.preferred_windows, r.created_at,
+             count(*) OVER ()::int AS total
+      FROM activity_requests r
+      JOIN groups g ON g.id = r.group_id AND g.archived_at IS NULL
+      JOIN group_members me ON me.group_id = r.group_id
+                           AND me.user_id = ${actor.id}::uuid AND me.left_at IS NULL
+      WHERE r.status::text = ANY(${votable}::text[])
+        -- A plan whose every time has ended needs nobody. One with no times
+        -- listed at all is still open for answers.
+        AND (jsonb_array_length(r.preferred_windows) = 0 OR EXISTS (
+          SELECT 1 FROM jsonb_array_elements(r.preferred_windows) w
+          WHERE (w->>'end')::timestamptz > now()))
+        AND NOT EXISTS (
+          SELECT 1 FROM request_votes v
+          WHERE v.request_id = r.id AND v.user_id = ${actor.id}::uuid)
+      ORDER BY r.created_at, r.id
+      LIMIT ${NEEDS_VOTE_LIMIT}
+    )
+    SELECT w.id, w.title, w.version, w.group_id, w.group_name, w.total,
+           o.display_name AS organiser_name,
+           w.budget_per_head_cents, w.preferred_windows,
+           t.in_count, t.maybe_count, t.out_count, m.member_count
+    FROM waiting w
+    LEFT JOIN users o ON o.id = w.organiser_id
+    CROSS JOIN LATERAL (
+      SELECT count(*) FILTER (WHERE v.vote = 'in')::int    AS in_count,
+             count(*) FILTER (WHERE v.vote = 'maybe')::int AS maybe_count,
+             count(*) FILTER (WHERE v.vote = 'out')::int   AS out_count
+      FROM request_votes v
+      JOIN group_members gm ON gm.group_id = w.group_id AND gm.user_id = v.user_id
+                           AND gm.left_at IS NULL
+      WHERE v.request_id = w.id
+    ) t
+    CROSS JOIN LATERAL (
+      SELECT count(*)::int AS member_count FROM group_members gm
+      WHERE gm.group_id = w.group_id AND gm.left_at IS NULL
+    ) m
+    ORDER BY w.created_at, w.id`;
+  return ok(c, {
+    total: rows.length === 0 ? 0 : (rows[0]!.total as number),
+    plans: rows.map(({ total: _total, ...plan }) => plan),
   });
 });
 
@@ -334,10 +404,8 @@ requestRoutes.patch("/requests/:id", async (c) => {
 });
 
 /** One vote per member per request; re-voting upserts over the previous one. */
-async function castVote(c: Context) {
-  const actor = c.get("actor");
-  // Bound to two routes, so the path parameter is not inferred from a literal.
-  const req = await loadRequest(c.req.param("id")!);
+export async function castPlanVote(actor: Actor, requestId: string, body: unknown) {
+  const req = await loadRequest(requestId);
 
   // Membership, not `requireMember` — a platform admin may read any group, but
   // a vote is a statement about who is turning up. An admin's vote used to
@@ -350,7 +418,7 @@ async function castVote(c: Context) {
     window_prefs: z.array(z.number().int().nonnegative()).default([]),
     /** The version the voter saw. Omitted means "whatever is current". */
     plan_version: z.number().int().positive().optional(),
-  }).safeParse(await c.req.json().catch(() => ({})));
+  }).safeParse(body);
   if (!parsed.success) throw badRequest("invalid_body", "vote must be in, out or maybe");
 
   // Voting on a cancelled or already-quoted request would silently move the
@@ -379,7 +447,12 @@ async function castVote(c: Context) {
 
   await syncHeadcount(req.id as string);
   const priority = await recomputePriority(req.id as string);
-  return ok(c, { request: await loadRequest(req.id as string), priority });
+  return { request: await loadRequest(req.id as string), priority };
+}
+
+async function castVote(c: Context) {
+  // Bound to two routes, so the path parameter is not inferred from a literal.
+  return ok(c, await castPlanVote(c.get("actor"), c.req.param("id")!, await c.req.json().catch(() => ({}))));
 }
 
 // Two spellings of one handler. `POST /votes` is the shape the rest of the API

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { FlatList, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -7,6 +7,7 @@ import type { GroupSummary } from "@wibez/core";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { REQUEST_STATUS_COPY, relative } from "@/lib/format";
+import { activityLabel } from "@/lib/plan-activities";
 import {
   Avatar, Button, Empty, ErrorNotice, FadeIn, ListSkeleton, Screen, Touchable,
 } from "@/components/ui";
@@ -15,6 +16,8 @@ import { Lottie } from "@/components/lottie";
 import { inviteAnimation } from "@/animations";
 import { useAdaptiveLayout } from "@/lib/adaptive-layout";
 import { PlanChevron, PlanPeek } from "@/components/plan-peek";
+import { NeedsYou } from "@/components/needs-you";
+import { CreateSheet, focusBack, type Anchor } from "@/components/create-sheet";
 
 /** What a member sees. Nothing here exposes the queue's internals. */
 function statusTone(status: string): "brand" | "good" | "warn" | "neutral" {
@@ -70,7 +73,8 @@ function RingedAvatar({ group, unread }: { group: GroupSummary; unread: boolean 
 /** Activity type and neighbourhood — the two facts that tell groups apart. */
 function MetaChips({ group }: { group: GroupSummary }) {
   const styles = useStylesSheet();
-  const chips = [group.live_request?.activity_type, group.neighbourhood]
+  const activity = group.live_request?.activity_type;
+  const chips = [activity ? activityLabel(activity) : null, group.neighbourhood]
     .filter(Boolean) as string[];
 
   if (chips.length === 0) return null;
@@ -172,6 +176,22 @@ export default function GroupsScreen() {
   const { split, gutter } = useAdaptiveLayout();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  // Bumped by pull-to-refresh so the "Needs you" strip reads again with the list.
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [anchor, setAnchor] = useState<Anchor | null>(null);
+  const fab = useRef<View>(null);
+
+  const openCreate = () => {
+    fab.current?.measureInWindow((x, y, width, height) => {
+      setAnchor({ x, y, width, height });
+      setCreateOpen(true);
+    });
+  };
+  const closeCreate = () => {
+    setCreateOpen(false);
+    setTimeout(() => focusBack(fab.current), 60);
+  };
 
   const all = useMemo(() => data ?? [], [data]);
 
@@ -212,7 +232,7 @@ export default function GroupsScreen() {
         contentContainerStyle={[styles.list, { paddingHorizontal: gutter }]}
         keyboardShouldPersistTaps="handled"
         refreshControl={
-          <RefreshControl refreshing={loading} onRefresh={reload} tintColor={t.dim} />
+          <RefreshControl refreshing={loading} onRefresh={() => { reload(); setRefreshKey((k) => k + 1); }} tintColor={t.dim} />
         }
         ListHeaderComponent={
           (
@@ -222,17 +242,10 @@ export default function GroupsScreen() {
                   <Text style={styles.title}>Chats</Text>
                 </View>
 
-                <View style={styles.actions}>
-                  <Touchable accessibilityLabel="Explore events" onPress={() => router.push("/feed")} style={styles.action}>
-                    <Ionicons name="compass-outline" size={19} color={t.text} />
-                  </Touchable>
-                  <Touchable accessibilityLabel="Create a group" onPress={() => router.push("/groups/new")} style={[styles.action, { backgroundColor: t.brand }]}>
-                    <Ionicons name="create-outline" size={21} color={t.onBrand} />
-
-                  </Touchable>
-                </View>
               </View>
               <Text style={styles.subtitle}>{counts.all} {counts.all === 1 ? "group" : "groups"} · {counts.plans} with plans</Text>
+
+              <NeedsYou refreshKey={refreshKey} />
 
               <View style={styles.searchBox}>
                 <Ionicons name="search" size={16} color={t.dim} />
@@ -301,8 +314,8 @@ export default function GroupsScreen() {
             <Empty
               art={<Lottie source={inviteAnimation} size={150} loop />}
               title="No groups yet"
-              body="Start one and send the link to your friends. They don't need an account to see what they're joining."
-              action={<Button label="Create a group" onPress={() => router.push("/groups/new")} />}
+              body="Start one and send the link to your friends. Got an invite link? Open it to join."
+              action={<Button label="New group" onPress={() => router.push("/groups/new")} />}
             />
           )
         }
@@ -321,17 +334,27 @@ export default function GroupsScreen() {
       </ScrollView>}
       </View>
 
-      {all.length > 0 && !split && (
-        <Touchable accessibilityLabel="Create a group" onPress={() => router.push("/groups/new")} style={styles.fab} haptic="medium">
-          <LinearGradient
-            colors={[t.brand, t.brandDeep]}
-            start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
-            style={styles.fabInner}
-          >
-            <Ionicons name="add" size={26} color={t.onBrand} />
-          </LinearGradient>
-        </Touchable>
+      {all.length > 0 && (
+        <View ref={fab} collapsable={false} style={[styles.fab, split && { right: 324 + space.lg }]}>
+          <Touchable accessibilityLabel="Create" accessibilityHint="Plan something or start a new group" onPress={openCreate} haptic="medium">
+            <LinearGradient
+              colors={[t.brand, t.brandDeep]}
+              start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+              style={styles.fabInner}
+            >
+              <Ionicons name="add" size={26} color={t.onBrand} />
+            </LinearGradient>
+          </Touchable>
+        </View>
       )}
+      <CreateSheet
+        visible={createOpen}
+        anchor={anchor}
+        groups={all}
+        onClose={closeCreate}
+        onNewGroup={() => { setCreateOpen(false); router.push("/groups/new"); }}
+        onPlan={(groupId) => { setCreateOpen(false); router.push(`/groups/${groupId}/plan`); }}
+      />
     </Screen>
   );
 }
@@ -348,15 +371,6 @@ const useStylesSheet = makeStyles((t) => ({
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   titleRow: { flexDirection: "row", alignItems: "center", gap: space.sm },
   title: { ...type.display, color: t.text },
-  actions: { flexDirection: "row", gap: space.sm },
-  action: {
-    width: 48, height: 48, borderRadius: 24, backgroundColor: t.surfaceAlt,
-    alignItems: "center", justifyContent: "center",
-  },
-  actionDot: {
-    position: "absolute", top: 8, right: 8,
-    width: 7, height: 7, borderRadius: 4, backgroundColor: t.brand,
-  },
 
   searchBox: {
     flexDirection: "row", alignItems: "center", gap: space.sm,

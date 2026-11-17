@@ -8,7 +8,7 @@
 import type { SplitInput } from "./split";
 import type { Group } from "./schemas/group";
 import type { GroupMember } from "./schemas/group-member";
-import type { ActivityRequest, CreateActivityRequest, GroupPlanCards, Vote } from "./schemas/activity-request";
+import type { ActivityRequest, CreateActivityRequest, GroupPlanCards, PlansNeedingVote, Vote } from "./schemas/activity-request";
 import type { PrivateUser, RegisterUser, UserRole } from "./schemas/user";
 import type { ChatMessage } from "./chat";
 import type { MemberPlanningConstraints, PlanningConstraintsInput } from "./schemas/planning-constraints";
@@ -16,6 +16,7 @@ import type { WaitlistSignup, WaitlistSignupResult } from "./schemas/waitlist";
 import { createAssistantClient } from "./assistant";
 import { createNotificationsClient } from "./notifications";
 import { createWalletPlusClient } from "./wallet-plus";
+import { createPlanSuggestionsClient } from "./plan-suggestions";
 
 export type ApiEnvelope<T> =
   | { data: T; error?: never }
@@ -224,6 +225,8 @@ export function createClient(opts: ClientOptions) {
     assistant: createAssistantClient(request),
     notifications: createNotificationsClient(request),
     walletPlus: createWalletPlusClient(request),
+    /** AI-suggested plan options — docs/PLAN-SUGGESTIONS.md. */
+    suggestions: createPlanSuggestionsClient(request),
 
     health: () => request<{ status: string; timestamp: string }>("GET", "/health"),
 
@@ -285,6 +288,9 @@ export function createClient(opts: ClientOptions) {
     /** Every plan in the group with its votes, oldest first, for the chat's plan cards. */
     planCards: (groupId: string) =>
       request<GroupPlanCards>("GET", `/groups/${groupId}/plan-cards`),
+    /** Plans across the caller's groups still waiting for their answer, oldest first (max 10). */
+    plansNeedingVote: () =>
+      request<PlansNeedingVote>("GET", "/me/plans-needing-vote"),
     createRequest: (groupId: string, body: CreateActivityRequest) =>
       request<ActivityRequest>("POST", `/groups/${groupId}/requests`, body),
     getRequest: (id: string) =>

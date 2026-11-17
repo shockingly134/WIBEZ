@@ -12,10 +12,13 @@ export const RequestStatusSchema = z.enum([
 
 export const RequestSourceSchema = z.enum(["host", "manual"]);
 
+/** The most time options one plan can offer. The preference rank runs 0 to MAX_PREFERRED_WINDOWS - 1. */
+export const MAX_PREFERRED_WINDOWS = 5;
+
 export const PreferredWindowSchema = z.object({
   start:      z.string().datetime({ offset: true }),
   end:        z.string().datetime({ offset: true }),
-  preference: z.number().int().min(0).max(2).default(1),
+  preference: z.number().int().min(0).max(MAX_PREFERRED_WINDOWS - 1).default(1),
 }).refine((w) => Date.parse(w.end) > Date.parse(w.start), {
   message: "A window has to end after it starts",
   path: ["end"],
@@ -78,6 +81,9 @@ export const CreateActivityRequestSchema = ActivityRequestSchema.pick({
    * the same id returns the plan it already made instead of a second one.
    */
   client_intent_id:      z.string().uuid().optional(),
+  /** Capped on the way in only; a stored plan is never re-validated against it. */
+  preferred_windows:     z.array(PreferredWindowSchema)
+    .max(MAX_PREFERRED_WINDOWS, `Offer at most ${MAX_PREFERRED_WINDOWS} times`),
 });
 
 /**
@@ -139,6 +145,32 @@ export const GroupPlanCardsSchema = z.object({
   plans:        z.array(PlanCardSchema),
 });
 
+/**
+ * One plan waiting for the caller's answer, as a row on the home screen needs
+ * it and no more. Counts are of current members only.
+ */
+export const PlanNeedingVoteSchema = z.object({
+  id:                    z.string().uuid(),
+  title:                 z.string(),
+  version:               z.number().int().positive(),
+  group_id:              z.string().uuid(),
+  group_name:            z.string(),
+  organiser_name:        z.string().nullable(),
+  /** integer cents, always */
+  budget_per_head_cents: z.number().int().nonnegative().nullable(),
+  preferred_windows:     z.array(PreferredWindowSchema),
+  in_count:              z.number().int().nonnegative(),
+  maybe_count:           z.number().int().nonnegative(),
+  out_count:             z.number().int().nonnegative(),
+  member_count:          z.number().int().nonnegative(),
+});
+
+/** `GET /me/plans-needing-vote` — oldest first, at most 10; `total` counts them all. */
+export const PlansNeedingVoteSchema = z.object({
+  total: z.number().int().nonnegative(),
+  plans: z.array(PlanNeedingVoteSchema),
+});
+
 export type ActivityRequest       = z.infer<typeof ActivityRequestSchema>;
 export type CreateActivityRequest = z.infer<typeof CreateActivityRequestSchema>;
 export type UpdateActivityRequest = z.infer<typeof UpdateActivityRequestSchema>;
@@ -150,3 +182,5 @@ export type Vote                  = z.infer<typeof VoteSchema>;
 export type PlanCardVote           = z.infer<typeof PlanCardVoteSchema>;
 export type PlanCard               = z.infer<typeof PlanCardSchema>;
 export type GroupPlanCards         = z.infer<typeof GroupPlanCardsSchema>;
+export type PlanNeedingVote        = z.infer<typeof PlanNeedingVoteSchema>;
+export type PlansNeedingVote       = z.infer<typeof PlansNeedingVoteSchema>;

@@ -1048,3 +1048,5 @@ export * from "./assistant-schema";
 export * from "./wallet-schema";
 
 export * from "./notifications-schema";
+
+export * from "./suggestions-schema";

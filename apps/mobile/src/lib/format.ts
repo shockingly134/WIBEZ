@@ -61,7 +61,8 @@ export function sgParts(at: number | string | Date) {
 export const sgInstant = (year: number, month: number, day: number, hour = 0, minute = 0) =>
   Date.UTC(year, month - 1, day, hour, minute) - SG_OFFSET_MS;
 
-const clock = (p: { hour: number; minute: number }) => {
+/** "7pm", "7:30pm", "12am": a Singapore wall-clock time as people say it. */
+export const sgClock = (p: { hour: number; minute: number }) => {
   const h = p.hour % 12 === 0 ? 12 : p.hour % 12;
   return `${h}${p.minute === 0 ? "" : `:${String(p.minute).padStart(2, "0")}`}${p.hour < 12 ? "am" : "pm"}`;
 };
@@ -70,7 +71,7 @@ const dayLabel = (p: ReturnType<typeof sgParts>) => `${SG_WEEKDAYS[p.weekday]} $
 /** "Sat 21 Nov, 7pm" in Singapore time. */
 export function sgCompactStart(at: string | number | Date): string {
   const p = sgParts(at);
-  return `${dayLabel(p)}, ${clock(p)}`;
+  return `${dayLabel(p)}, ${sgClock(p)}`;
 }
 
 /**
@@ -81,7 +82,7 @@ export function sgCompactRange(startIso: string | number | Date, endIso: string 
   const a = sgParts(startIso);
   const b = sgParts(endIso);
   if (a.year === b.year && a.month === b.month && a.day === b.day) {
-    return `${dayLabel(a)}, ${clock(a)}–${clock(b)}`;
+    return `${dayLabel(a)}, ${sgClock(a)}–${sgClock(b)}`;
   }
-  return `${dayLabel(a)}, ${clock(a)} – ${dayLabel(b)}, ${clock(b)}`;
+  return `${dayLabel(a)}, ${sgClock(a)} – ${dayLabel(b)}, ${sgClock(b)}`;
 }
