@@ -25,7 +25,7 @@ let outbound: Outbound[] = [];
 
 /** Answers Tavily and Nebius from fixtures, and records what was sent and what audit existed at that moment. */
 function fakeFetch(opts: { model?: string; search?: "ok" | "fail" | "empty"; modelError?: "timeout" | "500"; runId?: () => string } = {}) {
-  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+  return (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     const body = String(init?.body ?? "");
     const [audits] = await sql`SELECT count(*) FILTER (WHERE tool = 'web_search')::int AS s, count(*) FILTER (WHERE tool = 'model_call')::int AS m
