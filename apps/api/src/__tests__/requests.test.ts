@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { sql } from "../db";
-import { cleanupUsers, daysFromNow, get, makeUser, post, put } from "./helpers";
+import { cleanupUsers, daysFromNow, get, makeUser, patch, post, put } from "./helpers";
 
 let owner: string, m2: string, m3: string, m4: string, stranger: string, admin: string;
 let groupId: string;
@@ -269,5 +269,71 @@ describe("reading and cancelling", () => {
     const again = await post(owner, `/requests/${req.id}/cancel`);
     expect(again.status).toBe(400);
     expect(again.body.error.code).toBe("illegal_transition");
+  });
+});
+
+describe("up to five time options", () => {
+  const options = (n: number) => Array.from({ length: n }, (_, i) => ({
+    start: daysFromNow(7 + i), end: daysFromNow(7 + i + 0.1), preference: i,
+  }));
+
+  it("stores five windows in the order sent, with ranks 0 to 4", async () => {
+    const sent = options(5);
+    const r = await post(owner, `/groups/${groupId}/requests`, {
+      activity_type: "badminton", title: "Five options", preferred_windows: sent, headcount_requested: 4,
+    });
+    expect(r.status).toBe(201);
+    const stored = (await get(owner, `/requests/${r.body.data.id}`)).body.data.preferred_windows;
+    expect(stored).toHaveLength(5);
+    expect(stored.map((w: { preference: number }) => w.preference)).toEqual([0, 1, 2, 3, 4]);
+    expect(stored.map((w: { start: string }) => Date.parse(w.start)))
+      .toEqual(sent.map((w) => Date.parse(w.start)));
+  });
+
+  it("refuses a sixth with a clear message", async () => {
+    const r = await post(owner, `/groups/${groupId}/requests`, {
+      activity_type: "badminton", title: "Six options", preferred_windows: options(6), headcount_requested: 4,
+    });
+    expect(r.status).toBe(400);
+    expect(r.body.error.code).toBe("invalid_body");
+    expect(r.body.error.message).toContain("at most 5 times");
+  });
+
+  it("refuses a rank above 4", async () => {
+    const r = await post(owner, `/groups/${groupId}/requests`, {
+      activity_type: "badminton", title: "Rank five",
+      preferred_windows: [{ ...options(1)[0], preference: 5 }], headcount_requested: 4,
+    });
+    expect(r.status).toBe(400);
+  });
+
+  it("applies the same cap when a plan is edited", async () => {
+    const plan = await newRequest();
+    const tooMany = await patch(owner, `/requests/${plan.id}`, { preferred_windows: options(6) });
+    expect(tooMany.status).toBe(400);
+    const fine = await patch(owner, `/requests/${plan.id}`, { preferred_windows: options(5) });
+    expect(fine.status).toBe(200);
+    expect(fine.body.data.request.preferred_windows).toHaveLength(5);
+  });
+
+  it("accepts a vote preferring the fifth window and counts it in the tally", async () => {
+    const r = await post(owner, `/groups/${groupId}/requests`, {
+      activity_type: "badminton", title: "Vote on five", preferred_windows: options(5), headcount_requested: 4,
+    });
+    const id = r.body.data.id;
+    const v = await put(m2, `/requests/${id}/vote`, { vote: "in", window_prefs: [4, 0, 1, 2, 3] });
+    expect(v.status).toBe(200);
+    const detail = await get(owner, `/requests/${id}`);
+    expect(detail.body.data.window_tallies).toHaveLength(5);
+    expect(detail.body.data.window_tallies[4].in).toBe(1);
+    const stray = await put(m2, `/requests/${id}/vote`, { vote: "in", window_prefs: [5] });
+    expect(stray.body.error.code).toBe("unknown_window");
+  });
+
+  it("leaves a plan with fewer windows exactly as it was", async () => {
+    const plan = await newRequest();
+    const v = await put(m3, `/requests/${plan.id}/vote`, { vote: "in", window_prefs: [0] });
+    expect(v.status).toBe(200);
+    expect((await get(owner, `/requests/${plan.id}`)).body.data.preferred_windows).toHaveLength(1);
   });
 });
