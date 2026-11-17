@@ -8,6 +8,7 @@
 
 import { ATTRIBUTION_PARAMS, PLANNING_PARAMS, type AttributionParams, type PlanningParams } from "../params";
 import type { MemberId, PlanDecision, PlanRoundInput } from "../types";
+import { directedLift } from "./direction";
 import { AttributionInputError } from "./errors";
 import { applyLedgerDelta, EMPTY_LEDGER, ledgerAllows, validateLedger } from "./ledger";
 import {
@@ -15,8 +16,10 @@ import {
   decideWorld,
   enumerate,
   headlineOf,
+  logOddsShift,
   viewLifts,
   worldCount,
+  type Accumulator,
   type Enumeration,
   type PredicateLift,
   type RoundModel,
@@ -35,6 +38,9 @@ import {
 } from "./types";
 import { distinctPricesDesc, tierCount, tierFeasible } from "./tiers";
 import { viewKey, viewPayload, type DecisionHeadline } from "./views";
+import { evalKey, selectPublic, type ContentEvaluation, type PublicSelection } from "./public-selection";
+
+export { directedLift };
 
 export interface GateOptions {
   attribution?: AttributionParams;
@@ -50,12 +56,13 @@ function validateParams(p: AttributionParams): void {
     p.maxExactWorlds >= 0 &&
     !Number.isNaN(p.maxExactWorlds) &&
     (p.liftDirection === "both" || p.liftDirection === "increase") &&
+    (p.viewSelection === "actual" || p.viewSelection === "public") &&
     p.decreaseLiftMax >= 0 &&
     !Number.isNaN(p.decreaseLiftMax);
   if (!ok) {
     throw new AttributionInputError(
       "invalid_params",
-      "liftMax, leakBudget, maxExactWorlds and decreaseLiftMax must be non-negative, and liftDirection must be \"both\" or \"increase\"",
+      "liftMax, leakBudget, maxExactWorlds and decreaseLiftMax must be non-negative, liftDirection must be \"both\" or \"increase\", and viewSelection \"actual\" or \"public\"",
     );
   }
 }
@@ -124,15 +131,6 @@ function predicateOf(model: RoundModel, p: number): ProtectedPredicate {
   return model.predicates[p]!;
 }
 
-/**
- * The lift that counts under the direction rule. "both": |shift|.
- * "increase": max(0, shift), so a posterior of 1 is infinite and a posterior
- * of 0 is 0. Predicates are all phrased as "has the constraint".
- */
-export function directedLift(shift: number, direction: AttributionParams["liftDirection"]): number {
-  return direction === "both" ? Math.abs(shift) : Math.max(0, shift);
-}
-
 function absorb(
   model: RoundModel,
   agg: Aggregate,
@@ -165,10 +163,17 @@ function absorb(
 /**
  * Decide what part of a solver decision may be shown to the group.
  *
- * Returns the most informative view whose max lift (over every attacker,
- * every other member and every protected predicate) is at most liftMax and
- * whose ledger delta keeps every entry at or below leakBudget. `none` always
- * passes. `release` is group-safe; `privateDiagnostics` is not.
+ * Under viewSelection "actual": the most informative view whose max lift
+ * (over every attacker at their real record, every other member and every
+ * protected predicate) is at most liftMax and whose ledger delta keeps every
+ * entry at or below leakBudget. `none` always passes.
+ *
+ * Under "public": the view is chosen by a rule that reads only public
+ * information and the released content (public-selection.ts). Each lift is
+ * conditioned on the finer views having been refused and is checked for
+ * every record each attacker could hold. `none` is checked too.
+ *
+ * `release` is group-safe; `privateDiagnostics` is not.
  */
 export function chooseRelease(
   input: PlanRoundInput,
@@ -177,6 +182,33 @@ export function chooseRelease(
   ledger: LeakLedger = EMPTY_LEDGER,
   options: GateOptions = {},
 ): GateResult {
+  return runGate(input, decision, priors, ledger, options).result;
+}
+
+interface GateRun {
+  result: GateResult;
+  model: RoundModel;
+  /** Public selection with exact enumeration only: the released content's evaluation. */
+  released: ContentEvaluation | null;
+}
+
+const unevaluated = (view: ReleaseViewName): ViewEvaluation => ({
+  view,
+  maxLift: null,
+  maxDecreaseLift: null,
+  attainedBy: null,
+  ledgerDelta: null,
+  passesLift: false,
+  passesBudget: false,
+});
+
+function runGate(
+  input: PlanRoundInput,
+  decision: PlanDecision,
+  priors: RoundPriors,
+  ledger: LeakLedger,
+  options: GateOptions,
+): GateRun {
   const ap = options.attribution ?? ATTRIBUTION_PARAMS;
   const pp = options.planning ?? PLANNING_PARAMS;
   validateParams(ap);
@@ -190,10 +222,70 @@ export function chooseRelease(
   }
 
   const n = model.memberModels.length;
+  const isPublic = ap.viewSelection === "public";
   let worlds = 0;
-  for (let j = 0; j < n; j += 1) worlds += worldCount(model, new Set([j]));
+  if (isPublic) worlds = worldCount(model, new Set());
+  else for (let j = 0; j < n; j += 1) worlds += worldCount(model, new Set([j]));
   const trivial = model.memberModels.every((mm) => mm.classes.length === 1);
+  // The method depends only on class counts, which are part of the world
+  // model, so the trivial and over_limit branches reveal nothing extra.
   const method: GateMethod = trivial ? "trivial" : worlds > ap.maxExactWorlds ? "over_limit" : "exact";
+
+  if (isPublic && method === "exact") {
+    const e = enumerate(model, new Set(), undefined, true);
+    const sel: PublicSelection = selectPublic(model, e.outcomes, ap, ledger);
+    const realKey = viewKey("full", actual);
+    const real: Accumulator = e.outcomes.find((o) => viewKey("full", o.headline) === realKey)!;
+    const view = sel.selected.get(real)!;
+    // The real world's path down the ladder: it reaches view k only if its
+    // content failed at every finer view, so each lookup is its own group.
+    const shown = (v: ReleaseViewName): ContentEvaluation | undefined =>
+      sel.evaluations.get(evalKey(v, viewKey(v, actual)));
+    const evaluations: ViewEvaluation[] = RELEASE_VIEWS.map(unevaluated);
+    for (let k = 0; k < RELEASE_VIEWS.length; k += 1) {
+      const v = RELEASE_VIEWS[k]!;
+      const ev = shown(v);
+      if (ev === undefined) {
+        if (v === "none") continue;
+        break;
+      }
+      evaluations[k] = {
+        view: v,
+        maxLift: ev.maxLift,
+        maxDecreaseLift: ev.maxDecrease,
+        attainedBy: ev.witness,
+        ledgerDelta: ev.delta,
+        passesLift: ev.passesLift,
+        passesBudget: ev.passesBudget,
+        ...(ev.withdrawn === true ? { withdrawn: true } : {}),
+      };
+      if (v !== "none" && ev.passesLift && ev.passesBudget) {
+        if (ev.withdrawn !== true) break;
+        // Withdrawn: the real world is released as `none`; skip to it.
+        k = RELEASE_VIEWS.length - 2;
+      }
+    }
+    const released = sel.evaluations.get(evalKey(view, viewKey(view, actual)))!;
+    return {
+      model,
+      released,
+      result: {
+        release: { view, payload: viewPayload(view, actual), maxLift: released.maxLift, method },
+        privateDiagnostics: {
+          attributionParamsVersion: ap.version,
+          method,
+          worldCount: worlds,
+          attainedBy: released.witness,
+          ledgerDelta: released.delta,
+          nextLedger: applyLedgerDelta(ledger, released.delta),
+          evaluations,
+          pivotal: pivotalMembers(input, pp),
+          viewSelection: ap.viewSelection,
+          withdrawnContents: sel.withdrawn,
+        },
+      },
+    };
+  }
 
   const informative = RELEASE_VIEWS.filter((v) => v !== "none");
   const aggregates = new Map<ReleaseViewName, Aggregate>();
@@ -224,17 +316,7 @@ export function chooseRelease(
       };
     }
     const agg = aggregates.get(view);
-    if (agg === undefined) {
-      return {
-        view,
-        maxLift: null,
-        maxDecreaseLift: null,
-        attainedBy: null,
-        ledgerDelta: null,
-        passesLift: false,
-        passesBudget: false,
-      };
-    }
+    if (agg === undefined) return unevaluated(view);
     const decreaseOk = ap.liftDirection === "both" || agg.maxDecrease <= ap.decreaseLiftMax;
     return {
       view,
@@ -250,23 +332,101 @@ export function chooseRelease(
   const chosen = evaluations.find((e) => e.passesLift && e.passesBudget)!;
   const delta = chosen.ledgerDelta!;
   return {
-    release: {
-      view: chosen.view,
-      payload: viewPayload(chosen.view, actual),
-      maxLift: chosen.maxLift!,
-      method,
-    },
-    privateDiagnostics: {
-      attributionParamsVersion: ap.version,
-      method,
-      worldCount: method === "exact" ? worlds : 0,
-      attainedBy: chosen.attainedBy,
-      ledgerDelta: delta,
-      nextLedger: applyLedgerDelta(ledger, delta),
-      evaluations,
-      pivotal: pivotalMembers(input, pp),
+    model,
+    released: null,
+    result: {
+      release: {
+        view: chosen.view,
+        payload: viewPayload(chosen.view, actual),
+        maxLift: chosen.maxLift!,
+        method,
+      },
+      privateDiagnostics: {
+        attributionParamsVersion: ap.version,
+        method,
+        worldCount: method === "exact" ? worlds : 0,
+        attainedBy: chosen.attainedBy,
+        ledgerDelta: delta,
+        nextLedger: applyLedgerDelta(ledger, delta),
+        evaluations,
+        pivotal: pivotalMembers(input, pp),
+        viewSelection: ap.viewSelection,
+        withdrawnContents: 0,
+      },
     },
   };
+}
+
+export interface ClaimedPosterior {
+  attacker: MemberId;
+  target: MemberId;
+  predicate: ProtectedPredicate;
+  prior: number;
+  posterior: number;
+  /** logit(posterior) − logit(prior). */
+  shift: number;
+}
+
+/**
+ * PRIVATE diagnostic and test hook. For every member as attacker, at their
+ * real record: the posterior on each other member's protected facts that the
+ * gate's lift calculation assigned to the release it chose.
+ *
+ * Under "actual" that conditions on the released content alone (on nothing
+ * for `none`). Under "public" it conditions on the content and on the finer
+ * views having been refused. Comparing it with the attacker's true posterior
+ * given the release, computed by re-running the gate in every world, is the
+ * soundness test of view selection.
+ */
+export function claimedPosteriors(
+  input: PlanRoundInput,
+  decision: PlanDecision,
+  priors: RoundPriors,
+  ledger: LeakLedger = EMPTY_LEDGER,
+  options: GateOptions = {},
+): ClaimedPosterior[] {
+  const run = runGate(input, decision, priors, ledger, options);
+  const { model, released } = run;
+  const view = run.result.release.view;
+  const out: ClaimedPosterior[] = [];
+  const ct = model.classTotal;
+  model.memberModels.forEach((mj, j) => {
+    if (released === null) {
+      for (const r of observerPosteriors(input, priors, mj.id, view, options.planning ?? PLANNING_PARAMS)) {
+        out.push({ attacker: mj.id, target: r.target, predicate: r.predicate, prior: r.prior, posterior: r.posterior, shift: r.shift });
+      }
+      return;
+    }
+    const row = (mj.offset + mj.actualClass) * ct;
+    model.memberModels.forEach((mi, i) => {
+      if (i === j) return;
+      model.predicates.forEach((predicate, p) => {
+        const pT = mi.priorTrue[p]!;
+        const pF = mi.priorFalse[p]!;
+        const prior = pT / (pT + pF);
+        if (pT === 0 || pF === 0) {
+          out.push({ attacker: mj.id, target: mi.id, predicate, prior, posterior: prior, shift: 0 });
+          return;
+        }
+        let T = 0;
+        let F = 0;
+        mi.classes.forEach((c, k) => {
+          const w = released.pair[row + mi.offset + k]!;
+          T += w * c.trueFrac[p]!;
+          F += w * c.falseFrac[p]!;
+        });
+        out.push({
+          attacker: mj.id,
+          target: mi.id,
+          predicate,
+          prior,
+          posterior: T / (T + F),
+          shift: logOddsShift(T, F, pT, pF),
+        });
+      });
+    });
+  });
+  return out;
 }
 
 /**

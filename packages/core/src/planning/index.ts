@@ -21,3 +21,4 @@ export {
   type CellLookup,
 } from "./decide";
 export * from "./attribution";
+export { anchorOptions, hasAnchorOption } from "./anchor";

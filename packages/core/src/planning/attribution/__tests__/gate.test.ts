@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyLedgerDelta,
   ATTRIBUTION_PARAMS,
+  ATTRIBUTION_PARAMS_V1,
   AttributionInputError,
   budgetTierPrior,
   chooseRelease,
@@ -19,6 +20,9 @@ import {
 } from "../..";
 import { flatTravel, member, option } from "../../__tests__/fixtures";
 import { atLeastOneRound, bindingPriors } from "./helpers";
+
+/** Version-1 params, for tests whose expectations are about the version-1 (actual selection) ladder. */
+const V1 = { attribution: ATTRIBUTION_PARAMS_V1 };
 
 /**
  * First principles, independent of the gate: members are priced out
@@ -108,7 +112,8 @@ describe("the deadlock fix: lift, not absolute belief", () => {
 describe("a pair cannot hide a binding constraint", () => {
   it("releases only `none` when one of two members is priced out", () => {
     const input = atLeastOneRound(2);
-    const g = chooseRelease(input, decidePlan(input), defaultRoundPriors(input));
+    // Version 1 (actual selection): every view is shown failing, and none is lift 0.
+    const g = chooseRelease(input, decidePlan(input), defaultRoundPriors(input), EMPTY_LEDGER, V1);
     expect(g.release.view).toBe("none");
     expect(g.release.payload).toEqual({ view: "none" });
     expect(g.release.maxLift).toBe(0);
@@ -183,18 +188,19 @@ describe("ledger", () => {
     // n = 5 symmetric round: the release reveals "someone is priced out of a" with a small lift.
     const input = atLeastOneRound(5);
     const priors = bindingPriors(input, 0.3);
-    const fresh = chooseRelease(input, decidePlan(input), priors);
+    // Pinned to version 1: the expected views below are the actual-selection ladder.
+    const fresh = chooseRelease(input, decidePlan(input), priors, EMPTY_LEDGER, V1);
     // `full` fails: its shortlist also says whether a majority can afford a.
     expect(fresh.release.view).toBe("chosen_only");
     const lift = fresh.release.maxLift;
     expect(lift).toBeGreaterThan(0);
-    expect(lift).toBeLessThanOrEqual(ATTRIBUTION_PARAMS.liftMax);
+    expect(lift).toBeLessThanOrEqual(ATTRIBUTION_PARAMS_V1.liftMax);
 
     // Fill every member's budget entry so that one more such lift does not fit.
     const nearlyFull: LeakLedger = Object.fromEntries(
       input.members.map((m) => [m.id, { halal: 0, budget: budget - lift / 2 }]),
     );
-    const refused = chooseRelease(input, decidePlan(input), priors, nearlyFull);
+    const refused = chooseRelease(input, decidePlan(input), priors, nearlyFull, V1);
     const order = ["full", "chosen_and_shortlist", "chosen_only", "shortlist_set", "none"];
     expect(order.indexOf(refused.release.view)).toBeGreaterThan(order.indexOf("chosen_only"));
     for (const e of refused.privateDiagnostics.evaluations) {
@@ -212,7 +218,7 @@ describe("ledger", () => {
     let ledger: LeakLedger = EMPTY_LEDGER;
     const views: string[] = [];
     for (let round = 0; round < 12; round += 1) {
-      const g = chooseRelease(input, decidePlan(input), priors, ledger);
+      const g = chooseRelease(input, decidePlan(input), priors, ledger, V1);
       views.push(g.release.view);
       ledger = g.privateDiagnostics.nextLedger;
       for (const entry of Object.values(ledger)) expect(entry.budget).toBeLessThanOrEqual(budget);

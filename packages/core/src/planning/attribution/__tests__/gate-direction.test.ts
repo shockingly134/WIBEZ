@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyLedgerDelta,
   ATTRIBUTION_PARAMS,
+  ATTRIBUTION_PARAMS_V1,
   AttributionInputError,
   chooseRelease,
   decidePlan,
@@ -17,8 +18,11 @@ import {
 import { member } from "../../__tests__/fixtures";
 import { atLeastOneRound, bindingPriors, bruteForceMaxLift, genPriors, genRound, logit, rng } from "./helpers";
 
-const BOTH: AttributionParams = { ...ATTRIBUTION_PARAMS, liftDirection: "both" };
-const INCREASE: AttributionParams = { ...ATTRIBUTION_PARAMS, liftDirection: "increase" };
+// These tests describe lift direction under the version-1 gate (view chosen
+// from the real records, ln 2). Since version 2 changed the defaults, they
+// start from ATTRIBUTION_PARAMS_V1 explicitly.
+const BOTH: AttributionParams = { ...ATTRIBUTION_PARAMS_V1, liftDirection: "both" };
+const INCREASE: AttributionParams = { ...ATTRIBUTION_PARAMS_V1, liftDirection: "increase" };
 
 /** The symmetric round with nobody priced out: a is chosen, which says only that everyone can afford it. */
 function nobodyPricedOut(n: number): PlanRoundInput {
@@ -27,10 +31,18 @@ function nobodyPricedOut(n: number): PlanRoundInput {
 }
 
 describe("lift direction", () => {
-  it("the defaults are unchanged: symmetric lift, no separate downward cap", () => {
-    expect(ATTRIBUTION_PARAMS.version).toBe(1);
-    expect(ATTRIBUTION_PARAMS.liftDirection).toBe("both");
-    expect(ATTRIBUTION_PARAMS.decreaseLiftMax).toBe(Number.POSITIVE_INFINITY);
+  it("version 1 is kept as a constant; version 2 changes exactly direction, selection and liftMax", () => {
+    expect(ATTRIBUTION_PARAMS_V1.version).toBe(1);
+    expect(ATTRIBUTION_PARAMS_V1.liftDirection).toBe("both");
+    expect(ATTRIBUTION_PARAMS_V1.decreaseLiftMax).toBe(Number.POSITIVE_INFINITY);
+    expect(ATTRIBUTION_PARAMS_V1.viewSelection).toBe("actual");
+    expect(ATTRIBUTION_PARAMS).toEqual({
+      ...ATTRIBUTION_PARAMS_V1,
+      version: 2,
+      liftDirection: "increase",
+      viewSelection: "public",
+      liftMax: Math.log(3),
+    });
   });
 
   it("directedLift: |shift| under both; max(0, shift) under increase", () => {
@@ -47,7 +59,7 @@ describe("lift direction", () => {
     const d = decidePlan(input);
     expect(d).toMatchObject({ mode: "include", chosen: "a" });
 
-    const both = chooseRelease(input, d, priors);
+    const both = chooseRelease(input, d, priors, EMPTY_LEDGER, { attribution: BOTH });
     expect(both.privateDiagnostics.evaluations[0]!.maxLift).toBe(Number.POSITIVE_INFINITY);
     expect(both.release.view).not.toBe("full");
 
@@ -76,7 +88,7 @@ describe("lift direction", () => {
     const input = atLeastOneRound(5);
     const priors = bindingPriors(input, p);
     const d = decidePlan(input);
-    const both = chooseRelease(input, d, priors);
+    const both = chooseRelease(input, d, priors, EMPTY_LEDGER, { attribution: BOTH });
     const inc = chooseRelease(input, d, priors, EMPTY_LEDGER, { attribution: INCREASE });
     const chosenOnly = (g: typeof both) => g.privateDiagnostics.evaluations.find((e) => e.view === "chosen_only")!;
 
@@ -108,7 +120,7 @@ describe("lift direction", () => {
       const input = genRound(r);
       const priors = genPriors(r, input);
       const d = decidePlan(input);
-      const both = chooseRelease(input, d, priors);
+      const both = chooseRelease(input, d, priors, EMPTY_LEDGER, { attribution: BOTH });
       const inc = chooseRelease(input, d, priors, EMPTY_LEDGER, { attribution: INCREASE });
       expect(inc.release.maxLift).toBeLessThanOrEqual(INCREASE.liftMax);
       const ib = RELEASE_VIEWS.indexOf(both.release.view);
@@ -140,14 +152,22 @@ describe("lift direction", () => {
 });
 
 describe("\"both\" is the version-1 gate", () => {
-  it("explicit \"both\" is identical to the default on random rounds, ledger and witnesses included", () => {
+  it("the version-1 constant is the version-2 defaults with direction, selection and liftMax set back", () => {
+    // Formerly "explicit both is identical to the default"; the default is no longer version 1.
+    const rebuilt: AttributionParams = {
+      ...ATTRIBUTION_PARAMS,
+      version: 1,
+      liftDirection: "both",
+      viewSelection: "actual",
+      liftMax: Math.LN2,
+    };
     for (let i = 0; i < 120; i += 1) {
       const r = rng(32_000 + i);
       const input = genRound(r);
       const priors = genPriors(r, input);
       const d = decidePlan(input);
-      expect(chooseRelease(input, d, priors, EMPTY_LEDGER, { attribution: BOTH })).toEqual(
-        chooseRelease(input, d, priors),
+      expect(chooseRelease(input, d, priors, EMPTY_LEDGER, { attribution: rebuilt })).toEqual(
+        chooseRelease(input, d, priors, EMPTY_LEDGER, { attribution: ATTRIBUTION_PARAMS_V1 }),
       );
     }
   });
