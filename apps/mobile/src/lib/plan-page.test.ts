@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { RequestStatusSchema, type PlanCardVote, type RequestStatus } from "@wibez/core";
 import { VOTABLE_STATUSES } from "./plan-card";
@@ -225,7 +226,7 @@ describe("action matrix", () => {
   });
 
   it("allows cancelling from exactly the statuses the database allows a member to cancel from", () => {
-    const sql = readFileSync(new URL("../../../../packages/db/migrations/0001_queue_guard.sql", import.meta.url), "utf8");
+    const sql = readFileSync(resolve(process.cwd(), "../../packages/db/migrations/0001_queue_guard.sql"), "utf8");
     const fromDb = [...sql.matchAll(/\('(\w+)',\s*'cancelled',\s*'member'/g)].map((m) => m[1]!).sort();
     expect(fromDb.length).toBeGreaterThan(5);
     expect([...CANCELLABLE_STATUSES].sort()).toEqual(fromDb);

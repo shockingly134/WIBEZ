@@ -6,7 +6,7 @@ import type { Vote } from "@wibez/core";
 import { useReducedMotion } from "@/lib/motion";
 import {
   STALE_PLAN_NOTICE, canChangeTimes, closedCardLabel, closedSummary, computeTally, displayChoice, displayVotes, isVotable,
-  optionCounts, planMoney, settledWindow, statusCopy, statusTone, tallySentence, tallyText,
+  optionCounts, planMoney, settledWindow, statusCopy, statusTone, tallySentence, tallyText, votingClosedReason,
   windowLabel, type CardEntry, type Me,
 } from "@/lib/plan-card";
 import { AvatarStack, Pill, Touchable } from "./ui";
@@ -50,6 +50,13 @@ function Crossfade({ value, style }: { value: string; style: object }) {
 }
 
 export type PlanCardProps = {
+  /**
+   * `card` is the chat card. `page` is the same answering controls for the plan
+   * page, without the title, status pill, details link or card chrome (the page
+   * has its own), and with a read-only summary in place of the chips once
+   * voting has closed.
+   */
+  variant?: "card" | "page";
   entry: CardEntry;
   me: Me;
   memberCount: number;
@@ -68,7 +75,7 @@ export type PlanCardProps = {
  * moves a neighbouring control.
  */
 export const PlanCard = memo(function PlanCard({
-  entry, me, memberCount, readOnlyReason, highlight = 0, onVote, onTogglePref, onDismiss,
+  variant = "card", entry, me, memberCount, readOnlyReason, highlight = 0, onVote, onTogglePref, onDismiss,
 }: PlanCardProps) {
   const { t } = useTheme();
   const s = useStyles();
@@ -110,7 +117,9 @@ export const PlanCard = memo(function PlanCard({
     : choice.vote === "out" ? "Times count once you're in or maybe."
     : "Tap the times you can make, best first.";
 
-  if (!votable) {
+  const page = variant === "page";
+
+  if (!votable && !page) {
     const summary = closedSummary(plan, choice, tally);
     return (
       <Animated.View
@@ -150,13 +159,15 @@ export const PlanCard = memo(function PlanCard({
 
   return (
     <Animated.View
-      style={[s.card, { backgroundColor: tint.interpolate({ inputRange: [0, 1], outputRange: [t.surface, t.violetSoft] }) }]}
+      style={page ? s.pageRoot : [s.card, { backgroundColor: tint.interpolate({ inputRange: [0, 1], outputRange: [t.surface, t.violetSoft] }) }]}
     >
-      <View style={s.head}>
-        <Text accessibilityRole="header" style={s.title}>{plan.title}</Text>
-        <Pill label={statusCopy(plan.status)} tone={statusTone(plan.status)} />
-      </View>
-      {!!meta && <Text style={s.meta}>{meta}</Text>}
+      {!page && (
+        <View style={s.head}>
+          <Text accessibilityRole="header" style={s.title}>{plan.title}</Text>
+          <Pill label={statusCopy(plan.status)} tone={statusTone(plan.status)} />
+        </View>
+      )}
+      {!page && !!meta && <Text style={s.meta}>{meta}</Text>}
 
       {plan.preferred_windows.length > 0 && (
         <View style={s.times}>
@@ -201,7 +212,7 @@ export const PlanCard = memo(function PlanCard({
         </View>
       )}
 
-      <View accessibilityRole="radiogroup" accessibilityLabel={`Your answer for ${plan.title}`}
+      {votable && <View accessibilityRole="radiogroup" accessibilityLabel={`Your answer for ${plan.title}`}
         style={[s.chips, stacked && s.chipsStacked]}
         {...(Platform.OS === "web" ? { onKeyDown: onGroupKeyDown } : {})}>
         {CHIPS.map((c, ci) => {
@@ -221,23 +232,34 @@ export const PlanCard = memo(function PlanCard({
             </View>
           );
         })}
-      </View>
+      </View>}
 
-      <View style={s.tally} accessible accessibilityLabel={tallySentence(tally)}>
-        {tally.inPeople.length > 0 && (
-          <AvatarStack size={28} max={5}
-            people={tally.inPeople.map((p) => ({ id: p.id, display_name: p.display_name, avatar_url: p.avatar_url }))} />
-        )}
-        <Crossfade value={tallyText(tally)} style={s.tallyText} />
-      </View>
-
-      <Touchable surfaceFeedback accessibilityLabel={`Details for ${plan.title}`}
-        onPress={() => router.push(`/requests/${plan.id}`)} style={s.details}>
-        <View style={s.detailsInner}>
-          <Text style={s.detailsText}>Details</Text>
-          <Ionicons name="arrow-forward" size={16} color={t.violet} />
+      {!votable && (
+        <View accessible style={s.closed}>
+          <Text style={s.tallyText}>{closedSummary(plan, choice, tally)}</Text>
+          <Text style={s.hint}>{readOnlyReason ?? votingClosedReason(plan.status)}</Text>
         </View>
-      </Touchable>
+      )}
+
+      {!page && (
+        <View style={s.tally} accessible accessibilityLabel={tallySentence(tally)}>
+          {tally.inPeople.length > 0 && (
+            <AvatarStack size={28} max={5}
+              people={tally.inPeople.map((p) => ({ id: p.id, display_name: p.display_name, avatar_url: p.avatar_url }))} />
+          )}
+          <Crossfade value={tallyText(tally)} style={s.tallyText} />
+        </View>
+      )}
+
+      {!page && (
+        <Touchable surfaceFeedback accessibilityLabel={`Details for ${plan.title}`}
+          onPress={() => router.push(`/requests/${plan.id}`)} style={s.details}>
+          <View style={s.detailsInner}>
+            <Text style={s.detailsText}>Details</Text>
+            <Ionicons name="arrow-forward" size={16} color={t.violet} />
+          </View>
+        </Touchable>
+      )}
 
       {entry.notice && (
         <View accessibilityLiveRegion="polite" style={[s.notice, entry.notice === STALE_PLAN_NOTICE ? s.noticeWarn : s.noticeBad]}>
@@ -253,6 +275,8 @@ export const PlanCard = memo(function PlanCard({
 
 const useStyles = makeStyles((t) => ({
   card: { width: "100%", maxWidth: 560, alignSelf: "center", marginVertical: space.md, padding: space.lg, gap: space.md, borderRadius: radius.lg, borderWidth: 1, borderColor: t.border },
+  pageRoot: { gap: space.md },
+  closed: { gap: space.xs },
   cardCompact: { gap: space.xs, paddingVertical: space.md },
   compactBody: { gap: space.xs, flexGrow: 1, flexShrink: 1, flexBasis: 160 },
   compactTitle: { ...type.heading, color: t.text },
