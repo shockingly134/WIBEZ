@@ -80,14 +80,15 @@ function Row({ entry, last, onAnswer, onCollapse, onRemove }: {
           </View>
         ) : (
           <>
-            <View style={[s.top, stacked && s.topStacked]}>
+            {/* A plain vertical stack, so nothing depends on how much width is left. */}
+            <View style={s.stack}>
               <Touchable
                 accessibilityLabel={view.openLabel}
                 onPress={() => openChat(view.groupId, view.planId)}
                 style={s.body}
               >
-                <Text style={s.title} numberOfLines={stacked ? 3 : 1}>{view.title}</Text>
-                <Text style={s.detail} numberOfLines={stacked ? 3 : 2}>
+                <Text style={s.title} numberOfLines={1}>{view.title}</Text>
+                <Text style={s.detail} numberOfLines={1}>
                   {view.groupName} · <Text style={view.time.kind === "upcoming" ? undefined : s.dimText}>{view.time.label}</Text>
                 </Text>
               </Touchable>
@@ -96,29 +97,30 @@ function Row({ entry, last, onAnswer, onCollapse, onRemove }: {
                 {ANSWERS.map((a) => {
                   const chosen = sending && vote === a.vote;
                   return (
-                    <Touchable
-                      key={a.vote}
-                      accessibilityLabel={answerLabel(a.vote, view.title, view.time)}
-                      disabled={sending || entry.stale}
-                      onPress={() => onAnswer(a.vote)}
-                      style={[s.answer, chosen && s.answerOn]}
-                    >
-                      <Text style={[s.answerText, chosen && s.answerTextOn]}>{a.label}</Text>
-                    </Touchable>
+                    <View key={a.vote} style={s.answerSlot}>
+                      <Touchable
+                        accessibilityLabel={answerLabel(a.vote, view.title, view.time)}
+                        disabled={sending || entry.stale}
+                        onPress={() => onAnswer(a.vote)}
+                        style={[s.answer, chosen && s.answerOn]}
+                      >
+                        <Text style={[s.answerText, chosen && s.answerTextOn]}>{a.label}</Text>
+                      </Touchable>
+                    </View>
                   );
                 })}
               </View>
-            </View>
 
-            <View style={s.foot}>
-              <Text style={[s.answered, tabular]} numberOfLines={1}>{view.answered}</Text>
-              <Touchable
-                accessibilityLabel={`${PICK_TIMES_LABEL} for ${view.title}`}
-                onPress={() => openChat(view.groupId, view.planId)}
-                style={s.openLink}
-              >
-                <Text style={s.linkText}>{PICK_TIMES_LABEL}</Text>
-              </Touchable>
+              <View style={s.foot}>
+                <Text style={[s.answered, tabular]} numberOfLines={1}>{view.answered}</Text>
+                <Touchable
+                  accessibilityLabel={`${PICK_TIMES_LABEL} for ${view.title}`}
+                  onPress={() => openChat(view.groupId, view.planId)}
+                  style={s.openLink}
+                >
+                  <Text style={s.linkText} numberOfLines={1}>{PICK_TIMES_LABEL}</Text>
+                </Touchable>
+              </View>
             </View>
             {entry.notice && (
               <Text accessibilityRole="alert" style={[s.notice, entry.stale ? s.noticeWarn : s.noticeBad]}>
@@ -196,24 +198,25 @@ const useStyles = makeStyles((t) => ({
 
   row: { paddingHorizontal: space.md, paddingVertical: space.sm },
   rowRule: { borderBottomWidth: 1, borderBottomColor: t.border },
-  top: { flexDirection: "row", alignItems: "center", gap: space.sm },
-  topStacked: { flexDirection: "column", alignItems: "stretch" },
-  body: { flex: 1, gap: 2, paddingVertical: space.xs },
+  stack: { gap: space.xs },
+  body: { gap: 2, paddingVertical: space.xs },
   title: { ...type.bodyMed, color: t.text },
   detail: { ...type.small, color: t.muted },
   dimText: { color: t.dim },
-  answers: { flexDirection: "row", gap: space.xs },
-  answersStacked: { flexWrap: "wrap" },
+  answers: { flexDirection: "row", gap: space.sm },
+  answersStacked: { flexDirection: "column" },
+  answerSlot: { flex: 1, minWidth: 0 },
   answer: {
-    minWidth: 52, minHeight: 48, paddingHorizontal: space.sm, borderRadius: radius.pill,
-    backgroundColor: t.surfaceAlt, alignItems: "center", justifyContent: "center",
+    minHeight: 48, paddingHorizontal: space.sm, borderRadius: radius.md,
+    backgroundColor: t.surfaceAlt, borderWidth: 1, borderColor: t.border,
+    alignItems: "center", justifyContent: "center",
   },
-  answerOn: { backgroundColor: t.violet },
+  answerOn: { backgroundColor: t.violet, borderColor: t.violet },
   answerText: { ...type.smallMed, color: t.text },
   answerTextOn: { color: t.onViolet },
-  foot: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm },
+  foot: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, minWidth: 0 },
   answered: { ...type.micro, letterSpacing: 0, color: t.dim, flexShrink: 1 },
-  openLink: { minHeight: 48, justifyContent: "center", paddingHorizontal: space.xs },
+  openLink: { minHeight: 48, justifyContent: "center", paddingHorizontal: space.xs, flexShrink: 1 },
   linkText: { ...type.smallMed, color: t.violet },
   notice: { ...type.small, paddingBottom: space.xs },
   noticeWarn: { color: t.amber },

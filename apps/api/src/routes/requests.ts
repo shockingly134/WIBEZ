@@ -275,6 +275,11 @@ requestRoutes.get("/me/plans-needing-vote", async (c) => {
       JOIN group_members me ON me.group_id = r.group_id
                            AND me.user_id = ${actor.id}::uuid AND me.left_at IS NULL
       WHERE r.status::text = ANY(${votable}::text[])
+        -- A plan whose every time has ended needs nobody. One with no times
+        -- listed at all is still open for answers.
+        AND (jsonb_array_length(r.preferred_windows) = 0 OR EXISTS (
+          SELECT 1 FROM jsonb_array_elements(r.preferred_windows) w
+          WHERE (w->>'end')::timestamptz > now()))
         AND NOT EXISTS (
           SELECT 1 FROM request_votes v
           WHERE v.request_id = r.id AND v.user_id = ${actor.id}::uuid)

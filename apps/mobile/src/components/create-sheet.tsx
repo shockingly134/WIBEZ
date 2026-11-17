@@ -43,6 +43,20 @@ export function CreateSheet({ visible, anchor, groups, onClose, onNewGroup, onPl
     if (visible && picking) focusPanel(panel.current);
   }, [picking, visible]);
 
+  // react-native-web's Modal does not reliably report Escape once focus is on a
+  // button inside it, so the browser listens for the key itself, in either step.
+  useEffect(() => {
+    if (!visible || Platform.OS !== "web" || typeof document === "undefined") return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [visible, onClose]);
+
   const plan = () => {
     if (choice.kind === "single") onPlan(choice.group.id);
     else if (choice.kind === "pick") setPicking(true);

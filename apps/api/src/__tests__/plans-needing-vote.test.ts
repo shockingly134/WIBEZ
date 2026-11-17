@@ -105,6 +105,21 @@ describe("GET /me/plans-needing-vote", () => {
     expect((await mine()).plans.map((p) => p.id)).not.toContain(plan.id);
   });
 
+  it("leaves out a plan whose times have all ended, but keeps one with a time still ahead", async () => {
+    const past = { start: daysFromNow(-3), end: daysFromNow(-2.9), preference: 1 };
+    const future = { start: daysFromNow(4), end: daysFromNow(4.1), preference: 1 };
+    const over = await newPlan(other, groupA, "All past");
+    const mixed = await newPlan(other, groupA, "Past and future");
+    // The API only accepts future times on create, so age them in place.
+    await sql`UPDATE activity_requests SET preferred_windows = ${JSON.stringify([past, { ...past, start: daysFromNow(-5), end: daysFromNow(-4.9) }])}::jsonb
+              WHERE id = ${over.id}::uuid`;
+    await sql`UPDATE activity_requests SET preferred_windows = ${JSON.stringify([past, future])}::jsonb
+              WHERE id = ${mixed.id}::uuid`;
+    const ids = (await mine()).plans.map((p) => p.id);
+    expect(ids).not.toContain(over.id);
+    expect(ids).toContain(mixed.id);
+  });
+
   it("never shows another group's plan to somebody outside it", async () => {
     const secret = await newPlan(stranger, strangerGroup, "Not for you");
     expect((await mine()).plans.map((p) => p.id)).not.toContain(secret.id);

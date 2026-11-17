@@ -49,6 +49,8 @@ export function rowTime(windows: readonly Window[], now: number): RowTime {
       weekday: WEEKDAYS[sgParts(w.start).weekday]!,
     };
   }
+  // The API no longer lists a plan whose times have all ended; this stays as a
+  // fallback for a row that went stale while the screen was open.
   if (windows.length > 0) return { kind: "past", label: "Times have passed" };
   return { kind: "none", label: "No times yet" };
 }
