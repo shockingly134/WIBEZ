@@ -21,6 +21,7 @@ import { PlanCard } from "@/components/plan-card";
 import { PlanTimeline } from "@/components/plan-timeline";
 import { PlanActionBar } from "@/components/plan-action-bar";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
+import { activityLabel } from "@/lib/plan-activities";
 
 type Quote = {
   venue_total_cents: number; platform_fee_cents: number;
@@ -169,7 +170,7 @@ export default function RequestScreen() {
       >
         <View style={styles.head}>
           <Text accessibilityRole="header" style={styles.title}>{r.title}</Text>
-          <Text style={styles.sub}>{r.activity_type}</Text>
+          <Text style={styles.sub}>{activityLabel(r.activity_type)}</Text>
         </View>
 
         <PlanTimeline timeline={timeline} next={sentence} />
