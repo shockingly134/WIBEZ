@@ -130,15 +130,15 @@ export function StepWhen({ selected, issue, reg, onChange }: {
 
 /* ── Step 3: details ──────────────────────────────────────────────────────── */
 
-export function StepDetails({ state, issue, reg, onHeadcount, onBudget, onBooking }: {
+export function StepDetails({ state, issue, reg, onHeadcount, onBudget, onBooking, children }: {
   state: ComposerState; issue: ComposerIssue | null; reg: Register;
   onHeadcount: (n: number) => void; onBudget: (b: BudgetChoice) => void; onBooking: (needs: boolean) => void;
+  /** Anything that follows the fields, such as the optional "Get options from W" entry. */
+  children?: ReactNode;
 }) {
   const s = useStyles();
   const { t } = useTheme();
-  const stacked = useStacked();
   const bookingOn = (needs: boolean) => state.needsBooking === needs;
-  const otherOn = state.budget.kind === "other";
   const announced = useRef(state.headcount);
   useEffect(() => {
     if (announced.current === state.headcount) return;
@@ -146,13 +146,6 @@ export function StepDetails({ state, issue, reg, onHeadcount, onBudget, onBookin
     // Browsers and Android read the live region; iOS needs an explicit announcement.
     if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(`${state.headcount} ${state.headcount === 1 ? "person" : "people"}`);
   }, [state.headcount]);
-  const chipItems = [
-    ...BUDGET_CHIPS.map((cents) => ({
-      label: moneyShort(cents), on: state.budget.kind === "chip" && state.budget.cents === cents,
-      press: () => onBudget({ kind: "chip", cents }),
-    })),
-    { label: "Other", on: otherOn, press: () => onBudget({ kind: "other", text: state.budget.kind === "other" ? state.budget.text : "" }) },
-  ];
   const bookingOptions = [
     { needs: true, title: "We need it booked", line: "We find options and send a quote. Nothing is booked until it is confirmed." },
     { needs: false, title: "We'll sort it ourselves", line: "A picnic, a run, someone's place. It stays free and we stay out of the way." },
@@ -199,29 +192,49 @@ export function StepDetails({ state, issue, reg, onHeadcount, onBudget, onBookin
         </View>
       </View>
 
-      {state.needsBooking && (
-        <View ref={reg("budget", "group") as never} style={s.field}>
-          <Text style={s.label}>Most you would pay each</Text>
-          <View accessibilityRole="radiogroup" accessibilityLabel="Budget per person" style={s.chips} {...webKeys(true)}>
-            {chipItems.map((item, i) => (
-              <ChipButton key={item.label} label={item.label} on={item.on} stacked={stacked}
-                tabbable={i === Math.max(0, chipItems.findIndex((c) => c.on))} onPress={item.press} />
-            ))}
-          </View>
-          {state.budget.kind === "other" && (
-            <View style={s.moneyRow}>
-              <Text style={s.moneyPrefix}>S$</Text>
-              <TextInput
-                ref={reg("budget", "group") as never}
-                value={state.budget.text} onChangeText={(text) => onBudget({ kind: "other", text })}
-                keyboardType="decimal-pad" maxLength={6} placeholder="12.50" placeholderTextColor={t.dim}
-                accessibilityLabel="Most you would pay each, in Singapore dollars" style={[s.input, s.moneyInput]}
-              />
-            </View>
-          )}
-          <FieldError issue={issue} field="budget" reg={reg} />
+      {state.needsBooking && <BudgetField budget={state.budget} issue={issue} reg={reg} onBudget={onBudget} />}
+
+      {children}
+    </View>
+  );
+}
+
+/** The budget chips and the "Other" amount: one control, used by the details step and by "Get options from W". */
+export function BudgetField({ budget, issue, reg, onBudget }: {
+  budget: BudgetChoice; issue: ComposerIssue | null; reg: Register; onBudget: (b: BudgetChoice) => void;
+}) {
+  const s = useStyles();
+  const { t } = useTheme();
+  const stacked = useStacked();
+  const otherOn = budget.kind === "other";
+  const chipItems = [
+    ...BUDGET_CHIPS.map((cents) => ({
+      label: moneyShort(cents), on: budget.kind === "chip" && budget.cents === cents,
+      press: () => onBudget({ kind: "chip", cents }),
+    })),
+    { label: "Other", on: otherOn, press: () => onBudget({ kind: "other", text: budget.kind === "other" ? budget.text : "" }) },
+  ];
+  return (
+    <View ref={reg("budget", "group") as never} style={s.field}>
+      <Text style={s.label}>Most you would pay each</Text>
+      <View accessibilityRole="radiogroup" accessibilityLabel="Budget per person" style={s.chips} {...webKeys(true)}>
+        {chipItems.map((item, i) => (
+          <ChipButton key={item.label} label={item.label} on={item.on} stacked={stacked}
+            tabbable={i === Math.max(0, chipItems.findIndex((c) => c.on))} onPress={item.press} />
+        ))}
+      </View>
+      {budget.kind === "other" && (
+        <View style={s.moneyRow}>
+          <Text style={s.moneyPrefix}>S$</Text>
+          <TextInput
+            ref={reg("budget", "group") as never}
+            value={budget.text} onChangeText={(text) => onBudget({ kind: "other", text })}
+            keyboardType="decimal-pad" maxLength={6} placeholder="12.50" placeholderTextColor={t.dim}
+            accessibilityLabel="Most you would pay each, in Singapore dollars" style={[s.input, s.moneyInput]}
+          />
         </View>
       )}
+      <FieldError issue={issue} field="budget" reg={reg} />
     </View>
   );
 }

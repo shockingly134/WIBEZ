@@ -604,20 +604,22 @@ export function validateStart(state: ComposerState, now: number = Date.now()): C
  * Only these and the description go out; the server sends on their dates, not
  * who picked them. Throws if something is missing; validate first.
  */
-export function startBody(state: ComposerState, input: { description: string; nonce: string }, now: number = Date.now()): StartSuggestionSet {
+export function startFields(state: ComposerState, description: string, now: number = Date.now()): Omit<StartSuggestionSet, "client_nonce"> {
   const issue = validateStart(state, now);
   const cap = budgetCents(state.budget);
   if (issue || !state.activity || cap === null) throw new Error(issue?.message ?? "The request is incomplete.");
-  const description = input.description.trim().slice(0, DESCRIPTION_MAX);
+  const text = description.trim().slice(0, DESCRIPTION_MAX);
   return {
-    ...(description ? { description } : {}),
+    ...(text ? { description: text } : {}),
     budget_cap_cents: cap,
     headcount: state.headcount,
     windows: state.selected.map((id, preference) => ({ start: id, end: windowEnd(id), preference })),
     activity_hint: activityLabel(state.activity).slice(0, ACTIVITY_HINT_MAX),
-    client_nonce: input.nonce,
   };
 }
+
+export const startBody = (state: ComposerState, input: { description: string; nonce: string }, now: number = Date.now()): StartSuggestionSet =>
+  ({ ...startFields(state, input.description, now), client_nonce: input.nonce });
 
 /**
  * One nonce per distinct request. Sending the same nonce returns the set the

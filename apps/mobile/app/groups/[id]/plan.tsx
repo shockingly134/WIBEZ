@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from "react-native";
+import * as Crypto from "expo-crypto";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
 import { confirmAction } from "@/lib/dialog";
 import { Button, Screen } from "@/components/ui";
+import { PlanSuggestionsEntry } from "@/components/plan-suggestions-entry";
+import {
+  isFeatureUnavailable, nonceFor, probeOutcome, showEntry, startFields, suggestionErrorText, validateStart, type Probe,
+} from "@/lib/plan-suggestions";
 import { makeStyles, space, type } from "@/components/theme";
 import {
   StepDetails, StepIndicator, StepTransition, StepWhat, StepWhen, focusField, type Register,
@@ -44,6 +49,22 @@ export default function PlanScreen() {
   /** A plan that was created but whose vote failed: a retry must not create a second one. */
   const created = useRef<{ id: string; version: number } | null>(null);
 
+  // "Get options from W" is offered only where it can run: W is on for the group and the feature answers.
+  // The probe is the cheap shared-options list, which says "disabled" while the feature is off.
+  const [probe, setProbe] = useState<Probe>("checking");
+  const [asking, setAsking] = useState(false);
+  const [askError, setAskError] = useState<string | null>(null);
+  const askNonce = useRef<{ key: string; nonce: string } | null>(null);
+  useEffect(() => {
+    if (!id) return;
+    let alive = true;
+    setProbe("checking");
+    api.suggestions.listSuggestionSets(id)
+      .then(() => { if (alive) setProbe(probeOutcome(null)); })
+      .catch((e: unknown) => { if (alive) setProbe(probeOutcome(e)); });
+    return () => { alive = false; };
+  }, [id]);
+
   // The group's size is the natural headcount, until the member picks their own.
   const memberCount = group.data?.member_count;
   useEffect(() => {
@@ -64,6 +85,7 @@ export default function PlanScreen() {
     setState(patch);
     setIssue(null);
     setSubmitError(null);
+    setAskError(null);
   }, []);
 
   const show = (problem: ComposerIssue) => { setIssue(problem); setFocusTick((n) => n + 1); };
@@ -110,6 +132,26 @@ export default function PlanScreen() {
     }
   }
 
+  /** Starts a set of options from what the composer holds, then opens the review screen. */
+  async function askW(description: string) {
+    if (asking) return;
+    const problem = validateStart(state);
+    if (problem) { goTo(problem.step); setTimeout(() => show(problem), 0); return; }
+    setAsking(true);
+    setAskError(null);
+    try {
+      const fields = startFields(state, description);
+      askNonce.current = nonceFor(askNonce.current, fields, () => Crypto.randomUUID());
+      const set = await api.suggestions.startSuggestionSet(id!, { ...fields, client_nonce: askNonce.current.nonce });
+      router.push(`/suggestions/${set.id}`);
+    } catch (e) {
+      if (isFeatureUnavailable(e)) setProbe("unavailable");
+      setAskError(suggestionErrorText(e));
+    } finally {
+      setAsking(false);
+    }
+  }
+
   function next() {
     if (busy) return;
     const problem = validateStep(step, state);
@@ -141,7 +183,12 @@ export default function PlanScreen() {
               <StepDetails state={state} issue={issue} reg={reg}
                 onHeadcount={(n) => { headcountTouched.current = true; edit((c) => ({ ...c, headcount: n })); }}
                 onBudget={(budget) => edit((c) => ({ ...c, budget }))}
-                onBooking={(needsBooking) => edit((c) => ({ ...c, needsBooking }))} />
+                onBooking={(needsBooking) => edit((c) => ({ ...c, needsBooking }))}>
+                {showEntry(group.data?.host_enabled, probe) && !group.data?.archived_at && (
+                  <PlanSuggestionsEntry state={state} issue={issue} reg={reg} busy={asking} error={askError}
+                    onBudget={(budget) => edit((c) => ({ ...c, budget }))} onStart={(d) => void askW(d)} />
+                )}
+              </StepDetails>
             )}
           </StepTransition>
         </ScrollView>
