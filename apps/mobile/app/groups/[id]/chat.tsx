@@ -24,6 +24,8 @@ import { usePlanCards } from "@/lib/use-plan-cards";
 import { mergePlanCards, type StreamItem } from "@/lib/plan-card";
 import { revealStep } from "@/lib/plan-page";
 import { PlanCard } from "@/components/plan-card";
+import { SuggestionCard } from "@/components/suggestion-card";
+import { suggestionCardMeta } from "@/lib/plan-suggestions";
 import { Avatar, Empty, ErrorNotice, Loading, Screen } from "@/components/ui";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
@@ -702,6 +704,17 @@ export default function ChatScreen() {
               );
             }
             const item = entry.row;
+            // W's shared options render as one card, from the message's meta; the card loads its own content.
+            const suggestions = suggestionCardMeta(item.message);
+            if (suggestions) {
+              return (
+                <>
+                  {item.dayBreak && <DayDivider label={dayLabel(item.message.created_at)} />}
+                  <SuggestionCard meta={suggestions} readOnlyReason={archivedReason}
+                    onChosen={(planId) => router.setParams({ reveal: planId })} />
+                </>
+              );
+            }
             return (
             <>
               {item.dayBreak && <DayDivider label={dayLabel(item.message.created_at)} />}

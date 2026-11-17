@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ChooseSuggestionSchema, StartSuggestionSetSchema, SuggestionSetSchema,
@@ -8,7 +10,7 @@ import {
   CARD_REFRESH_MS, FORBIDDEN_COPY, POLL_FAST_COUNT, POLL_FAST_MS, POLL_GIVE_UP_MS, POLL_MAX_ERRORS, POLL_SLOW_MS,
   SUGGESTION_COPY, allCopyStrings, askedDates, availabilityView, checkRefine, checkedAgo, chooseBody, chosenOption, copyFor,
   errorCode, failureText, initialChooseDraft, initialReactions, isFeatureUnavailable, lastRefineError, nextReaction, nonceFor,
-  optionSummary, optionView, permissionsFor, phaseAnnouncement, phaseOf, pollDecision, priceText, probeOutcome,
+  optionView, permissionsFor, phaseAnnouncement, phaseOf, pollDecision, priceText, probeOutcome,
   reactionsReducer, safeSourceUrl, showEntry, sourceDomain, startBody, suggestionCardMeta, suggestionErrorText,
   validateChoose, validateStart, visibleOptions, withReaction, type ReactionState,
 } from "./plan-suggestions";
@@ -62,6 +64,13 @@ describe("copy scan", () => {
     expect(SUGGESTION_COPY.availabilityNotChecked).toBe("Availability not checked. Confirm with the venue.");
     expect(SUGGESTION_COPY.hoursListedLabel).toBe("Hours listed on the source");
     expect(SUGGESTION_COPY.byW).toBe("Suggested by W, the AI assistant");
+  });
+  it("the screens and components hold no such wording either", () => {
+    const files = [
+      "app/suggestions/[id].tsx", "src/components/suggestion-card.tsx", "src/components/suggestion-parts.tsx",
+      "src/components/suggestion-choose-sheet.tsx", "src/components/plan-suggestions-entry.tsx", "src/lib/use-suggestion-set.ts",
+    ];
+    for (const file of files) expect(readFileSync(resolve(process.cwd(), file), "utf8"), file).not.toMatch(FORBIDDEN_COPY);
   });
   it("copy for the surfaces the feature owns says it is W, an AI", () => {
     expect(SUGGESTION_COPY.byW).toMatch(/AI assistant/);
@@ -158,14 +167,6 @@ describe("option view, every price and budget combination", () => {
     expect(v.source.url).toBeNull();
     expect(v.source.domain).toBeNull();
     expect(v.source.title).toBe("A page");
-  });
-  it("summarises for a screen reader without claiming anything extra", () => {
-    const text = optionSummary(optionView(option(1, { availability: "hours_listed", hours_snippet: "Open 10am", over_budget: true }), NOW));
-    expect(text).toContain("Option 1");
-    expect(text).toContain("S$15–S$25 each");
-    expect(text).toContain("Over budget");
-    expect(text).toContain("Hours listed on the source: Open 10am");
-    expect(text).not.toMatch(FORBIDDEN_COPY);
   });
 });
 

@@ -330,14 +330,6 @@ export function optionView(s: Suggestion, now: number): OptionView {
   };
 }
 
-/** One line a screen reader gets for an option in the chat card. */
-export function optionSummary(view: OptionView): string {
-  const availability = view.availability.kind === "hours_listed"
-    ? `${view.availability.label}: ${view.availability.quote}` : view.availability.text;
-  return [view.title, view.venueLine, view.price.text, view.overBudget ? SUGGESTION_COPY.overBudget : null, availability]
-    .filter(Boolean).join(". ");
-}
-
 /* ── One set ──────────────────────────────────────────────────────────────── */
 
 export const isRunning = (set: SuggestionSet) => set.generating_version !== null || set.status === "generating";
