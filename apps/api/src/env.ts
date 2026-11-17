@@ -74,6 +74,26 @@ export function planningLimitsEnabled(): boolean {
   return process.env.PLANNING_LIMITS_ENABLED === "true";
 }
 
+/**
+ * "Ask W for options" (docs/PLAN-SUGGESTIONS.md). Off unless exactly "true":
+ * it sends a member's description to a web-search provider and a model.
+ * Allowed in production; a launch switch, read at call time.
+ */
+export function planSuggestionsEnabled(): boolean {
+  return process.env.PLAN_SUGGESTIONS_ENABLED === "true";
+}
+
+/** The search key is server-side only and never logged. */
+export function searchConfigured(): boolean {
+  return Boolean(process.env.TAVILY_API_KEY);
+}
+
+/** Suggestion runs (first runs and refinements) per group per Singapore day. */
+export function planSuggestionsGroupDailyCap(): number {
+  const n = Number(process.env.PLAN_SUGGESTIONS_GROUP_DAILY_CAP ?? 10);
+  return Number.isInteger(n) && n >= 0 ? n : 10;
+}
+
 export function devAuthAllowed(): boolean {
   return allowed({ isDevBuild: !isProduction(), flag: process.env.ALLOW_DEV_AUTH });
 }

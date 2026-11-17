@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@hono/node-server": "^1.19.19",
+    "@wibez/ai": "workspace:*",
     "@wibez/core": "workspace:*",
     "@wibez/db": "workspace:*",
     "drizzle-orm": "^0.36.4",

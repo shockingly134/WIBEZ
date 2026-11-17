@@ -12,7 +12,7 @@ import { enqueueNotification, getNotificationSettings } from "./notification-del
 
 export const ASSISTANT_MODEL = () => process.env.NEBIUS_MODEL ?? "nvidia/nvidia-nemotron-3-nano-30b-a3b";
 export function assistantConfigured() { return process.env.ASSISTANT_ENABLED !== "false" && !!process.env.NEBIUS_API_KEY && /^nvidia\//i.test(ASSISTANT_MODEL()); }
-function assertProvider() {
+export function assertProvider() {
   if (process.env.ASSISTANT_ENABLED === "false") throw new HttpError(503,"assistant_disabled","The assistant has been turned off by the service administrator.");
   if (!assistantConfigured()) throw new HttpError(503,"assistant_not_configured","Connect Nebius Token Factory with NEBIUS_API_KEY and an NVIDIA NEBIUS_MODEL to chat with W. Your plans and wallet still work.");
 }
@@ -71,16 +71,32 @@ export function parseAssistantCompletion(raw: string) {
   if(!result.success) return {content:raw.slice(0,12000),reference_ids:[] as string[],actions:[] as {kind:AssistantActionKind;payload:Record<string,unknown>}[]};
   return {...result.data,reference_ids:result.data.reference_ids??[],actions:result.data.actions??[]};
 }
-async function completion(messages: {role:string;content:string}[],maxTokens=1800) {
+/**
+ * The one Nebius client: endpoint allowlist, key handling, timeout and error
+ * mapping. The assistant and plan suggestions both call it, so neither holds
+ * its own copy of the key. Returns the raw model text; callers validate it.
+ */
+export async function nebiusChat(messages: {role:string;content:string}[],options:{maxTokens?:number;timeoutMs?:number;json?:boolean;temperature?:number;fetch?:typeof fetch}={}) {
   const base=process.env.NEBIUS_BASE_URL??"https://api.tokenfactory.nebius.com/v1";
   const endpoint=new URL(`${base.replace(/\/$/,"")}/chat/completions`);
   if(endpoint.protocol!=="https:" || !/(^|\.)nebius\.(com|ai)$/.test(endpoint.hostname)) throw new HttpError(503,"assistant_provider_invalid","NEBIUS_BASE_URL must be an HTTPS Nebius Token Factory endpoint.");
+  const doFetch=options.fetch??fetch;
   let response:Response;
-  try { response=await fetch(endpoint,{method:"POST",headers:{authorization:`Bearer ${process.env.NEBIUS_API_KEY}`,"content-type":"application/json"},body:JSON.stringify({model:ASSISTANT_MODEL(),messages,temperature:0.3,max_tokens:maxTokens}),signal:AbortSignal.timeout(60000)}); } catch { throw new HttpError(502,"assistant_unavailable","W could not reach Nebius. Please try again. No actions were taken."); }
-  const data=await response.json().catch(()=>({})) as {choices?:{message?:{content?:string}}[]};
+  try { response=await doFetch(endpoint,{method:"POST",headers:{authorization:`Bearer ${process.env.NEBIUS_API_KEY}`,"content-type":"application/json"},body:JSON.stringify({model:ASSISTANT_MODEL(),messages,temperature:options.temperature??0.3,max_tokens:options.maxTokens??1800,...(options.json?{response_format:{type:"json_object"}}:{})}),signal:AbortSignal.timeout(options.timeoutMs??60000)}); } catch { throw new HttpError(502,"assistant_unavailable","W could not reach Nebius. Please try again. No actions were taken."); }
+  const data=await response.json().catch(()=>({})) as {choices?:{message?:{content?:string}}[];usage?:{prompt_tokens?:number;completion_tokens?:number}};
   const content=data.choices?.[0]?.message?.content;
   if(!response.ok||!content) throw new HttpError(response.status===429?429:502,"assistant_unavailable",response.status===429?"The assistant is busy. Try again shortly.":"Nebius could not complete that request. Check the API key, model access and credit balance.");
-  return parseAssistantCompletion(content);
+  return {content,usage:data.usage};
+}
+async function completion(messages: {role:string;content:string}[],maxTokens=1800) {
+  return parseAssistantCompletion((await nebiusChat(messages,{maxTokens})).content);
+}
+/** Job kinds that spend the per-user model budget. Shared by the assistant and plan suggestions. */
+export const MODEL_JOB_KINDS=["assistant.complete","plan_suggestions.generate"];
+/** Eight model-backed requests per person per minute, across the assistant and suggestions. Call inside a transaction holding the user's advisory lock. */
+export async function admitModelRequest(tx:{(strings:TemplateStringsArray,...values:unknown[]):Promise<Record<string,unknown>[]>},userId:string) {
+  const [count]=await tx`SELECT count(*)::int AS n FROM durable_jobs WHERE kind=ANY(${MODEL_JOB_KINDS}) AND payload->>'user_id'=${userId} AND created_at>now()-interval '1 minute'`;
+  if(Number(count?.n)>=8)throw new HttpError(429,"assistant_rate_limit","Give W a moment. You can send up to eight messages per minute, including retries.");
 }
 export async function validateAction(actor:Actor,kind:AssistantActionKind,payload:unknown) {
   if(process.env.ASSISTANT_ENABLED==="false")throw new HttpError(503,"assistant_disabled","The assistant has been turned off by the service administrator.");
@@ -124,10 +140,7 @@ export async function sendAssistantMessage(actor:Actor,conversationId:string,bod
   await selectedGroupContext(actor,body.group_ids);
   await sql.begin(async(tx)=>{
     await tx`SELECT pg_advisory_xact_lock(hashtext(${actor.id}))`;
-    const admitGeneration=async()=>{
-      const [count]=await tx`SELECT count(*)::int AS n FROM durable_jobs WHERE kind='assistant.complete' AND payload->>'user_id'=${actor.id} AND created_at>now()-interval '1 minute'`;
-      if(Number(count?.n)>=8)throw new HttpError(429,"assistant_rate_limit","Give W a moment. You can send up to eight messages per minute, including retries.");
-    };
+    const admitGeneration=()=>admitModelRequest(tx as never,actor.id);
     if(body.client_nonce){
       const [prior]=await tx`SELECT id,content,generation_status,generation_attempt,context_groups FROM assistant_messages WHERE conversation_id=${conversationId}::uuid AND client_nonce=${body.client_nonce}::uuid FOR UPDATE`;
       if(prior){

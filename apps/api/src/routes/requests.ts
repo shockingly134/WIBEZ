@@ -8,7 +8,7 @@ import {
 } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, conflict, forbidden, notFound, ok } from "../http";
-import { requireAuth } from "../middleware/auth";
+import { requireAuth, type Actor } from "../middleware/auth";
 import { membershipOf, requireMember, requireGroupWritable } from "../services/groups";
 import { recomputePriority } from "../services/priority";
 import { transitionRequest, toQueueError } from "../services/request-queue";
@@ -147,9 +147,12 @@ function tally(
   };
 }
 
-requestRoutes.post("/groups/:groupId/requests", async (c) => {
-  const actor = c.get("actor");
-  const groupId = c.req.param("groupId");
+/**
+ * The one plan-creation path. The route below and "choose a suggestion"
+ * (services/plan-suggestions.ts) both call it, so every invariant — membership,
+ * archive, schema, intent-id idempotency, priority — holds for both.
+ */
+export async function createPlanForGroup(actor: Actor, groupId: string, body: unknown, source: "manual" | "host" = "manual") {
   await requireMember(groupId, actor);
 
   const [group] = await sql`
@@ -158,7 +161,7 @@ requestRoutes.post("/groups/:groupId/requests", async (c) => {
     throw forbidden("group_archived", "That group has been archived");
   }
 
-  const parsed = CreateActivityRequestSchema.safeParse(await c.req.json().catch(() => ({})));
+  const parsed = CreateActivityRequestSchema.safeParse(body);
   if (!parsed.success) {
     throw badRequest("invalid_body", parsed.error.issues.map((i) => i.message).join("; "));
   }
@@ -171,7 +174,7 @@ requestRoutes.post("/groups/:groupId/requests", async (c) => {
       (group_id, created_by, source, activity_type, title, description,
        preferred_windows, headcount_requested, budget_per_head_cents,
        venue_preference, notes, needs_booking, client_intent_id)
-    VALUES (${groupId}::uuid, ${actor.id}, 'manual', ${b.activity_type}, ${b.title},
+    VALUES (${groupId}::uuid, ${actor.id}, ${source}, ${b.activity_type}, ${b.title},
             ${b.description ?? null}, ${JSON.stringify(b.preferred_windows)},
             ${b.headcount_requested}, ${b.budget_per_head_cents ?? null},
             ${b.venue_preference ?? null}, ${b.notes ?? null}, ${b.needs_booking ?? true},
@@ -185,11 +188,16 @@ requestRoutes.post("/groups/:groupId/requests", async (c) => {
       SELECT id FROM activity_requests
       WHERE group_id = ${groupId}::uuid AND created_by = ${actor.id}
         AND client_intent_id = ${b.client_intent_id!}::uuid`;
-    return ok(c, await loadRequest(existing!.id as string), 200);
+    return { created: false, request: await loadRequest(existing!.id as string) };
   }
 
   await recomputePriority(req.id as string);
-  return ok(c, await loadRequest(req.id as string), 201);
+  return { created: true, request: await loadRequest(req.id as string) };
+}
+
+requestRoutes.post("/groups/:groupId/requests", async (c) => {
+  const result = await createPlanForGroup(c.get("actor"), c.req.param("groupId"), await c.req.json().catch(() => ({})));
+  return ok(c, result.request, result.created ? 201 : 200);
 });
 
 requestRoutes.get("/groups/:groupId/requests", async (c) => {
@@ -396,10 +404,8 @@ requestRoutes.patch("/requests/:id", async (c) => {
 });
 
 /** One vote per member per request; re-voting upserts over the previous one. */
-async function castVote(c: Context) {
-  const actor = c.get("actor");
-  // Bound to two routes, so the path parameter is not inferred from a literal.
-  const req = await loadRequest(c.req.param("id")!);
+export async function castPlanVote(actor: Actor, requestId: string, body: unknown) {
+  const req = await loadRequest(requestId);
 
   // Membership, not `requireMember` — a platform admin may read any group, but
   // a vote is a statement about who is turning up. An admin's vote used to
@@ -412,7 +418,7 @@ async function castVote(c: Context) {
     window_prefs: z.array(z.number().int().nonnegative()).default([]),
     /** The version the voter saw. Omitted means "whatever is current". */
     plan_version: z.number().int().positive().optional(),
-  }).safeParse(await c.req.json().catch(() => ({})));
+  }).safeParse(body);
   if (!parsed.success) throw badRequest("invalid_body", "vote must be in, out or maybe");
 
   // Voting on a cancelled or already-quoted request would silently move the
@@ -441,7 +447,12 @@ async function castVote(c: Context) {
 
   await syncHeadcount(req.id as string);
   const priority = await recomputePriority(req.id as string);
-  return ok(c, { request: await loadRequest(req.id as string), priority });
+  return { request: await loadRequest(req.id as string), priority };
+}
+
+async function castVote(c: Context) {
+  // Bound to two routes, so the path parameter is not inferred from a literal.
+  return ok(c, await castPlanVote(c.get("actor"), c.req.param("id")!, await c.req.json().catch(() => ({}))));
 }
 
 // Two spellings of one handler. `POST /votes` is the shape the rest of the API
