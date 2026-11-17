@@ -22,6 +22,7 @@ import { ASSISTANT_DRAFT_A11Y, ASSISTANT_DRAFT_LABEL, isAssistantDraft } from "@
 import { useApi } from "@/lib/use-api";
 import { usePlanCards } from "@/lib/use-plan-cards";
 import { mergePlanCards, type StreamItem } from "@/lib/plan-card";
+import { revealStep } from "@/lib/plan-page";
 import { PlanCard } from "@/components/plan-card";
 import { Avatar, Empty, ErrorNotice, Loading, Screen } from "@/components/ui";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
@@ -315,8 +316,18 @@ export default function ChatScreen() {
   const listRef = useRef<FlatList<Item>>(null);
   /** Per-plan counters; bumping one tints that card briefly. */
   const [highlights, setHighlights] = useState<Record<string, number>>({});
-  /** A plan the strip asked to show whose card is not loaded yet. */
-  const scrollTarget = useRef<{ planId: string; attempts: number; awaitCardUntil?: number } | null>(null);
+  /**
+   * A plan to show whose card may not be on screen yet: from the plan strip, or
+   * from a `reveal` link. `olderPages` counts the history pages pulled for it;
+   * `awaitUntil` is how long to wait for a plan just made to reach the card
+   * list (null until everything has loaded, 0 for no wait).
+   */
+  const scrollTarget = useRef<{ planId: string; olderPages: number; awaitUntil: number | null } | null>(null);
+  /** A scroll to a card that is waiting for the list to measure; a drag by the member cancels it. */
+  const pendingScroll = useRef<string | null>(null);
+  const scrollRetries = useRef(0);
+  /** The list has been laid out with content. scrollToIndex before that has nothing to measure. */
+  const [listLaidOut, setListLaidOut] = useState(false);
   const revealed = useRef<string | null>(null);
   const [identity, setIdentity] = useState(0);
   const [reloadChat, setReloadChat] = useState(0);
@@ -327,7 +338,7 @@ export default function ChatScreen() {
     generation.current++;
     setMessages(null); setPending([]); setDraft(""); setSending(false);
     setPinned([]); setTyping([]); setActing(null); setReplyTo(null); setEditing(null);
-    setPinPreview(false); setLoadingOlder(false); setReachedStart(false); setError(null);
+    setPinPreview(false); setLoadingOlder(false); setReachedStart(false); setError(null); setListLaidOut(false);
     sendIntent.current = null; nearBottom.current = true;
   }, []);
   useEffect(() => onSessionChange(() => { resetIdentityState(); setIdentity(v => v + 1); }), [resetIdentityState]);
@@ -524,32 +535,42 @@ export default function ChatScreen() {
     const index = list.findIndex(item => item.type === "plan" && item.planId === planId);
     if (index < 0) return false;
     scrollTarget.current = null;
+    pendingScroll.current = planId;
+    scrollRetries.current = 0;
     nearBottom.current = false;
     listRef.current?.scrollToIndex({ index, viewPosition: 0.2, animated: !reduced });
     setHighlights(h => ({ ...h, [planId]: (h[planId] ?? 0) + 1 }));
     return true;
   }, [reduced]);
-  // The composer sends the member back here with the new plan's id: show its card.
+  // A link (the composer, the home screen, a notification) names the plan whose card to show.
+  // Only the first load of a given link acts; the member's own scrolling is never overridden.
   useEffect(() => {
     if (!reveal || revealed.current === reveal) return;
     revealed.current = reveal;
-    scrollTarget.current = { planId: reveal, attempts: 0, awaitCardUntil: Date.now() + 8000 };
+    scrollTarget.current = { planId: reveal, olderPages: 0, awaitUntil: null };
     void refreshCards();
   }, [reveal, refreshCards]);
-  // A card older than the loaded history: load older pages until it appears.
+  // Wait until messages, the member and the plan cards have all loaded, then
+  // scroll to the card, pulling older history first if the card is older than
+  // the loaded page, or open the plan's own page if it is not in this chat.
   useEffect(() => {
     const target = scrollTarget.current;
-    if (!target || !messages) return;
-    if (revealPlan(target.planId, items)) return;
-    // A plan just made in the composer reaches the card list on the next refresh.
-    if (target.awaitCardUntil && !cards.state.plans[target.planId] && Date.now() < target.awaitCardUntil) return;
-    if (reachedStart || target.attempts >= 20) {
-      // Not in this conversation's history at all: the plan page still has it.
+    if (!target) return;
+    const ready = !!messages && !!me.data && cards.state.loaded && listLaidOut;
+    if (ready && target.awaitUntil === null) target.awaitUntil = Date.now() + 8000;
+    const step = revealStep({
+      ready,
+      cardShown: items.some(item => item.type === "plan" && item.planId === target.planId),
+      planKnown: !!cards.state.plans[target.planId],
+      // A plan just made in the composer reaches the card list on the next refresh.
+      awaitingNewPlan: (target.awaitUntil ?? 0) > Date.now(),
+      reachedStart, olderPagesLoaded: target.olderPages, loadingOlder,
+    });
+    if (step === "scroll") revealPlan(target.planId, items);
+    else if (step === "older") { target.olderPages += 1; void loadOlder(); }
+    else if (step === "open_plan") {
       scrollTarget.current = null;
       router.push(`/requests/${target.planId}`);
-    } else if (!loadingOlder) {
-      target.attempts += 1;
-      void loadOlder();
     }
   });
 
@@ -585,7 +606,7 @@ export default function ChatScreen() {
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.planStripContent}>
           {activePlans.map(plan => <Pressable key={plan.id} accessibilityRole="button"
             accessibilityLabel={`Show plan ${plan.title} in the chat`} style={styles.planChip}
-            onPress={() => { scrollTarget.current = { planId: plan.id, attempts: 0 }; revealPlan(plan.id, items); }}>
+            onPress={() => { scrollTarget.current = { planId: plan.id, olderPages: 0, awaitUntil: 0 }; revealPlan(plan.id, items); }}>
             <Ionicons name="calendar-outline" size={16} color={t.violet} />
             <Text style={styles.planChipTitle} numberOfLines={1}>{plan.title}</Text>
             <Text style={styles.planChipStatus}>{REQUEST_STATUS_COPY[plan.status] ?? plan.status}</Text>
@@ -631,12 +652,21 @@ export default function ChatScreen() {
           keyExtractor={(item) => item.key}
           onScrollToIndexFailed={({ index, averageItemLength }) => {
             // Variable-height rows: jump near it, then land exactly once it is measured.
+            const wanted = pendingScroll.current;
             listRef.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
-            setTimeout(() => listRef.current?.scrollToIndex({ index, viewPosition: 0.2, animated: !reduced }), 120);
+            setTimeout(() => {
+              // Skip the retry if the member has taken over the scrolling meanwhile.
+              if (!wanted || pendingScroll.current !== wanted) return;
+              if (scrollRetries.current++ >= 8) { pendingScroll.current = null; return; }
+              listRef.current?.scrollToIndex({ index, viewPosition: 0.2, animated: !reduced });
+            }, 120);
           }}
+          onScrollBeginDrag={() => { pendingScroll.current = null; scrollTarget.current = null; }}
           contentContainerStyle={styles.list}
-          onContentSizeChange={() =>
-            !loadingOlder && nearBottom.current && listRef.current?.scrollToEnd({ animated: false })}
+          onContentSizeChange={(_width, height) => {
+            if (height > 0) setListLaidOut(true);
+            if (!loadingOlder && nearBottom.current) listRef.current?.scrollToEnd({ animated: false });
+          }}
           onScroll={(e) => {
             const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
             nearBottom.current = contentSize.height - layoutMeasurement.height - contentOffset.y < 100;
