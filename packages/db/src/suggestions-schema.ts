@@ -18,6 +18,7 @@ export const suggestionSets = pgTable("suggestion_sets", {
   current_version:      integer("current_version").notNull().default(0),
   /** The version a run is producing now; null when idle. */
   generating_version:   integer("generating_version"),
+  generating_stage:     varchar("generating_stage", { length: 20 }),
   generating_since:     timestamp("generating_since", { withTimezone: true }),
   refinements_used:     integer("refinements_used").notNull().default(0),
   /** The creator's own words: personal data, purged on account deletion. */
@@ -87,3 +88,12 @@ export const suggestionReactions = pgTable("suggestion_reactions", {
   pk: primaryKey({ columns: [t.suggestion_id, t.user_id] }),
   user_idx: index("suggestion_reactions_user_idx").on(t.user_id),
 }));
+
+/** Short-lived prepared sources for one browser model handoff. */
+export const suggestionRunSources = pgTable("suggestion_run_sources", {
+  run_id: uuid("run_id").notNull(),
+  position: integer("position").notNull(),
+  url: text("url").notNull(),
+  title: varchar("title", { length: 300 }).notNull(),
+  content: varchar("content", { length: 1500 }).notNull(),
+}, (t) => ({ pk: primaryKey({ columns: [t.run_id, t.position] }) }));

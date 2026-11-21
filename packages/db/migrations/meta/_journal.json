@@ -253,6 +253,13 @@
       "when": 1794715200005,
       "tag": "0032_plan_suggestions",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1795243929279,
+      "tag": "0036_suggestion_model_handoff",
+      "breakpoints": true
     }
   ]
 }

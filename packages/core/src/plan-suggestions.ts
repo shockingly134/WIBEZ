@@ -84,6 +84,47 @@ export const ModelSuggestionsOutputSchema = z.object({
 
 export type ModelSuggestion = z.infer<typeof ModelSuggestionSchema>;
 
+// Browser inference wire format: no nullable/optional fields, for Nano too.
+const browserFields = {
+  title: z.string().min(1).max(400),
+  activity_type: z.string().min(1).max(80),
+  venue_name: z.string().min(1).max(200),
+  area: z.string().max(120),
+  source_url: z.string().min(1).max(2000),
+  price_min_sgd: z.string().max(12),
+  price_max_sgd: z.string().max(12),
+  hours_snippet: z.string().max(1000),
+  why_it_fits: z.string().min(1).max(1000),
+};
+export const BrowserModelSuggestionsSchema = z.object({
+  suggestions: z.array(z.object(browserFields).strict()).max(SUGGESTION_MAX_OPTIONS),
+}).strict();
+
+/** Standard JSON Schema; use as Chrome responseConstraint (no Firebase import). */
+export const SUGGESTIONS_RESPONSE_SCHEMA = {
+  type: "object", additionalProperties: false, required: ["suggestions"],
+  properties: { suggestions: { type: "array", maxItems: SUGGESTION_MAX_OPTIONS, items: {
+    type: "object", additionalProperties: false, required: Object.keys(browserFields),
+    properties: Object.fromEntries(Object.entries(browserFields).map(([key, value]) => [key, {
+      type: "string", minLength: value.minLength ?? 0, maxLength: value.maxLength!,
+    }])),
+  } } },
+};
+export const ModelInputSchema = z.object({
+  version: z.number().int().positive(), system: z.string(), prompt: z.string(),
+  schema: z.record(z.unknown()),
+}).strict();
+export const ModelOutputBodySchema = z.object({
+  version: z.number().int().positive(), raw: z.string().min(1).max(20_000),
+  source: z.enum(["ON_DEVICE", "IN_CLOUD"]), model: z.string().trim().min(1).max(80),
+}).strict();
+export const ModelFailedBodySchema = z.object({
+  version: z.number().int().positive(), code: z.enum(["no_model", "model_error"]),
+}).strict();
+export type ModelInput = z.infer<typeof ModelInputSchema>;
+export type ModelOutputBody = z.infer<typeof ModelOutputBodySchema>;
+export type ModelFailedBody = z.infer<typeof ModelFailedBodySchema>;
+
 // ── responses ────────────────────────────────────────────────────────────────
 
 export const SuggestionSchema = z.object({
@@ -134,6 +175,7 @@ export const SuggestionSetSchema = z.object({
   request_id: z.string().uuid().nullable(),
   chosen_suggestion_id: z.string().uuid().nullable(),
   is_creator: z.boolean(),
+  needs_model: z.boolean(),
   /** What leaves WIBEZ for the search and model providers, for the disclosure line. */
   sent_to_providers: z.array(z.string()),
   created_at: z.string(),
@@ -178,6 +220,11 @@ export function createPlanSuggestionsClient(request: SuggestionRequest) {
       request<SuggestionSet>("GET", `/suggestion-sets/${id}`),
     refineSuggestionSet: (id: string, prompt: string) =>
       request<SuggestionSet>("POST", `/suggestion-sets/${id}/refine`, { prompt }),
+    getModelInput: (id: string) => request<ModelInput>("GET", `/suggestion-sets/${id}/model-input`),
+    submitModelOutput: (id: string, body: ModelOutputBody) =>
+      request<SuggestionSet>("POST", `/suggestion-sets/${id}/model-output`, body),
+    failModel: (id: string, body: ModelFailedBody) =>
+      request<SuggestionSet>("POST", `/suggestion-sets/${id}/model-failed`, body),
     removeSuggestion: (setId: string, suggestionId: string) =>
       request<SuggestionSet>("DELETE", `/suggestion-sets/${setId}/suggestions/${suggestionId}`),
     shareSuggestionSet: (id: string) =>
