@@ -12,6 +12,7 @@ import {
 } from "@/lib/plan-suggestions";
 import { PlanOptionPreview } from "./plan-option-preview";
 import { ChooseSheet } from "./suggestion-choose-sheet";
+import { FitCheck } from "./fit-check";
 import { webKeys, useStacked } from "./plan-composer-common";
 import { ByW, Inline, OptionBody, UncheckedTerms } from "./suggestion-parts";
 import { Touchable } from "./ui";
@@ -156,6 +157,7 @@ export const SuggestionCard = memo(function SuggestionCard({ meta, readOnlyReaso
               <OptionBody view={view} variant="full" showHeading={false} budgetTag={SUGGESTION_COPY.overBudget} />
               <UncheckedTerms />
             </>} />
+            <FitCheck groupId={set.group_id} option={option} />
             <Reactions title={view.title} entry={entry} disabled={reactDisabled}
               onReact={(kind) => void card.react(option.id, kind)} />
             {can.canChoose && !archived && (

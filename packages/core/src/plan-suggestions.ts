@@ -181,8 +181,8 @@ export function createPlanSuggestionsClient(request: SuggestionRequest) {
       request<SuggestionSet>("POST", `/suggestion-sets/${id}/refine`, { prompt }),
     removeSuggestion: (setId: string, suggestionId: string) =>
       request<SuggestionSet>("DELETE", `/suggestion-sets/${setId}/suggestions/${suggestionId}`),
-    shareSuggestionSet: (id: string) =>
-      request<SuggestionSet>("POST", `/suggestion-sets/${id}/share`),
+    shareSuggestionSet: (id: string, note?: string) =>
+      request<SuggestionSet>("POST", `/suggestion-sets/${id}/share`, note ? { note } : {}),
     reactToSuggestion: (suggestionId: string, reaction: SuggestionReaction | null) =>
       request<{ suggestion_id: string; reaction: SuggestionReaction | null; reactions: { up: number; down: number } }>(
         "PUT", `/suggestions/${suggestionId}/reaction`, { reaction }),
@@ -265,3 +265,20 @@ export type BookingReviewCardMeta = z.infer<typeof BookingReviewCardMetaSchema>;
 export type ConfirmBookingReview = z.input<typeof ConfirmBookingReviewSchema>;
 
 export type FirebaseSuggestionGeneration = { version: number; claim: string; model: string; system: string; prompt: string };
+
+/** POST /suggestion-sets/:id/share — an optional one-line note from the sharer (written on their device). */
+export const SHARE_NOTE_MAX = 140;
+export const ShareSuggestionSetSchema = z.object({ note: z.string().max(SHARE_NOTE_MAX * 2).optional() }).strict();
+
+/**
+ * Rule 8: generated copy carries no numbers. Removes digits, currency signs and
+ * booking words, so a share note can never state a price, time or booking.
+ */
+export function cleanShareNote(text: string): string {
+  return text
+    .replace(/(s\$|sgd|\$|usd)/gi, "")
+    .replace(/[0-9]+/g, "")
+    .replace(/\b(booked|reserved|confirmed|available|availability)\b/gi, "")
+    .replace(/\s+([,.!?])/g, "$1").replace(/\s+/g, " ").trim()
+    .slice(0, SHARE_NOTE_MAX);
+}

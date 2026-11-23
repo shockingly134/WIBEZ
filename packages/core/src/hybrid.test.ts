@@ -55,3 +55,11 @@ describe("data classes", () => {
     for (const task of HybridTaskSchema.options) expect(TASK_DATA_CLASS[task]).toBeDefined();
   });
 });
+
+import { cleanShareNote } from "./plan-suggestions";
+describe("share note", () => {
+  it("never carries a number, price or booking word", () => {
+    expect(cleanShareNote("Karaoke at $28++ on Sat 7pm, booked for 5!")).toBe("Karaoke at ++ on Sat pm, for!");
+    expect(cleanShareNote("Vote for your fave, see you there")).toBe("Vote for your fave, see you there");
+  });
+});

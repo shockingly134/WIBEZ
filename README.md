@@ -22,3 +22,33 @@ The mobile tabs are Chats, Explore, W Assistant, Wallet and You. Explore contain
 See the [implementation summary](docs/EXPLORE-ASSISTANT-WALLET.md), [assistant and Google Calendar setup](docs/ASSISTANT-AND-CALENDAR.md), [wallet tools](docs/WALLET-TOOLS.md), [notifications](docs/NOTIFICATIONS-AND-JOBS.md) and [Railway deployment guide](docs/RAILWAY-DEPLOYMENT.md).
 
 Nebius, Google Calendar and physical-device push require their own configured credentials and live acceptance checks. The local test admin cannot connect a Google account because its email is not verified.
+
+## Hybrid AI with Firebase AI Logic (#BuildHybridAI)
+
+> Cloud knows the world. Your phone knows you. Neither knows both.
+
+WIBEZ is a web app for desktop Chrome. Every model call goes through **Firebase AI Logic**: **Gemini Nano** runs on your device through Chrome's built-in model, and **Gemini** runs in the cloud through the Agent Platform API, protected by **App Check** (reCAPTCHA Enterprise). Where a task runs depends on whose data it reads, never on the model.
+
+| Feature | Runs on | Mode | Why there |
+|---|---|---|---|
+| Draft from chat | Your device | `only_on_device` | Reads your group's raw chat and names. They never leave the device. |
+| Would this work for me? | Your device | `only_on_device` | Your limits and own words stay private; only you see the answer. |
+| Share note | Device first | `prefer_on_device` | One short public line; free and fast on the device. |
+| Write options | Cloud first | `prefer_in_cloud` | Public plan fields and web search results; quality matters. |
+| Refine options | Cloud | `only_in_cloud` | Always longer than the on-device limit. |
+| Booking review | Cloud | `only_in_cloud` | The venue's public terms and money; uses the stronger model. |
+
+How the split is enforced:
+
+- **Router** (`apps/mobile/src/ai/router.ts`) picks the mode per task; private and raw-chat tasks have no cloud branch at all. A test checks every combination.
+- **Pre-call check** (`guardCall`) forces any device-only task back to `only_on_device`, or stops it when no on-device model is ready. An after-call tripwire discards a device-only answer that reports `in_cloud`.
+- **The model points, code decides.** Draft from chat returns phrases that code checks against the chat (`resolveBrief`). Cloud answers pass server-side truth gates that keep only facts quoted in a source; every money figure is computed in integer cents.
+- **Ranking is maths, not AI.** A tested planning engine ranks options from members' sealed limits (budget, halal, travel by Google Maps, late finishes) and only the order and one count reach the group.
+- **Privacy ledger.** Profile > What left your device lists every AI action, where it ran and the field names sent, never content.
+- **Kill switch.** Remote Config (`ai_enabled`, `ai_cloud_enabled`, `ai_cloud_model`, `ai_review_model`) can turn AI off during a demo.
+
+Try it: enable Chrome's built-in model (`chrome://flags/#prompt-api-for-gemini-nano-multimodal-input`), sign in, make a plan and press **Draft from chat**, then open **Profile > What left your device**. Eval numbers for Nano and cloud Gemini come from the dev-only page `/dev/hybrid-eval`.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).

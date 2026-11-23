@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, View } from "react-native";
+import { ShareNote } from "@/components/share-note";
 import { router, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SUGGESTION_TEXT_MAX, type SuggestionSet } from "@wibez/core";
@@ -30,6 +31,7 @@ export default function SuggestionReviewScreen() {
   const { set } = poll;
 
   const [prompt, setPrompt] = useState("");
+  const [note, setNote] = useState("");
   const [refining, setRefining] = useState(false);
   const [refineError, setRefineError] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
@@ -96,7 +98,7 @@ export default function SuggestionReviewScreen() {
     setSharing(true);
     setActionError(null);
     try {
-      const next = await api.suggestions.shareSuggestionSet(set!.id);
+      const next = await api.suggestions.shareSuggestionSet(set!.id, note.trim() || undefined);
       poll.accept(next);
       router.dismissTo(`/groups/${next.group_id}/chat`);
     } catch (e) {
@@ -234,6 +236,7 @@ export default function SuggestionReviewScreen() {
             {showShare ? (
               <>
                 {can.shareBlocked && <Text style={s.hint}>{can.shareBlocked}</Text>}
+                <ShareNote titles={set.suggestions.filter((o) => !o.removed).map((o) => o.title)} value={note} onChange={setNote} />
                 <Button label={sharing ? SUGGESTION_COPY.sharing : SUGGESTION_COPY.share} disabled={!can.canShare || sharing}
                   onPress={() => void share()} />
               </>

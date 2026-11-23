@@ -11,7 +11,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type postgres from "postgres";
 import {
-  ChooseSuggestionSchema, RefineSuggestionSetSchema, StartSuggestionSetSchema, SuggestionReactionBodySchema,
+  ChooseSuggestionSchema, RefineSuggestionSetSchema, ShareSuggestionSetSchema, cleanShareNote, StartSuggestionSetSchema, SuggestionReactionBodySchema,
   SUGGESTION_MAX_REFINEMENTS, type SuggestionCardMeta,
 } from "@wibez/core";
 import {
@@ -271,8 +271,9 @@ function cardMeta(setId: string, version: number, optionCount: number): Suggesti
   return { card: "plan_suggestions", set_id: setId, version, option_count: optionCount };
 }
 
-export async function shareSuggestionSet(actor: Actor, id: string) {
+export async function shareSuggestionSet(actor: Actor, id: string, body: unknown = {}) {
   assertFeatureEnabled();
+  const note = cleanShareNote(parse(ShareSuggestionSetSchema, body ?? {}).note ?? "");
   const set = await visibleSet(actor, id);
   requireCreator(set, actor);
   await requireGroupWritable(set.group_id as string, actor);
@@ -294,7 +295,7 @@ export async function shareSuggestionSet(actor: Actor, id: string) {
     // (thread, author, nonce) index instead of posting a second card.
     const nonce = seededUuid(`suggestion-card:${id}`);
     await tx`INSERT INTO dev_messages (thread_id, author_id, body, kind, meta, client_nonce)
-      VALUES (${thread.id}, ${actor.id}, ${`${actor.display_name} shared ${n} option${n === 1 ? "" : "s"} suggested by W, the AI assistant.`}, 'host', ${JSON.stringify(meta)}, ${nonce})
+      VALUES (${thread.id}, ${actor.id}, ${`${note ? `${note}\n` : ""}${actor.display_name} shared ${n} option${n === 1 ? "" : "s"} suggested by W, the AI assistant.`}, 'host', ${JSON.stringify(meta)}, ${nonce})
       ON CONFLICT (thread_id, author_id, client_nonce) WHERE client_nonce IS NOT NULL DO NOTHING`;
     const [message] = await tx`SELECT id FROM dev_messages WHERE thread_id = ${thread.id} AND author_id = ${actor.id} AND client_nonce = ${nonce}`;
     await tx`UPDATE suggestion_sets SET shared_at = now(), status = 'shared', shared_message_id = ${message!.id}, updated_at = now() WHERE id = ${id}::uuid`;

@@ -106,3 +106,11 @@ describe("the ledger", () => {
     expect(readLedger(broken)).toEqual([]);
   });
 });
+
+describe("dev-only eval screen (CLAUDE.md rule 11)", () => {
+  it("cannot ship: off in a production build even with the flag", () => {
+    expect(devOnlyFlag(false, "true")).toBe(false);
+    expect(devOnlyFlag(true, undefined)).toBe(false);
+    expect(devOnlyFlag(true, "true")).toBe(true);
+  });
+});
