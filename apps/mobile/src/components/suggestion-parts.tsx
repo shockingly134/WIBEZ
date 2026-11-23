@@ -139,7 +139,7 @@ export function UncheckedTerms({ demo = false }: { demo?: boolean }) {
   const s = useStyles(), { t } = useTheme();
   return <View style={s.termsNotice}>
     <Ionicons name="document-text-outline" size={19} color={t.muted} />
-    <View style={s.factContent}><Text style={s.termsTitle}>{demo ? "Demo terms not provided" : "Terms not checked yet"}</Text><Text style={s.termsText}>{demo ? "This fictional plan has no booking policy. Real plans need a confirmed price, deposit and cancellation policy before booking." : "Confirm the final price, deposit and cancellation policy with the venue before booking."}</Text></View>
+    <View style={s.factContent}><Text style={s.termsTitle}>{demo ? "Demo terms not provided" : "Terms not checked yet"}</Text><Text style={s.termsText}>{demo ? "This fictional plan has no booking policy. Real plans need a final price, deposit and cancellation policy before booking." : "Confirm the final price, deposit and cancellation policy with the venue before booking."}</Text></View>
   </View>;
 }
 
