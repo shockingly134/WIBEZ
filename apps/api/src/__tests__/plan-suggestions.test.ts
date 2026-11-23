@@ -11,6 +11,7 @@ import { call, cleanupUsers, del, get, makeUser, patch, post, put } from "./help
 import { processSuggestionJob, SUGGESTION_JOB } from "../services/plan-suggestions";
 import type { DurableJob } from "../services/jobs";
 
+let tavilyTestKey = "";
 const users: string[] = [];
 let creator: string, friend: string, stranger: string, admin: string, groupId: string;
 const SECRET_CHAT = "Secret chat line about Zanzibar karaoke";
@@ -94,12 +95,13 @@ async function groupOf(owner: string, ...members: string[]) {
 }
 
 function enable() {
+  vi.stubEnv("FIREBASE_SUGGESTION_MODEL", "gemini-3.5-flash-lite");
   vi.stubEnv("PLAN_SUGGESTIONS_ENABLED", "true");
   vi.stubEnv("ASSISTANT_ENABLED", "false");
   vi.stubEnv("NEBIUS_API_KEY", "");
   vi.stubEnv("NEBIUS_MODEL", "nvidia/test-model");
   vi.stubEnv("NEBIUS_BASE_URL", "https://api.tokenfactory.nebius.com/v1");
-  vi.stubEnv("TAVILY_API_KEY", "test-tavily-key");
+  vi.stubEnv("TAVILY_API_KEY", tavilyTestKey ||= `test-${randomUUID()}`);
   vi.stubEnv("PLAN_SUGGESTIONS_GROUP_DAILY_CAP", "1000");
   // Belt and braces: nothing in these tests may reach a real network.
   vi.stubGlobal("fetch", async () => { throw new Error("Real network access is not allowed in tests"); });
@@ -110,7 +112,11 @@ beforeAll(async () => {
   groupId = await groupOf(creator, friend);
 });
 beforeEach(async () => { enable(); outbound = []; await ageJobs(); });
-afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+afterEach(async () => {
+  await sql`DELETE FROM provider_monthly_usage WHERE key_hash=${createHash("sha256").update(tavilyTestKey).digest("hex")}`;
+  tavilyTestKey = "";
+  vi.unstubAllEnvs(); vi.unstubAllGlobals();
+});
 afterAll(async () => {
   await sql`DELETE FROM durable_jobs WHERE kind = ${SUGGESTION_JOB} AND payload->>'user_id' = ANY(${users}::text[])`;
   await sql`DELETE FROM durable_jobs WHERE kind = 'assistant.complete' AND payload->>'user_id' = ANY(${users}::text[])`;
@@ -140,7 +146,7 @@ describe("authorisation and switches", () => {
   it("names each missing precondition before anything is queued", async () => {
     vi.stubEnv("TAVILY_API_KEY", "");
     expect((await post(creator, `/groups/${groupId}/suggestion-sets`, startBody())).body.error.code).toBe("search_not_configured");
-    vi.stubEnv("TAVILY_API_KEY", "test-tavily-key");
+    vi.stubEnv("TAVILY_API_KEY", tavilyTestKey ||= `test-${randomUUID()}`);
     expect((await post(stranger, `/groups/${groupId}/suggestion-sets`, startBody())).body.error.code).toBe("not_a_member");
     expect((await post(admin, `/groups/${groupId}/suggestion-sets`, startBody())).body.error.code).toBe("not_a_member");
     expect((await post(creator, `/groups/${groupId}/suggestion-sets`, { ...startBody(), description: "x".repeat(301) })).body.error.code).toBe("invalid_body");

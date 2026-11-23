@@ -1,4 +1,5 @@
 import { HttpError } from "../http";
+import { reserveTavilyCredits } from "./tavily-usage";
 
 /** One web result as a provider returned it. */
 export type WebResult = { url: string; title: string; content: string };
@@ -34,6 +35,7 @@ export function tavilyProvider(apiKey: string, doFetch: typeof fetch = fetch): S
   return {
     name: "tavily",
     async search(query, { maxResults, timeoutMs }) {
+      await reserveTavilyCredits(apiKey, 1);
       let response: Response;
       try {
         response = await doFetch("https://api.tavily.com/search", {
@@ -69,6 +71,7 @@ export function tavilyExtractProvider(apiKey: string, doFetch: typeof fetch = fe
     name: "tavily_extract",
     async extract(urls, { timeoutMs }) {
       if (urls.length === 0) return [];
+      await reserveTavilyCredits(apiKey, Math.ceil(urls.length / 5));
       let response: Response;
       try {
         response = await doFetch("https://api.tavily.com/extract", {

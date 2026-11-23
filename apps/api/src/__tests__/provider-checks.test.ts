@@ -1,9 +1,16 @@
+import { sql } from "../db";
+import { createHash, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanupUsers, makeUser, post } from "./helpers";
+let tavilyTestKey = "";
 const users: string[] = [];
 async function user() { const id = await makeUser(); users.push(id); return id; }
-beforeEach(() => { vi.stubEnv("NODE_ENV", "test"); vi.stubEnv("ALLOW_DEV_AUTH", "true"); vi.stubEnv("TAVILY_API_KEY", "private-test-key"); });
-afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+beforeEach(() => { vi.stubEnv("NODE_ENV", "test"); vi.stubEnv("ALLOW_DEV_AUTH", "true"); vi.stubEnv("TAVILY_API_KEY", tavilyTestKey ||= `test-${randomUUID()}`); });
+afterEach(async () => {
+  await sql`DELETE FROM provider_monthly_usage WHERE key_hash=${createHash("sha256").update(tavilyTestKey).digest("hex")}`;
+  tavilyTestKey = "";
+  vi.unstubAllEnvs(); vi.unstubAllGlobals();
+});
 afterAll(async () => cleanupUsers(users));
 const path = "/dev/provider-checks/tavily";
 
@@ -36,8 +43,8 @@ describe("Tavily diagnostic", () => {
     const result = await post(actor, path);
     expect(result.status).toBe(200);
     expect(result.body.data).toMatchObject({ status: "ok", provider: "tavily", result_count: 1, results: [{ title: "Venue", url: "https://example.com/venue" }] });
-    expect(fetcher).toHaveBeenCalledWith("https://api.tavily.com/search", expect.objectContaining({ headers: expect.objectContaining({ authorization: "Bearer private-test-key" }) }));
-    expect(JSON.stringify(result.body)).not.toContain("private-test-key");
+    expect(fetcher).toHaveBeenCalledWith("https://api.tavily.com/search", expect.objectContaining({ headers: expect.objectContaining({ authorization: `Bearer ${tavilyTestKey}` }) }));
+    expect(JSON.stringify(result.body)).not.toContain(tavilyTestKey);
     expect((await post(actor, path)).status).toBe(429);
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
@@ -45,6 +52,6 @@ describe("Tavily diagnostic", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("Rejected private-test-key", { status: 401 })));
     const result = await post(await user(), path);
     expect(result.status).toBe(502);
-    expect(JSON.stringify(result.body)).not.toContain("private-test-key");
+    expect(JSON.stringify(result.body)).not.toContain(tavilyTestKey);
   });
 });

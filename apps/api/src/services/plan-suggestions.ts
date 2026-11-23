@@ -434,9 +434,11 @@ export async function processSuggestionJob(job: DurableJob, deps: SuggestionDeps
   try {
     const results = await Promise.all(queries.map(q => provider.search(q, { maxResults: SEARCH_RESULTS_PER_QUERY, timeoutMs: SEARCH_TIMEOUT_MS })));
     found.push(...results.flat());
-  } catch {
-    await sql`UPDATE host_actions SET host_state = 'failed', error = 'search_failed' WHERE id = ${searchAudit!.id}`;
-    return failVersion(setId, version, runId, "search_failed", SEARCH_FAILED);
+  } catch (error) {
+    const budgetError = error instanceof HttpError && ["tavily_monthly_limit", "tavily_budget_invalid"].includes(error.code);
+    const code = budgetError ? error.code : "search_failed";
+    await sql`UPDATE host_actions SET host_state = 'failed', error = ${code} WHERE id = ${searchAudit!.id}`;
+    return failVersion(setId, version, runId, code, budgetError ? error.message : SEARCH_FAILED);
   }
   const unique = new Map<string, SourceResult>();
   for (const r of found) { const k = normaliseUrl(r.url); if (k && !unique.has(k)) unique.set(k, { ...r, url: k }); }

@@ -1,3 +1,4 @@
+import { tavilyUsage } from "../services/tavily-usage";
 import { Hono } from "hono";
 import { z } from "zod";
 import { RequestStatusSchema, text } from "@wibez/core";
@@ -15,6 +16,8 @@ import { cronTick } from "../services/cron";
  */
 export const adminRoutes = new Hono();
 adminRoutes.use("*", requireAuth, requireAdmin);
+
+adminRoutes.get("/usage/tavily", requireAuth, requireAdmin, async c => ok(c, await tavilyUsage()));
 
 const OPEN_STATUSES = [
   "queued", "under_review", "info_needed", "quoted", "accepted", "held",
