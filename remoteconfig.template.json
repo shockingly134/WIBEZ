@@ -1,0 +1,29 @@
+{
+  "parameters": {
+    "ai_enabled": {
+      "defaultValue": { "value": "true" },
+      "valueType": "BOOLEAN",
+      "description": "Kill switch for every AI feature. Set false to stop all AI at once."
+    },
+    "ai_cloud_enabled": {
+      "defaultValue": { "value": "true" },
+      "valueType": "BOOLEAN",
+      "description": "False keeps public tasks on the device or shows 'switched off'. Private tasks never use the cloud."
+    },
+    "ai_cloud_model": {
+      "defaultValue": { "value": "gemini-3.5-flash-lite" },
+      "valueType": "STRING",
+      "description": "Cloud Gemini model used by Firebase AI Logic. Must start with gemini-."
+    },
+    "ai_review_model": {
+      "defaultValue": { "value": "gemini-3.8-flash" },
+      "valueType": "STRING",
+      "description": "Stronger cloud Gemini model for the Before we book review (terms and money). Must start with gemini-."
+    },
+    "ai_device_char_budget": {
+      "defaultValue": { "value": "18000" },
+      "valueType": "NUMBER",
+      "description": "Longest prompt (characters) given to Gemini Nano. Limit is 9216 tokens; clamped to 2000-24000 in the app."
+    }
+  }
+}

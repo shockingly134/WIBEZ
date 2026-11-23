@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { feedApi, sgTime } from "@/lib/api";
+import { CommunityImage } from "@/components/community-image";
 
 export const dynamic = "force-dynamic";
 
@@ -9,7 +10,7 @@ interface Props {
 
 async function loadPost(id: string) {
   try {
-    return await feedApi().getPost(id);
+    return await (await feedApi()).getPost(id);
   } catch {
     return null;
   }
@@ -87,8 +88,7 @@ export default async function PostPage({ params }: Props) {
         {post.media.length > 0 && (
           <div className="space-y-2 mb-5">
             {post.media.map((m, i) => (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img key={i} src={m.url} alt=""
+              <CommunityImage key={i} src={m.url} alt={`Shared by ${post.author_name}`}
                    className="w-full rounded-2xl object-cover bg-neutral-900" />
             ))}
           </div>

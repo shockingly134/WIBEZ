@@ -1,7 +1,14 @@
 import { useState } from "react";
 import { KeyboardAvoidingView, Modal, Platform, ScrollView, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import type { ChooseSuggestion, Suggestion, SuggestionSet } from "@wibez/core";
+import type { BookingReview, ChooseSuggestion, Suggestion, SuggestionSet } from "@wibez/core";
+import { runBookingReview } from "@/ai/booking-review";
+import { deviceModelStatus } from "@/ai/device-model";
+import { generate, initHybrid } from "@/ai/firebase-ai";
+import { BOOKING_COPY } from "@/lib/booking-review";
+import { money } from "@/lib/format";
+import { api } from "@/lib/session";
+import { BookingReviewBody, useMyFitNote } from "./booking-review-view";
 import { useReducedMotion } from "@/lib/motion";
 import { MAX_HEADCOUNT, MIN_HEADCOUNT, stepHeadcount } from "@/lib/plan-composer";
 import {
@@ -21,8 +28,10 @@ const NO_REG = () => () => undefined;
  * here and the headcount is prefilled. Nothing is arranged with the venue; the
  * group votes on the plan as on any other.
  */
-export function ChooseSheet({ set, option, onClose, onChoose }: {
+export function ChooseSheet({ set, option, onClose, onChoose, onRequestSent }: {
   set: SuggestionSet; option: Suggestion; onClose: () => void; onChoose: (body: ChooseSuggestion) => Promise<void>;
+  /** After the host's second confirm sent a booking request. */
+  onRequestSent?: (requestId: string) => void;
 }) {
   const s = useStyles();
   const { t } = useTheme();
@@ -30,6 +39,11 @@ export function ChooseSheet({ set, option, onClose, onChoose }: {
   const [draft, setDraft] = useState<ChooseDraft>(() => initialChooseDraft(set));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Booking: "details" → W checks the terms (cloud) → "review" with a tick → "confirm" dialog → request sent.
+  const [phase, setPhase] = useState<"details" | "review" | "confirm">("details");
+  const [review, setReview] = useState<BookingReview | null>(null);
+  const [acked, setAcked] = useState(false);
+  const fitNote = useMyFitNote(review ? set.group_id : null, review?.money?.per_head_cents ?? null);
   const asked = askedDates(set.candidate_dates);
 
   async function submit() {
@@ -38,11 +52,89 @@ export function ChooseSheet({ set, option, onClose, onChoose }: {
     setBusy(true);
     setError(null);
     try {
+      if (draft.needsBooking) {
+        // Booking needs the terms first: the cloud model reads the venue's own pages.
+        const [config, device] = await Promise.all([initHybrid(), deviceModelStatus()]);
+        const online = typeof navigator === "undefined" ? true : navigator.onLine !== false;
+        const result = await runBookingReview(api.suggestions, { setId: set.id, suggestionId: option.id, headcount: draft.headcount },
+          { generate, config, online, device });
+        setReview(result);
+        setAcked(false);
+        setPhase("review");
+        setBusy(false);
+        return;
+      }
       await onChoose(chooseBody(option.id, draft));
     } catch (e) {
       setError(`${SUGGESTION_COPY.chooseFailed} ${suggestionErrorText(e)}`);
       setBusy(false);
     }
+  }
+
+  async function sendBooking() {
+    if (!review) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const body = chooseBody(option.id, draft);
+      const result = await api.suggestions.confirmBookingReview(review.id, {
+        acknowledged_total_cents: review.money?.group_total_cents ?? null, windows: body.windows, headcount: body.headcount,
+      });
+      onRequestSent?.(result.request.id);
+    } catch (e) {
+      setError(`${SUGGESTION_COPY.chooseFailed} ${suggestionErrorText(e)}`);
+      setBusy(false);
+      setPhase("review");
+    }
+  }
+
+  if (phase !== "details" && review) {
+    const total = review.money?.group_total_cents ?? null;
+    const cancellation = review.terms.find((x) => x.key === "cancellation");
+    const ackText = total !== null ? BOOKING_COPY.ack(money(total), draft.headcount) : BOOKING_COPY.ackNoTotal(draft.headcount);
+    return (
+      <Modal visible transparent animationType={reduced ? "none" : "slide"} onRequestClose={() => { if (!busy) onClose(); }}>
+        <View style={s.backdrop}>
+          <View accessibilityViewIsModal style={[s.wrap, s.sheet]}>
+            <ScrollView contentContainerStyle={s.content}>
+              <Text accessibilityRole="header" style={s.title}>{`${BOOKING_COPY.title}: ${review.venue_name}`}</Text>
+              {review.status === "ready" ? <BookingReviewBody review={review} fitNote={fitNote} />
+                : <Inline>{review.failure_reason ?? BOOKING_COPY.failed}</Inline>}
+              {review.status === "ready" && (
+                <Touchable accessibilityRole="checkbox" checked={acked} selected={acked} haptic="light" accessibilityLabel={ackText}
+                  onPress={() => setAcked((a) => !a)} style={[s.choice, acked && s.choiceOn]}>
+                  <Ionicons name={acked ? "checkbox" : "square-outline"} size={22} color={acked ? t.violet : t.muted} />
+                  <Text style={[s.choiceBody, s.choiceTitle]}>{ackText}</Text>
+                </Touchable>
+              )}
+              {error && <Inline>{error}</Inline>}
+            </ScrollView>
+            <View style={s.actions}>
+              {review.status === "ready" && (
+                <Button label={BOOKING_COPY.confirmSend} disabled={!acked || busy} onPress={() => setPhase("confirm")} />
+              )}
+              <Button label={BOOKING_COPY.confirmBack} variant="ghost" disabled={busy} onPress={() => { setPhase("details"); setReview(null); }} />
+            </View>
+          </View>
+        </View>
+        {phase === "confirm" && (
+          <Modal visible transparent animationType="fade" onRequestClose={() => { if (!busy) setPhase("review"); }}>
+            <View style={[s.backdrop, { justifyContent: "center", padding: space.lg }]}>
+              <View accessibilityViewIsModal accessibilityRole="alert" style={s.dialog}>
+                <Text accessibilityRole="header" style={s.title}>{BOOKING_COPY.confirmTitle}</Text>
+                <Text style={s.choiceTitle}>{total !== null ? `${BOOKING_COPY.groupTotal}: ${money(total)} for ${draft.headcount}` : BOOKING_COPY.priceNotListed}</Text>
+                {review.money?.deposit_cents != null && <Text style={s.line}>{`${BOOKING_COPY.deposit}: ${money(review.money.deposit_cents)}`}</Text>}
+                <Text style={s.line}>{cancellation?.quote ? `Cancellation: "${cancellation.quote}"` : `Cancellation: ${BOOKING_COPY.notStated}`}</Text>
+                {review.reactions.down > 0 && <Inline tone="info">{BOOKING_COPY.objections(review.reactions.down)}</Inline>}
+                <Text style={s.line}>{BOOKING_COPY.requestSentLine}</Text>
+                <Button label={busy ? SUGGESTION_COPY.choosing : BOOKING_COPY.confirmSend} disabled={busy} onPress={() => void sendBooking()} />
+                <Button label={BOOKING_COPY.confirmBack} variant="ghost" disabled={busy} onPress={() => setPhase("review")} />
+              </View>
+            </View>
+          </Modal>
+        )}
+      </Modal>
+    );
   }
 
   const booking = [
@@ -106,7 +198,8 @@ export function ChooseSheet({ set, option, onClose, onChoose }: {
             </ScrollView>
 
             <View style={s.actions}>
-              <Button label={busy ? SUGGESTION_COPY.choosing : SUGGESTION_COPY.chooseCreate} disabled={busy} onPress={() => void submit()} />
+              <Button label={busy ? (draft.needsBooking ? BOOKING_COPY.checking : SUGGESTION_COPY.choosing) : draft.needsBooking ? BOOKING_COPY.checkTerms : SUGGESTION_COPY.chooseCreate}
+                disabled={busy} onPress={() => void submit()} />
               <Button label={SUGGESTION_COPY.chooseCancel} variant="ghost" disabled={busy} onPress={onClose} />
             </View>
           </View>
@@ -135,4 +228,5 @@ const useStyles = makeStyles((t) => ({
   choiceTitle: { ...type.bodyMed, color: t.text },
   choiceLine: { ...type.small, color: t.muted },
   actions: { paddingHorizontal: space.lg, paddingTop: space.sm, gap: space.xs },
+  dialog: { width: "100%", maxWidth: 460, alignSelf: "center", backgroundColor: t.bg, borderRadius: radius.xl, padding: space.lg, gap: space.md },
 }));

@@ -7,7 +7,7 @@
  * (CLAUDE.md rule 7), and a run's host_runs row ties the options to the
  * queries and result hashes that back them.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type postgres from "postgres";
 import {
@@ -30,6 +30,8 @@ import { tavilyProvider, SEARCH_RESULTS_PER_QUERY, SEARCH_TIMEOUT_MS, type Searc
 
 export const SUGGESTION_JOB = "plan_suggestions.generate";
 export const MODEL_MAX_TOKENS = 1500;
+export const firebaseSuggestionProvider = () => process.env.PLAN_SUGGESTIONS_PROVIDER === "firebase";
+const suggestionModel = () => firebaseSuggestionProvider() ? (process.env.FIREBASE_SUGGESTION_MODEL ?? "gemini-3.5-flash-lite") : ASSISTANT_MODEL();
 export const MODEL_TIMEOUT_MS = 45_000;
 /** A version still generating after this is treated as failed when read. */
 export const STALE_GENERATION_MINUTES = 15;
@@ -68,7 +70,9 @@ async function assertCanGenerate(actor: Actor, groupId: string) {
   const [group] = await sql`SELECT archived_at, host_enabled FROM groups WHERE id = ${groupId}::uuid`;
   if (group?.archived_at) throw forbidden("group_archived", "This group is archived and read-only");
   if (!group?.host_enabled) throw forbidden("group_ai_disabled", "AI is turned off for this group.");
-  assertProvider();
+  if (firebaseSuggestionProvider()) {
+    if (process.env.ASSISTANT_ENABLED === "false") throw new HttpError(503, "assistant_disabled", "W is switched off for this service.");
+  } else assertProvider();
   if (!searchConfigured()) throw new HttpError(503, "search_not_configured", "Web search is not set up, so W can't look for places yet.");
 }
 
@@ -98,7 +102,7 @@ async function queueVersion(tx: Tx, set: { id: string; group_id: string }, versi
  * or the set is shared. Anything else is the same not-found a stranger gets.
  * Platform admins have no special access.
  */
-async function visibleSet(actor: Actor, id: string) {
+export async function visibleSet(actor: Actor, id: string) {
   if (!z.string().uuid().safeParse(id).success) throw NOT_FOUND();
   const [set] = await sql`SELECT * FROM suggestion_sets WHERE id = ${id}::uuid`;
   if (!set) throw NOT_FOUND();
@@ -107,7 +111,7 @@ async function visibleSet(actor: Actor, id: string) {
   return set;
 }
 
-function requireCreator(set: Record<string, unknown>, actor: Actor) {
+export function requireCreator(set: Record<string, unknown>, actor: Actor) {
   if (set.created_by !== actor.id) throw forbidden("suggestion_creator_only", "Only the person who asked W for these options can do that.");
 }
 
@@ -372,7 +376,7 @@ async function failVersion(setId: string, version: number, runId: string | undef
         generating_version = NULL, generating_since = NULL, updated_at = now()
       WHERE id = ${setId}::uuid AND generating_version = ${version}`;
     if (runId) await tx`UPDATE host_runs SET status = (CASE WHEN status = 'queued' THEN 'cancelled' ELSE 'failed' END)::host_run_status,
-        error_code = ${code}, error_message = ${reason}
+        error_code = ${code}, error_message = ${reason}, result = NULL
       WHERE id = ${runId}::uuid AND status IN ('queued', 'running')`;
   });
 }
@@ -388,7 +392,7 @@ export async function processSuggestionJob(job: DurableJob, deps: SuggestionDeps
   const [set] = await sql`SELECT * FROM suggestion_sets WHERE id = ${setId}::uuid`;
   if (!set || set.generating_version !== version) return; // already finished, or superseded
   const [run] = await sql`SELECT * FROM host_runs WHERE id = ${runId}::uuid`;
-  if (!run || !["queued", "running"].includes(run.status as string)) return;
+  if (!run || !["queued", "running"].includes(run.status as string) || run.result?.firebase) return;
 
   const [user] = await sql`SELECT id, firebase_uid, role, display_name FROM users WHERE id = ${userId}::uuid AND deleted_at IS NULL`;
   if (!user) return failVersion(setId, version, runId, "requester_unavailable", "This account is no longer available.");
@@ -399,7 +403,7 @@ export async function processSuggestionJob(job: DurableJob, deps: SuggestionDeps
 
   const lease = `suggest:${job.id}:${job.attempt}`;
   const [claimed] = await sql`UPDATE host_runs SET status = 'running', attempts = attempts + 1, lease_owner = ${lease},
-      lease_expires_at = now() + interval '10 minutes', started_at = coalesce(started_at, now()), model = ${ASSISTANT_MODEL()}
+      lease_expires_at = now() + interval '10 minutes', started_at = coalesce(started_at, now()), model = ${suggestionModel()}
     WHERE id = ${runId}::uuid AND status IN ('queued', 'running') AND attempts < max_attempts RETURNING id`;
   if (!claimed) return failVersion(setId, version, runId, "attempts_exhausted", MODEL_FAILED);
 
@@ -426,7 +430,8 @@ export async function processSuggestionJob(job: DurableJob, deps: SuggestionDeps
     VALUES (${set.group_id}, ${runId}::uuid, 'web_search', ${JSON.stringify({ provider: provider.name, queries, max_results: SEARCH_RESULTS_PER_QUERY })}, 'dispatching') RETURNING id`;
   const found: SourceResult[] = [];
   try {
-    for (const q of queries) found.push(...await provider.search(q, { maxResults: SEARCH_RESULTS_PER_QUERY, timeoutMs: SEARCH_TIMEOUT_MS }));
+    const results = await Promise.all(queries.map(q => provider.search(q, { maxResults: SEARCH_RESULTS_PER_QUERY, timeoutMs: SEARCH_TIMEOUT_MS })));
+    found.push(...results.flat());
   } catch {
     await sql`UPDATE host_actions SET host_state = 'failed', error = 'search_failed' WHERE id = ${searchAudit!.id}`;
     return failVersion(setId, version, runId, "search_failed", SEARCH_FAILED);
@@ -445,7 +450,14 @@ export async function processSuggestionJob(job: DurableJob, deps: SuggestionDeps
   // ── model ──
   const messages = buildSuggestionPrompt(brief, shown);
   const [modelAudit] = await sql`INSERT INTO host_actions (group_id, run_id, tool, input, host_state)
-    VALUES (${set.group_id}, ${runId}::uuid, 'model_call', ${JSON.stringify({ model: ASSISTANT_MODEL(), prompt_sha256: sha256(JSON.stringify(messages)), result_urls: shown.map((r) => r.url), max_tokens: MODEL_MAX_TOKENS })}, 'dispatching') RETURNING id`;
+    VALUES (${set.group_id}, ${runId}::uuid, 'model_call', ${JSON.stringify({ model: suggestionModel(), prompt_sha256: sha256(JSON.stringify(messages)), result_urls: shown.map((r) => r.url), max_tokens: MODEL_MAX_TOKENS })}, 'dispatching') RETURNING id`;
+  if (firebaseSuggestionProvider()) {
+    // Creator-only temporary handoff. The server retains the original Tavily
+    // evidence and gates the browser's raw output against those exact bytes.
+    await sql`UPDATE host_runs SET result = ${JSON.stringify({ firebase: { messages, shown, checkedAt: checkedAt.toISOString(), auditId: modelAudit!.id, model: suggestionModel(), clientAttempts: 0 } })}
+      WHERE id = ${runId}::uuid AND lease_owner = ${lease} AND status = 'running'`;
+    return;
+  }
   let raw: string; let usage: { prompt_tokens?: number; completion_tokens?: number } | undefined;
   try {
     ({ content: raw, usage } = await nebiusChat(messages, { maxTokens: MODEL_MAX_TOKENS, timeoutMs: MODEL_TIMEOUT_MS, json: true, temperature: 0.2, fetch: deps.fetch }));
@@ -453,10 +465,17 @@ export async function processSuggestionJob(job: DurableJob, deps: SuggestionDeps
     await sql`UPDATE host_actions SET host_state = 'failed', error = 'model_failed' WHERE id = ${modelAudit!.id}`;
     return failVersion(setId, version, runId, "model_failed", MODEL_FAILED);
   }
-  const gate = gateSuggestions({ raw, results: shown, budgetCapCents: brief.budgetCapCents });
+  await finishSuggestionGeneration({ setId, version, runId, lease, shown, checkedAt, raw, budgetCapCents: brief.budgetCapCents, auditId: modelAudit!.id as string, usage });
+}
+
+async function finishSuggestionGeneration({ setId, version, runId, lease, shown, checkedAt, raw, budgetCapCents, auditId, usage }: {
+  setId: string; version: number; runId: string; lease: string; shown: ReturnType<typeof prepareResults>; checkedAt: Date;
+  raw: string; budgetCapCents: number | null; auditId: string; usage?: { prompt_tokens?: number; completion_tokens?: number };
+}) {
+  const gate = gateSuggestions({ raw, results: shown, budgetCapCents: budgetCapCents });
   await sql`UPDATE host_actions SET host_state = 'completed', dispatched_at = now(),
     output = ${JSON.stringify({ response_sha256: sha256(raw), accepted: gate.ok ? gate.suggestions.length : 0, dropped: gate.dropped, ...(gate.ok ? {} : { failure: gate.code }) })}
-    WHERE id = ${modelAudit!.id}`;
+    WHERE id = ${auditId}`;
   await sql`UPDATE host_runs SET input_tokens = ${usage?.prompt_tokens ?? null}, output_tokens = ${usage?.completion_tokens ?? null} WHERE id = ${runId}::uuid`;
   if (!gate.ok) return failVersion(setId, version, runId, gate.code, gate.reason);
 
@@ -511,7 +530,54 @@ export async function purgeSuggestionPersonalData(tx: Tx, userId: string) {
   await tx`UPDATE host_actions SET input = jsonb_set(input, '{queries}', '"removed on account deletion"'::jsonb)
     WHERE tool = 'web_search' AND input ? 'queries' AND run_id IN (
       SELECT id FROM host_runs WHERE requested_by = ${userId} AND idempotency_key LIKE ${`${RUN_KEY_PREFIX}%`})`;
+  await tx`UPDATE host_runs SET result = NULL WHERE requested_by = ${userId} AND status IN ('queued', 'running') AND result ? 'firebase' AND idempotency_key LIKE ${`${RUN_KEY_PREFIX}%`}`;
   await tx`UPDATE host_runs SET status = 'cancelled', error_code = 'requester_deleted'
     WHERE requested_by = ${userId} AND status IN ('queued', 'running') AND idempotency_key LIKE ${`${RUN_KEY_PREFIX}%`}`;
 }
 
+
+
+type FirebaseHandoff = {
+  messages: { role: string; content: string }[]; shown: ReturnType<typeof prepareResults>; checkedAt: string;
+  auditId: string; model: string; clientAttempts: number; claim?: string; claimUntil?: number;
+};
+
+export async function claimFirebaseSuggestions(actor: Actor, setId: string) {
+  assertFeatureEnabled();
+  const set = await visibleSet(actor, setId);
+  if (set.created_by !== actor.id) return null;
+  if (!firebaseSuggestionProvider() || !set.generating_version) return null;
+  await assertCanGenerate(actor, set.group_id as string);
+  if (await expireStale(set)) return null;
+  return sql.begin(async tx => {
+    const [run] = await tx`SELECT * FROM host_runs WHERE group_id = ${set.group_id} AND idempotency_key = ${runKey(setId, set.generating_version as number)} FOR UPDATE`;
+    const handoff = run?.result?.firebase as FirebaseHandoff | undefined;
+    if (!handoff || run?.status !== "running" || (handoff.claimUntil ?? 0) > Date.now() || handoff.clientAttempts >= 3) return null;
+    const claim = randomUUID();
+    const next = { ...handoff, claim, claimUntil: Date.now() + 120_000, clientAttempts: handoff.clientAttempts + 1 };
+    await tx`UPDATE host_runs SET result = ${JSON.stringify({ firebase: next })} WHERE id = ${run!.id}`;
+    return { version: set.generating_version as number, claim, model: handoff.model,
+      system: handoff.messages.filter(m => m.role === "system").map(m => m.content).join("\n"),
+      prompt: handoff.messages.filter(m => m.role !== "system").map(m => m.content).join("\n") };
+  });
+}
+
+export async function submitFirebaseSuggestions(actor: Actor, setId: string, body: unknown) {
+  const parsed = z.object({ version: z.number().int().positive(), claim: z.string().uuid(), raw: z.string().max(30_000).optional(), failed: z.boolean().optional() }).strict().safeParse(body);
+  if (!parsed.success || (parsed.data.raw === undefined && parsed.data.failed !== true)) throw badRequest("invalid_body", "Invalid model response.");
+  const set = await visibleSet(actor, setId);
+  requireCreator(set, actor);
+  const { version, claim, raw, failed } = parsed.data;
+  if (set.generating_version !== version) return getSuggestionSet(actor, setId);
+  await assertCanGenerate(actor, set.group_id as string);
+  const [run] = await sql`SELECT * FROM host_runs WHERE group_id = ${set.group_id} AND idempotency_key = ${runKey(setId, version)}`;
+  const handoff = run?.result?.firebase as FirebaseHandoff | undefined;
+  if (!handoff || handoff.claim !== claim || (handoff.claimUntil ?? 0) < Date.now() || run?.status !== "running") throw conflict("suggestion_outdated", "This generation attempt expired. Try again.");
+  if (failed) {
+    await sql`UPDATE host_actions SET host_state = 'failed', error = 'firebase_model_failed' WHERE id = ${handoff.auditId}`;
+    await failVersion(setId, version, run!.id as string, "firebase_model_failed", "Gemini could not complete this search. Check Firebase AI Logic, App Check and model access, then refine to retry.");
+  } else {
+    await finishSuggestionGeneration({ setId, version, runId: run!.id as string, lease: run!.lease_owner as string, shown: handoff.shown, checkedAt: new Date(handoff.checkedAt), raw: raw!, budgetCapCents: set.budget_cap_cents as number | null, auditId: handoff.auditId });
+  }
+  return getSuggestionSet(actor, setId);
+}

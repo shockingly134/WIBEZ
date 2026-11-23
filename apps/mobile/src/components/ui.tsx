@@ -113,6 +113,7 @@ export function Touchable({
       // react-native-web 0.20 drops accessibilityState and accessibilityValue,
       // so the browser needs the ARIA spelling as well.
       aria-checked={checked}
+      aria-expanded={expanded}
       aria-valuetext={accessibilityValue?.text}
       {...(focusable === undefined ? {} : { focusable, tabIndex: focusable ? 0 : -1 })}
       disabled={disabled}
@@ -241,13 +242,14 @@ export function Avatar({ name, url, size = 44, ring }: {
 }) {
   const { t } = useTheme();
   const styles = useStylesSheet();
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const box = {
     width: size, height: size, borderRadius: size / 2,
     ...(ring ? { borderWidth: 2, borderColor: t.bg } : null),
   };
 
-  if (url) {
-    return <Image source={{ uri: url }} style={[{ overflow: "hidden" as const }, box]} />;
+  if (url && url !== failedUrl) {
+    return <Image source={{ uri: url }} resizeMode="cover" onError={() => setFailedUrl(url)} style={[{ overflow: "hidden" as const }, box]} />;
   }
 
   return (

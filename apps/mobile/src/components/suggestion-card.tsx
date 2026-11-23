@@ -1,17 +1,19 @@
-import { memo, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Platform, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
-import type { ChooseSuggestion, Suggestion, SuggestionCardMeta, SuggestionReaction } from "@wibez/core";
+import type { ChooseSuggestion, Suggestion, SuggestionCardMeta, SuggestionRanking, SuggestionReaction } from "@wibez/core";
+import { BOOKING_COPY, rankedOrder } from "@/lib/booking-review";
 import { api } from "@/lib/session";
 import { useSuggestionCard } from "@/lib/use-suggestion-set";
 import {
   SUGGESTION_COPY, chosenOption, copyFor, isRunning, optionView, permissionsFor, visibleOptions,
   type ReactionEntry,
 } from "@/lib/plan-suggestions";
+import { PlanOptionPreview } from "./plan-option-preview";
 import { ChooseSheet } from "./suggestion-choose-sheet";
 import { webKeys, useStacked } from "./plan-composer-common";
-import { ByW, Inline, OptionBody } from "./suggestion-parts";
+import { ByW, Inline, OptionBody, UncheckedTerms } from "./suggestion-parts";
 import { Touchable } from "./ui";
 import { makeStyles, radius, space, type, useTheme } from "./theme";
 
@@ -71,7 +73,18 @@ export const SuggestionCard = memo(function SuggestionCard({ meta, readOnlyReaso
   const { t } = useTheme();
   const card = useSuggestionCard(meta.set_id, meta.version);
   const [choosing, setChoosing] = useState<Suggestion | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const [ranking, setRanking] = useState<SuggestionRanking | null>(null);
   const { set } = card;
+  const reactionKey = set ? JSON.stringify(card.reactions.entries) : "";
+
+  // The engine's order: re-ranked when reactions change. Only the order and a count come back.
+  useEffect(() => {
+    if (!set?.shared_at) return;
+    let live = true;
+    api.suggestions.getRanking(set.id).then((r) => { if (live) setRanking(r); }).catch(() => { if (live) setRanking(null); });
+    return () => { live = false; };
+  }, [set?.id, set?.current_version, set?.shared_at, reactionKey]);
 
   if (!set) {
     return (
@@ -91,7 +104,8 @@ export const SuggestionCard = memo(function SuggestionCard({ meta, readOnlyReaso
   }
 
   const can = permissionsFor(set);
-  const options = visibleOptions(set);
+  const options = rankedOrder(visibleOptions(set), ranking);
+  const ranked = !!ranking && ranking.mode !== "too_few_members" && ranking.mode !== "insufficient_options";
   const chosen = chosenOption(set);
   const archived = !!readOnlyReason;
   const reactDisabled = !can.canReact || archived;
@@ -107,7 +121,7 @@ export const SuggestionCard = memo(function SuggestionCard({ meta, readOnlyReaso
   return (
     <View style={s.card}>
       <ByW />
-      <Text accessibilityRole="header" style={s.headline}>{copyFor.optionCount(options.length)}</Text>
+      <Text accessibilityRole="header" style={s.headline}>{`Compare ${Math.min(3, options.length)} plans`}</Text>
 
       {chosen && (
         <View accessible style={s.chosenBanner}>
@@ -118,7 +132,7 @@ export const SuggestionCard = memo(function SuggestionCard({ meta, readOnlyReaso
       {isRunning(set) && <Inline tone="info">{SUGGESTION_COPY.refiningCard}</Inline>}
       {archived && <Text style={s.muted}>{readOnlyReason}</Text>}
 
-      {options.map((option, i) => {
+      {(showAll ? options : options.slice(0, 3)).map((option, i) => {
         const view = optionView(option, now);
         const isChosen = chosen?.id === option.id;
         const entry = card.reactions.entries[option.id] ?? NONE;
@@ -130,7 +144,18 @@ export const SuggestionCard = memo(function SuggestionCard({ meta, readOnlyReaso
                 <Text style={s.becamePillText}>{SUGGESTION_COPY.becamePlan}</Text>
               </View>
             )}
-            <OptionBody view={view} variant="compact" budgetTag={SUGGESTION_COPY.overBudget} />
+            {ranked && ranking!.top === option.id && !chosen && (
+              <View style={s.bestPill} accessible accessibilityLabel={`${BOOKING_COPY.bestFit}. ${ranking!.top_attend_count !== null ? BOOKING_COPY.fitsCount(ranking!.top_attend_count, ranking!.member_count) : ""}`}>
+                <Ionicons name="star" size={13} color={t.green} />
+                <Text style={s.bestPillText}>
+                  {ranking!.top_attend_count !== null ? `${BOOKING_COPY.bestFit} · ${BOOKING_COPY.fitsCount(ranking!.top_attend_count, ranking!.member_count)}` : BOOKING_COPY.bestFit}
+                </Text>
+              </View>
+            )}
+            <PlanOptionPreview option={option} index={i} detailContent={<>
+              <OptionBody view={view} variant="full" showHeading={false} budgetTag={SUGGESTION_COPY.overBudget} />
+              <UncheckedTerms />
+            </>} />
             <Reactions title={view.title} entry={entry} disabled={reactDisabled}
               onReact={(kind) => void card.react(option.id, kind)} />
             {can.canChoose && !archived && (
@@ -143,7 +168,10 @@ export const SuggestionCard = memo(function SuggestionCard({ meta, readOnlyReaso
         );
       })}
 
+      {options.length > 3 && <Touchable accessibilityLabel={showAll ? "Show top three plans" : `Show all ${options.length} plans`} onPress={() => setShowAll(v => !v)} style={s.secondary}><Text style={s.secondaryLabel}>{showAll ? "Show top three" : `See all ${options.length} plans`}</Text></Touchable>}
+      <Text style={s.muted}>Covers are AI illustrations, not venue photos.</Text>
       {card.reactError && <Inline>{card.reactError}</Inline>}
+      {ranked && <Text style={s.muted}>{BOOKING_COPY.rankedBy}</Text>}
 
       <View style={s.footer}>
         {set.is_creator && !archived && !chosen && (
@@ -160,7 +188,8 @@ export const SuggestionCard = memo(function SuggestionCard({ meta, readOnlyReaso
         )}
       </View>
 
-      {choosing && <ChooseSheet set={set} option={choosing} onClose={() => setChoosing(null)} onChoose={choose} />}
+      {choosing && <ChooseSheet set={set} option={choosing} onClose={() => setChoosing(null)} onChoose={choose}
+        onRequestSent={(requestId) => { setChoosing(null); void card.refresh(); onChosen(requestId); }} />}
     </View>
   );
 });
@@ -168,7 +197,7 @@ export const SuggestionCard = memo(function SuggestionCard({ meta, readOnlyReaso
 const useStyles = makeStyles((t) => ({
   card: {
     width: "100%", maxWidth: 560, alignSelf: "center", marginVertical: space.md, padding: space.lg, gap: space.md,
-    borderRadius: radius.lg, borderWidth: 1.5, borderColor: t.blue, backgroundColor: t.surface,
+    borderRadius: 16, backgroundColor: t.surface,
   },
   headline: { ...type.heading, color: t.text },
   muted: { ...type.small, color: t.muted },
@@ -176,6 +205,8 @@ const useStyles = makeStyles((t) => ({
   chosenText: { ...type.smallMed, color: t.text, flex: 1 },
   becamePill: { flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", backgroundColor: t.violetSoft, borderRadius: radius.pill, paddingHorizontal: 9, paddingVertical: 4 },
   becamePillText: { ...type.micro, color: t.violet },
+  bestPill: { flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", backgroundColor: t.greenSoft, borderRadius: radius.pill, paddingHorizontal: 9, paddingVertical: 4 },
+  bestPillText: { ...type.micro, color: t.green },
   option: { gap: space.sm },
   optionDivider: { borderTopWidth: 1, borderTopColor: t.border, paddingTop: space.md },
   reactions: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },

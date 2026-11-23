@@ -23,8 +23,9 @@ import {
  * Factor weights: equal, with the member's "matters most" factor doubled
  * before renormalising. Default 0.25 each; with a priority, 0.4 / 0.2 / 0.2 / 0.2.
  */
-export function factorWeights(priority: SoftFactor | null): Record<SoftFactor, number> {
-  const raw = SOFT_FACTORS.map((f) => (f === priority ? 2 : 1));
+export function factorWeights(priority: SoftFactor | readonly SoftFactor[] | null): Record<SoftFactor, number> {
+  const picked = priority === null ? [] : typeof priority === "string" ? [priority] : priority;
+  const raw = SOFT_FACTORS.map((f) => (picked.includes(f) ? 2 : 1));
   const total = raw.reduce((a, b) => a + b, 0);
   const out = {} as Record<SoftFactor, number>;
   SOFT_FACTORS.forEach((f, i) => {
@@ -96,27 +97,35 @@ export function memberCell(
   input: CellInput,
   params: PlanningParams = PLANNING_PARAMS,
 ): CellResult {
+  const priceKnown = input.priceKnown !== false;
   const gates = {
     halal: !constraints.halalRequired || input.halalOk,
     availability: input.available,
+    // An unverified price proves nothing about the limit, so it does not gate.
     budgetLimit:
+      !priceKnown ||
       constraints.budgetLimitCents === null ||
       input.pricePerHeadCents <= constraints.budgetLimitCents,
   };
   const gate: 0 | 1 = gates.halal && gates.availability && gates.budgetLimit ? 1 : 0;
 
+  const statedBudget = constraints.budgetComfortCents !== null || constraints.budgetLimitCents !== null;
+  const lastTrain = input.endsAfterLastTrain === true && constraints.reliesOnTransit === true;
   const values: Record<SoftFactor, number> = {
-    budget: budgetFit(
-      input.pricePerHeadCents,
-      constraints.budgetComfortCents,
-      constraints.budgetLimitCents,
-      params,
-    ),
-    travel: travelFit(input.travelMin, constraints.travelComfortMin, params),
-    time: timeFit(input.endsLateOnWeekday, constraints.weekdayLateOk, params),
+    budget: priceKnown
+      ? budgetFit(input.pricePerHeadCents, constraints.budgetComfortCents, constraints.budgetLimitCents, params)
+      : statedBudget ? params.unknownPriceBudgetFactor : 1,
+    travel:
+      travelFit(input.travelMin, constraints.travelComfortMin, params) *
+      (lastTrain ? params.lastTrainTravelFactor : 1),
+    time:
+      timeFit(input.endsLateOnWeekday, constraints.weekdayLateOk, params) *
+      (input.hoursKnown === false ? params.unknownHoursFactor : 1),
     workload: input.workload,
   };
-  const weights = factorWeights(constraints.priorityFactor);
+  const weights = factorWeights(
+    constraints.priorityFactors && constraints.priorityFactors.length > 0 ? constraints.priorityFactors : constraints.priorityFactor,
+  );
 
   const factors = {} as Record<SoftFactor, FactorTrace>;
   let product = 1;

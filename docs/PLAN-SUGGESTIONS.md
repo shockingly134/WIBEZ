@@ -161,3 +161,15 @@ Shared sets in the group, newest first, at most 20. Each entry is the set withou
 
 - **AI off** (`host_enabled = false`): start, refine and share are refused with `group_ai_disabled`, and the worker re-checks before calling out. Reading, reacting and choosing still work, because that content is already in the group.
 - **Archived group:** members can still read; every write is refused with `group_archived`.
+
+## Firebase AI Logic venue generation
+
+Set `PLAN_SUGGESTIONS_PROVIDER=firebase` to use the existing browser Firebase AI Logic setup instead of Nebius for venue suggestions. Tavily remains server-side. The worker searches and stores a temporary creator-only prompt/evidence handoff on the active host run. The review screen claims the prompt, calls cloud Gemini through Firebase AI Logic and App Check, and submits raw output. The server validates it against its original search evidence before any option is published. The handoff is removed on completion, failure or requester deletion. Exclusive expiring claims prevent concurrent tabs from generating the same version at once; submission failures reuse the in-memory output instead of calling Gemini again.
+
+`FIREBASE_SUGGESTION_MODEL` selects the model (default `gemini-3.5-flash-lite`). No Nebius key is needed for this venue path. The browser must stay open while generation runs. Native builds without Firebase AI Logic support report a failed generation; they do not publish fabricated options. Existing assistant chat still uses its separately configured provider.
+
+In the composer, choosing booking opens W's search controls, and the main final-step action is **Find options with W**. New group owners can explicitly enable W there after reading the provider disclosure. Group AI stays off until they choose to enable it. Members see instructions to ask their group owner/admin. **Share my own plan without W** retains the manual path. Provider/setup failures remain visible instead of making the entry disappear.
+
+## Check providers independently
+
+Open `/dev/hybrid-check` in the main app during local development. **Test cloud Gemini (no device fallback)** calls Firebase with `only_in_cloud` and reports success only if Firebase reports `in_cloud` with a valid response. It makes one model call and never retries on the device. The result includes the model tested. **Test Tavily search** calls `/dev/provider-checks/tavily` through the signed-in API client, sends a fixed public query, and displays result titles, URLs, count and elapsed time. Provider keys stay on the server. The endpoint is unavailable in production and when development auth is off; each account may run it once per ten seconds. Passing these independent diagnostics does not prove the complete booking flow.

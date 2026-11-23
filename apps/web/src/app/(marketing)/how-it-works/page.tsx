@@ -102,9 +102,6 @@ export default function HowItWorksPage() {
         {/* 01 problem */}
         <section id="problem" className="wz-section" aria-labelledby="problem-title" style={{ scrollMarginTop: 8 }}>
           <div className="wz-wrap">
-            <p className="wz-label wz-mono">
-              <b>01</b> / The problem
-            </p>
             <div className="wz-grid wz-split">
               <div className="wz-split-a">
                 <h2 className="wz-h2" id="problem-title">
@@ -149,9 +146,6 @@ export default function HowItWorksPage() {
         {/* 02 idea */}
         <section id="idea" className="wz-section" aria-labelledby="idea-title" style={{ scrollMarginTop: 8 }}>
           <div className="wz-wrap">
-            <p className="wz-label wz-mono">
-              <b>02</b> / The idea
-            </p>
             <div className="wz-grid wz-how-head">
               <div className="wz-a">
                 <span className="wz-tag wz-mono" style={{ marginBottom: 20 }}>
@@ -217,9 +211,6 @@ export default function HowItWorksPage() {
         {/* 03 solver */}
         <section id="solver" className="wz-section" aria-labelledby="solver-title" style={{ scrollMarginTop: 8 }}>
           <div className="wz-wrap">
-            <p className="wz-label wz-mono">
-              <b>03</b> / How the solver decides
-            </p>
             <div className="wz-grid wz-solver">
               <div className="wz-solver-head">
                 <span className="wz-tag wz-mono" style={{ marginBottom: 20 }}>
@@ -253,9 +244,6 @@ export default function HowItWorksPage() {
         {/* 04 architecture */}
         <section id="architecture" className="wz-section wz-arch" aria-labelledby="arch-title" style={{ scrollMarginTop: 8 }}>
           <div className="wz-wrap">
-            <p className="wz-label wz-mono">
-              <b>04</b> / Why architecture
-            </p>
             <div className="wz-grid wz-how-head">
               <div className="wz-a">
                 <span className="wz-tag wz-tag--design wz-mono" style={{ marginBottom: 20 }}>
@@ -308,9 +296,6 @@ export default function HowItWorksPage() {
         {/* 05 proof */}
         <section id="proof" className="wz-section wz-today" aria-labelledby="proof-title" style={{ scrollMarginTop: 8 }}>
           <div className="wz-wrap">
-            <p className="wz-label wz-mono">
-              <b>05</b> / Tested and designed
-            </p>
             <div className="wz-grid wz-ledger-head">
               <div className="wz-a">
                 <h2 className="wz-h2" id="proof-title">
@@ -397,9 +382,6 @@ export default function HowItWorksPage() {
         {/* 06 will not do */}
         <section id="limits" className="wz-section wz-nots" aria-labelledby="nots-title" style={{ scrollMarginTop: 8 }}>
           <div className="wz-wrap">
-            <p className="wz-label wz-mono">
-              <b>06</b> / What it will not do
-            </p>
             <div className="wz-grid wz-how-head">
               <div className="wz-a">
                 <span className="wz-tag wz-tag--design wz-mono" style={{ marginBottom: 20 }}>

@@ -279,9 +279,9 @@ const useStylesSheet = makeStyles((t) => ({
     backgroundColor: t.surfaceAlt,
     alignItems: "center",
   },
-  tabOn: { backgroundColor: t.brand },
+  tabOn: { backgroundColor: t.violet },
   tabText: { ...type.smallMed, color: t.muted },
-  tabTextOn: { color: t.onBrand },
+  tabTextOn: { color: t.onViolet },
   hint: {
     ...type.micro,
     color: t.dim,
@@ -312,8 +312,8 @@ const useStylesSheet = makeStyles((t) => ({
     borderRadius: 999,
     backgroundColor: t.surfaceAlt,
   },
-  chipOn: { backgroundColor: t.brand },
+  chipOn: { backgroundColor: t.violet },
   chipText: { ...type.smallMed, color: t.muted },
-  chipTextOn: { color: t.onBrand },
+  chipTextOn: { color: t.onViolet },
   inline: { flexDirection: "row", gap: space.md },
 }));

@@ -1,3 +1,64 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@layer base {
+  html { color-scheme: dark; background: #0D0A14; }
+  body { color: #FCF8FF; font-family: Arial, Helvetica, sans-serif; -webkit-font-smoothing: antialiased; }
+  ::selection { background: #C2A2FF; color: #211035; }
+  :focus-visible { outline: 2px solid #C2A2FF; outline-offset: 4px; }
+  input, textarea, select { caret-color: #C2A2FF; accent-color: #C2A2FF; }
+  input::placeholder, textarea::placeholder { color: #B0A1C2; opacity: 1; }
+  a { text-underline-offset: .2em; }
+  button, a, input, textarea, select { -webkit-tap-highlight-color: transparent; }
+  button:disabled { cursor: not-allowed; }
+  * { scrollbar-color: #665575 #181321; scrollbar-width: thin; }
+  h1, h2, h3 { text-wrap: balance; }
+  table { font-variant-numeric: tabular-nums; }
+}
+
+.wz-auth { background: radial-gradient(ellipse at 20% 0%, #251D32, transparent 65%), #0D0A14; }
+.wz-auth > div { padding-block: 16px; }
+.wz-auth-brand { display: inline-flex; align-items: center; gap: 12px; margin-bottom: 36px; font-weight: 800; letter-spacing: .06em; min-height: 48px; }
+.wz-auth-brand img { width: 40px; height: 48px; object-fit: contain; }
+.wz-auth h1 { font-size: 32px; letter-spacing: -.03em; }
+.wz-auth input { border-radius: 12px; }
+.wz-auth form { gap: 16px; }
+.wz-auth-submit { background: #CE3453; color: white; border-radius: 12px; transition: background 160ms; }
+.wz-auth-submit:hover:enabled { background: #B9254B; }
+.wz-auth button[type="button"], .wz-auth button[formnovalidate] { color: #C2A2FF; }
+
+.wz-admin { display: flex; }
+.wz-admin-nav { width: 224px; flex: none; display: flex; flex-direction: column; gap: 8px; padding: 28px 12px; border-right: 1px solid #3A2F4B; background: #181321; }
+.wz-admin-links { display: flex; flex-direction: column; gap: 4px; }
+.wz-admin-links a { display: flex; align-items: center; min-height: 48px; padding: 12px; border-radius: 12px; color: #BBB0C8; }
+.wz-admin-links a:hover { background: #251D32; color: #FCF8FF; }
+.wz-admin-links a[aria-current="page"] { color: #C2A2FF; background: #342248; font-weight: 600; }
+.wz-admin-identity button { min-height: 44px; }
+.wz-admin-main { flex: 1; min-width: 0; overflow-x: auto; }
+.wz-admin-main > div { max-width: 1440px; margin-inline: auto; padding: clamp(20px, 3vw, 48px); }
+.wz-admin-main table { min-width: 760px; }
+.wz-admin-main th, .wz-admin-main td { padding: 14px 16px 14px 0; }
+.wz-admin-main a.text-brand-primary, main:not(.wz-auth) a.text-brand-primary { color: #C2A2FF; }
+.wz-admin-main input, .wz-admin-main select, .wz-admin-main button { min-height: 44px; }
+.wz-image-fallback { display: flex; align-items: center; justify-content: center; background: #342248; color: #E6DDEF; font-size: 14px; }
+.wz-image-fallback.rounded-full { color: #FCF8FF; font-size: 12px; }
+.wz-image-fallback:not(.rounded-full) { min-height: 180px; }
+.wz-community-content { max-width: 1080px; padding-inline: clamp(20px, 4vw, 48px); }
+.wz-community-content > .space-y-4 { display: grid; gap: 24px; align-items: start; }
+.wz-community-content > .space-y-4 > * { margin: 0; min-width: 0; }
+.wz-community-content h1 { font-size: clamp(28px, 3vw, 36px); }
+.wz-community-content article a { display: inline-flex; align-items: center; min-height: 44px; }
+.wz-community-home { display: inline-flex; align-items: center; min-height: 48px; margin-bottom: 24px; font-size: 16px; font-weight: 800; letter-spacing: .06em; color: #C2A2FF; }
+@media (min-width: 760px) {
+  .wz-community-content > .space-y-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 767px) {
+  .wz-admin { flex-direction: column; }
+  .wz-admin-nav { width: 100%; border-right: 0; border-bottom: 1px solid #3A2F4B; padding: 16px; }
+  .wz-admin-links { flex-direction: row; overflow-x: auto; padding: 4px; }
+  .wz-admin-links a { flex: none; }
+  .wz-admin-identity { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .wz-admin-identity p { margin: 0; }
+  .wz-admin-identity form { margin-left: auto; }
+}

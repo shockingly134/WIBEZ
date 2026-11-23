@@ -62,9 +62,6 @@ export default function AboutPage() {
 
         <section className="wz-section" aria-labelledby="for-title">
           <div className="wz-wrap">
-            <p className="wz-label wz-mono">
-              <b>01</b> / What it is for
-            </p>
             <div className="wz-grid wz-split">
               <div className="wz-split-a">
                 <h2 className="wz-h2" id="for-title">
@@ -92,9 +89,6 @@ export default function AboutPage() {
 
         <section className="wz-section wz-whofor" aria-labelledby="who-title">
           <div className="wz-wrap">
-            <p className="wz-label wz-mono">
-              <b>02</b> / Who it is for
-            </p>
             <p className="wz-who-line" id="who-title">
               Existing friend groups in <span className="wz-serif">Singapore.</span>
             </p>
@@ -106,9 +100,6 @@ export default function AboutPage() {
 
         <section className="wz-section" aria-labelledby="principles-title">
           <div className="wz-wrap">
-            <p className="wz-label wz-mono">
-              <b>03</b> / Working principles
-            </p>
             <h2 className="wz-h2 wz-principles-head" id="principles-title">
               Four rules <span className="wz-serif">we hold to.</span>
             </h2>

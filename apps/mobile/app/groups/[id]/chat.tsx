@@ -25,6 +25,8 @@ import { mergePlanCards, type StreamItem } from "@/lib/plan-card";
 import { revealStep } from "@/lib/plan-page";
 import { PlanCard } from "@/components/plan-card";
 import { SuggestionCard } from "@/components/suggestion-card";
+import { BookingReviewCard } from "@/components/booking-review-view";
+import { bookingReviewCardMeta } from "@/lib/booking-review";
 import { suggestionCardMeta } from "@/lib/plan-suggestions";
 import { Avatar, Empty, ErrorNotice, Loading, Screen } from "@/components/ui";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
@@ -705,6 +707,15 @@ export default function ChatScreen() {
             }
             const item = entry.row;
             // W's shared options render as one card, from the message's meta; the card loads its own content.
+            const bookingReview = bookingReviewCardMeta(item.message);
+            if (bookingReview) {
+              return (
+                <>
+                  {item.dayBreak && <DayDivider label={dayLabel(item.message.created_at)} />}
+                  <BookingReviewCard meta={bookingReview} />
+                </>
+              );
+            }
             const suggestions = suggestionCardMeta(item.message);
             if (suggestions) {
               return (
