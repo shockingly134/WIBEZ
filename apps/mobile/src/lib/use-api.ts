@@ -10,7 +10,7 @@ export function useApi<T>(fetcher: () => Promise<T>, deps: unknown[] = []) {
   const [loading, setLoading] = useState(true);
   const [identity, setIdentity] = useState(0);
   const generation = useRef(0);
-  useEffect(() => onSessionChange(() => { generation.current++; setData(null); setIdentity(v => v + 1); }), []);
+  useEffect(() => onSessionChange(() => { generation.current++; setData(null); setError(null); setLoading(true); setIdentity(v => v + 1); }), []);
   const run = useCallback(async () => {
     const current = ++generation.current;
     setLoading(true); setError(null);

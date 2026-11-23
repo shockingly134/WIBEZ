@@ -58,7 +58,7 @@ export default function SuggestionReviewScreen() {
             {poll.error && <Inline>{poll.error}</Inline>}
             <View style={s.gap}>
               {!poll.gone && <Button label={SUGGESTION_COPY.retry} variant="secondary" onPress={poll.restart} />}
-              <Button label={SUGGESTION_COPY.backToPlanning} variant="ghost" onPress={() => router.back()} />
+              <Button label={SUGGESTION_COPY.backToPlanning} variant="ghost" onPress={() => router.dismissTo("/(tabs)/groups")} />
             </View>
           </View>
         </Screen>
@@ -169,9 +169,9 @@ export default function SuggestionReviewScreen() {
             <View style={s.working}>
               <GeneratingMark />
               <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={s.workingTitle}>
-                {SUGGESTION_COPY.generatingTitle}
+                {poll.stage === "generating" ? "Finding the best matches…" : SUGGESTION_COPY.generatingTitle}
               </Text>
-              <Text style={s.workingBody}>{SUGGESTION_COPY.generatingBody}</Text>
+              <Text style={s.workingBody}>{poll.stage === "generating" ? "Sources found. Gemini is comparing places against your plan." : SUGGESTION_COPY.generatingBody}</Text>
               {poll.stop === "timeout" && (
                 <Inline tone="info">{`${SUGGESTION_COPY.stalledTitle}. ${SUGGESTION_COPY.stalledBody}`}</Inline>
               )}
@@ -180,7 +180,7 @@ export default function SuggestionReviewScreen() {
                 {(poll.stop === "timeout" || poll.stop === "errors") && (
                   <Button label={SUGGESTION_COPY.checkAgain} variant="secondary" onPress={poll.restart} />
                 )}
-                <Button label={SUGGESTION_COPY.stopWaiting} variant="ghost" onPress={() => router.back()} />
+                <Button label={SUGGESTION_COPY.stopWaiting} variant="ghost" onPress={() => set ? router.dismissTo(`/groups/${set.group_id}/plan`) : router.dismissTo("/(tabs)/groups")} />
                 {!set.shared_at && <Text style={s.hint}>{SUGGESTION_COPY.stopWaitingNote}</Text>}
               </View>
             </View>
@@ -190,7 +190,7 @@ export default function SuggestionReviewScreen() {
             <Card style={s.failCard}>
               <Text accessibilityRole="header" style={s.failTitle}>{SUGGESTION_COPY.failedTitle}</Text>
               <Text accessibilityRole="alert" style={s.failBody}>{failureText(set)}</Text>
-              <Button label={SUGGESTION_COPY.backToPlanning} variant="secondary" onPress={() => router.back()} />
+              <Button label={SUGGESTION_COPY.backToPlanning} variant="secondary" onPress={() => set ? router.dismissTo(`/groups/${set.group_id}/plan`) : router.dismissTo("/(tabs)/groups")} />
             </Card>
           )}
 
@@ -238,7 +238,7 @@ export default function SuggestionReviewScreen() {
                   onPress={() => void share()} />
               </>
             ) : (
-              <Button label={SUGGESTION_COPY.backToChat} variant="secondary" onPress={() => router.back()} />
+              <Button label={SUGGESTION_COPY.backToChat} variant="secondary" onPress={() => router.dismissTo(`/groups/${set.group_id}/chat`)} />
             )}
           </View>
         )}

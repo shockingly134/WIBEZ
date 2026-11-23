@@ -1,4 +1,5 @@
 import { paymentMethodRoutes, stripeWebhookRoutes } from "./routes/payment-methods";
+import { providerCheckRoutes } from "./routes/provider-checks";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
@@ -23,6 +24,7 @@ import { notificationRoutes } from "./routes/notifications";
 import { walletPlusRoutes } from "./routes/wallet-plus";
 import { waitlistRoutes } from "./routes/waitlist";
 import { planSuggestionRoutes } from "./routes/plan-suggestions";
+import { bookingReviewRoutes } from "./routes/booking-reviews";
 
 export function createApp() {
   const app = new Hono();
@@ -69,6 +71,7 @@ export function createApp() {
   // Public. Must stay above every "/"-mounted router that uses `use("*", requireAuth)`.
   app.route("/", stripeWebhookRoutes);
   app.route("/", waitlistRoutes);
+  app.route("/", providerCheckRoutes);
   app.route("/auth", authRoutes);
   app.route("/groups", groupRoutes);
   app.route("/invites", inviteRoutes);
@@ -85,6 +88,7 @@ export function createApp() {
   app.route("/", expenseRoutes);
   app.route("/", assistantRoutes);
   app.route("/", planSuggestionRoutes);
+  app.route("/", bookingReviewRoutes);
   app.route("/", notificationRoutes);
   app.route("/", walletPlusRoutes);
   app.route("/admin", adminRoutes);

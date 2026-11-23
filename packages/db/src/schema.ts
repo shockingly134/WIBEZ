@@ -299,6 +299,27 @@ export const memberPlanningConstraints = pgTable("member_planning_constraints", 
   membership_fk: foreignKey({ name: "member_planning_constraints_membership_fk", columns: [t.group_id, t.user_id], foreignColumns: [groupMembers.group_id, groupMembers.user_id] }).onDelete("cascade"),
 }));
 
+/**
+ * A member's account-wide planning profile, from the first-run questions. The
+ * default for every group where they set no limits of their own. Sealed: only
+ * the member (through /me/planning-profile) and the ranking engine read it.
+ * Address, food notes beyond halal and free text stay on the device.
+ * CHECK constraints are in the hand-written SQL (0033).
+ */
+export const userPlanningProfiles = pgTable("user_planning_profiles", {
+  user_id:              uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  region:               varchar("region", { length: 12 }).notNull(),
+  home_station:         varchar("home_station", { length: 40 }),
+  travel_modes:         text("travel_modes").array().notNull().default(sql`'{}'::text[]`),
+  budget_comfort_cents: integer("budget_comfort_cents"),
+  budget_limit_cents:   integer("budget_limit_cents"),
+  halal_required:       boolean("halal_required").notNull().default(false),
+  priorities:           text("priorities").array().notNull().default(sql`'{}'::text[]`),
+  weekday_late_ok:      boolean("weekday_late_ok").notNull().default(true),
+  created_at:           timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updated_at:           timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 /** The primary growth mechanic. Short tokens, real expiry. */
 export const groupInvites = pgTable("group_invites", {
   id:         uuid("id").primaryKey().defaultRandom(),

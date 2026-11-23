@@ -156,14 +156,14 @@ export const type = {
  * with the one accent that means "act on this".
  */
 const AVATAR_GRADIENTS: readonly (readonly [string, string])[] = [
-  ["#F2709C", "#C9184A"],
-  ["#7A79F5", "#4B3BCB"],
-  ["#26C08A", "#0E7A57"],
-  ["#F5A623", "#D2691E"],
-  ["#4BAEF0", "#1E6FB8"],
-  ["#FF8A5B", "#D64545"],
-  ["#A97BF0", "#6B33C9"],
-  ["#35C3BE", "#127E86"],
+  ["#79508D", "#533361"],
+  ["#6259B4", "#443B89"],
+  ["#247858", "#16543E"],
+  ["#94601D", "#704611"],
+  ["#356F9C", "#254F77"],
+  ["#9D5139", "#763B29"],
+  ["#7850B1", "#52347F"],
+  ["#257778", "#195456"],
 ];
 
 export function avatarGradient(seed: string): readonly [string, string] {

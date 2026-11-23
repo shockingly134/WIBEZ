@@ -49,9 +49,9 @@ export default function SignInScreen() {
   function sendLink() {
     if (!looksLikeEmail(email)) return setError("Enter a valid email address.");
     void run(async () => {
-      await sendFirebaseEmailLink(email.trim(), purpose);
+      await sendFirebaseEmailLink(email.trim(), purpose, destination);
       setStep("sent");
-      setMessage(`Verification link sent to ${email.trim()}. Complete signup or recovery in your browser, then sign in here.`);
+      setMessage(`Verification link sent to ${email.trim()}. Open the link to finish here in WIBEZ.`);
     });
   }
   function submit() {
@@ -70,9 +70,9 @@ export default function SignInScreen() {
         <Text accessibilityRole="header" style={styles.heading}>{step === "sent" ? "Check your email"
           : step === "email" ? purpose === "registration" ? "Create account" : "Recover password" : label}</Text>
         <Text style={styles.sub}>{step === "login" ? "Welcome back. Sign in with your email and password."
-          : step === "sent" ? `Open the verification link sent to ${email.trim()}. Finish in your browser, then sign in here.`
-          : purpose === "recovery" ? "Verify your email in the browser to reset your password."
-          : "Verify your email in the browser, then choose your name and password."}</Text>
+          : step === "sent" ? `Open the verification link sent to ${email.trim()}. Open it to finish here in WIBEZ.`
+          : purpose === "recovery" ? "Verify your email, then reset your password here."
+          : "Verify your email, then choose your name and password here."}</Text>
         {step === "login" && DEV_AUTH_ENABLED && devUsers.some(u => u.local_admin) && (
           <Card tone="amber">
             <Text style={styles.sub}>Local testing · open the app without an email verification step.</Text>

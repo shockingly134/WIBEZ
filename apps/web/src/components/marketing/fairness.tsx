@@ -14,9 +14,6 @@ export function Fairness() {
   return (
     <section className="wz-section wz-fair" aria-labelledby="fair-title">
       <div className="wz-wrap">
-        <p className="wz-label wz-mono">
-          <b>04</b> / Over time
-        </p>
         <div className="wz-grid">
           <figure
             className="wz-vis wz-reveal"

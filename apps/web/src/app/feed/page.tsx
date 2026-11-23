@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { feedApi, sgTime } from "@/lib/api";
 import type { FeedPost } from "@wibez/core";
+import { CommunityImage } from "@/components/community-image";
+import { ApiClientError } from "@wibez/core";
 
 export const dynamic = "force-dynamic";
 
@@ -16,17 +18,8 @@ export const metadata: Metadata = {
 };
 
 function Avatar({ name, url }: { name: string; url: string | null }) {
-  if (url) {
-    // eslint-disable-next-line @next/next/no-img-element
-    return <img src={url} alt="" className="w-9 h-9 rounded-full object-cover" />;
-  }
   const initials = name.split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
-  return (
-    <div className="w-9 h-9 rounded-full bg-neutral-800 flex items-center justify-center
-                    text-xs font-medium text-neutral-300">
-      {initials}
-    </div>
-  );
+  return <CommunityImage src={url} initials={initials} className="w-9 h-9 shrink-0 rounded-full object-cover text-xs font-medium" />;
 }
 
 function PostCard({ post }: { post: FeedPost }) {
@@ -61,8 +54,7 @@ function PostCard({ post }: { post: FeedPost }) {
       </div>
 
       {post.media.length > 0 && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={post.media[0]!.url} alt=""
+        <CommunityImage src={post.media[0]!.url} alt={`Shared by ${post.author_name}`}
              className="w-full aspect-[4/3] object-cover bg-neutral-900" />
       )}
 
@@ -86,16 +78,19 @@ function PostCard({ post }: { post: FeedPost }) {
 export default async function FeedPage() {
   let posts: FeedPost[] = [];
   let error: string | null = null;
+  let signInRequired = false;
   try {
-    posts = await feedApi().feed({ limit: 30 });
+    posts = await (await feedApi()).feed({ limit: 30 });
   } catch (e) {
+    signInRequired = e instanceof ApiClientError && (e.status === 401 || e.status === 403);
     error = e instanceof Error ? e.message : "Could not load the feed";
   }
 
   return (
-    <main className="min-h-screen bg-neutral-950 text-white">
-      <div className="max-w-lg mx-auto px-4 py-10">
+    <main className="wz-community min-h-screen bg-neutral-950 text-white">
+      <div className="wz-community-content max-w-lg mx-auto px-4 py-10">
         <header className="mb-8">
+          <a href="/" className="wz-community-home">WIBEZ</a>
           <h1 className="text-2xl font-bold tracking-tight">What people are doing</h1>
           <p className="text-neutral-400 text-sm mt-1">
             Recaps from groups that went and did something, and events you can join.
@@ -103,8 +98,11 @@ export default async function FeedPage() {
         </header>
 
         {error && (
-          <p className="text-sm text-red-300 rounded-lg border border-red-900/50
-                        bg-red-950/30 p-4">{error}</p>
+          <div role={signInRequired ? undefined : "alert"} className="rounded-2xl border border-neutral-800 bg-neutral-900 p-6">
+            <h2 className="font-semibold mb-2">{signInRequired ? "Sign in to explore" : "Could not load the feed"}</h2>
+            <p className="text-sm text-neutral-400 leading-relaxed">{signInRequired ? "Sign in to see community events and group recaps." : error}</p>
+            <a href={signInRequired ? "/login" : "/feed"} className="inline-flex items-center min-h-12 mt-4 text-wz-violet underline">{signInRequired ? "Sign in" : "Try again"}</a>
+          </div>
         )}
 
         {!error && posts.length === 0 && (
