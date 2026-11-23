@@ -46,7 +46,9 @@ function useAuthGate(ready: boolean) {
   useEffect(() => {
     if (!ready || !navReady) return;
     const onSignIn = segments[0] === "sign-in";
-    const onEmailVerification = String(segments[0]) === "auth" && String(segments[1]) === "complete";
+    // expo-router's typed segments can be a one-element tuple; read the second one loosely.
+    const path = segments as readonly string[];
+    const onEmailVerification = path[0] === "auth" && path[1] === "complete";
     if (!signedIn && !onSignIn && !onEmailVerification && String(segments[0]) !== "join") {
       // replace, not push: there is nothing behind a screen you were bounced
       // off, and a back gesture should not return to it.
