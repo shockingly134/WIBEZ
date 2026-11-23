@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_AI_CONFIG, DEVICE_CHAR_BUDGET_MAX, DEVICE_CHAR_BUDGET_MIN, parseAiConfig } from "./ai-config";
 import { appCheckDebugToken, appCheckDebugEnabled, devOnlyFlag } from "./dev-flags";
 import { deviceModelStatus, normalizeAvailability } from "./device-model";
@@ -43,9 +43,12 @@ describe("dev-only flags (CLAUDE.md rule 11)", () => {
   });
 
   it("needs a dev build AND the exact flag", () => {
+    // `undefined` falls back to the real env var; blank it so a developer's own .env cannot flip this test.
+    vi.stubEnv("EXPO_PUBLIC_APPCHECK_DEBUG", "");
     expect(appCheckDebugEnabled(true, "true")).toBe(true);
     expect(appCheckDebugEnabled(true, "1")).toBe(false);
     expect(appCheckDebugEnabled(true, undefined)).toBe(false);
+    vi.unstubAllEnvs();
   });
 });
 

@@ -17,8 +17,8 @@ let groupId: string;
 const created: string[] = [];
 
 beforeAll(async () => {
-  process.env.PAYNOW_MOBILE = process.env.PAYNOW_MOBILE ?? "+6591234567";
-  process.env.PAYNOW_NAME = process.env.PAYNOW_NAME ?? "WIBEZ";
+  process.env.PAYNOW_MOBILE = process.env.PAYNOW_MOBILE || "+6591234567";
+  process.env.PAYNOW_NAME = process.env.PAYNOW_NAME || "WIBEZ";
 
   owner = await makeUser(); a = await makeUser(); b = await makeUser();
   admin = await makeUser({ role: "admin" }); stranger = await makeUser();
