@@ -5,6 +5,8 @@ import { StatusBar } from "expo-status-bar";
 import { currentDevUser, currentSessionToken, isSignedIn, loadSession, onSessionChange } from "@/lib/session";
 import { ThemeProvider, useTheme } from "@/components/theme";
 import { listenForNotificationResponses, registerPushNotifications } from "@/lib/push-notifications";
+import { api } from "@/lib/session";
+import { onboardingState, shouldAsk } from "@/lib/onboarding";
 
 /**
  * Root stack. The tab bar lives in `app/(tabs)/_layout.tsx` — keeping Tabs at
@@ -13,13 +15,12 @@ import { listenForNotificationResponses, registerPushNotifications } from "@/lib
 export default function RootLayout() {
   const [ready, setReady] = useState(false);
   useEffect(() => { void loadSession().finally(() => setReady(true)); }, []);
-  if (!ready) return null;
 
   // The provider has to sit above anything that reads a colour, which is every
   // screen — so it wraps the navigator rather than living inside it.
   return (
     <ThemeProvider>
-      <Navigation />
+      <Navigation ready={ready} />
     </ThemeProvider>
   );
 }
@@ -32,7 +33,7 @@ export default function RootLayout() {
  * is open — lands on a screen that renders fine and then fails every request it
  * makes. This watches the identity itself rather than any one entry point.
  */
-function useAuthGate() {
+function useAuthGate(ready: boolean) {
   const segments = useSegments();
   const { returnTo } = useGlobalSearchParams<{ returnTo?: string }>();
   // Navigating before the navigator has mounted is silently dropped, which
@@ -43,29 +44,71 @@ function useAuthGate() {
   const signedIn = useSyncExternalStore(onSessionChange, isSignedIn, isSignedIn);
 
   useEffect(() => {
-    if (!navReady) return;
+    if (!ready || !navReady) return;
     const onSignIn = segments[0] === "sign-in";
-    if (!signedIn && !onSignIn && String(segments[0]) !== "join") {
+    // expo-router's typed segments can be a one-element tuple; read the second one loosely.
+    const path = segments as readonly string[];
+    const onEmailVerification = path[0] === "auth" && path[1] === "complete";
+    if (!signedIn && !onSignIn && !onEmailVerification && String(segments[0]) !== "join") {
       // replace, not push: there is nothing behind a screen you were bounced
       // off, and a back gesture should not return to it.
       router.replace("/sign-in");
     } else if (signedIn && onSignIn) {
       router.replace(typeof returnTo === "string" && /^\/join\/[A-Za-z0-9_-]+$/.test(returnTo) ? returnTo as import("expo-router").Href : "/(tabs)/groups");
     }
-  }, [signedIn, segments, navReady, returnTo]);
+  }, [ready, signedIn, segments, navReady, returnTo]);
 }
 
-function Navigation() {
+/**
+ * The first-run questions, once per account: when someone signed in has no
+ * planning profile and this device has not been told "done" or "later", send
+ * them to /onboarding before the app. Checked once per identity, and never
+ * while they are already on that screen or joining a group from a link.
+ */
+function useOnboardingGate(ready: boolean) {
+  const segments = useSegments();
+  const navReady = useRootNavigationState()?.key;
+  const identity = useSyncExternalStore(onSessionChange, () => currentSessionToken() ?? currentDevUser(), () => null);
+  const [checked, setChecked] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    if (!ready || !navReady || !identity || checked === identity) return;
+    const here = String(segments[0] ?? "");
+    if (here === "onboarding" || here === "join" || here === "sign-in" || here === "auth") return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    void (async () => {
+      try {
+        const me = await api.me();
+        const [profile, local] = await Promise.all([api.getMyPlanningProfile(), onboardingState(me.id)]);
+        if (!active || identity !== (currentSessionToken() ?? currentDevUser())) return;
+        setChecked(identity);
+        if (shouldAsk({ enabled: true, profile, local })) router.replace("/onboarding");
+      } catch (error) {
+        if (!active) return;
+        // A closed launch switch is intentional. Network/migration failures are
+        // retried instead of permanently marking a new account as checked.
+        if ((error as { code?: string }).code === "planning_limits_closed") setChecked(identity);
+        else timer = setTimeout(() => setRetry(n => n + 1), 5000);
+      }
+    })();
+    return () => { active = false; if (timer) clearTimeout(timer); };
+  }, [ready, navReady, identity, checked, segments, retry]);
+}
+
+function Navigation({ ready }: { ready: boolean }) {
   const reduced = useReducedMotion();
   const { t, scheme } = useTheme();
-  useAuthGate();
+  useAuthGate(ready);
+  useOnboardingGate(ready);
   const signedIn = useSyncExternalStore(onSessionChange, isSignedIn, isSignedIn);
   const identity = useSyncExternalStore(onSessionChange, () => currentSessionToken() ?? currentDevUser(), () => null);
   useEffect(() => {
-    if (!signedIn) return;
+    if (!ready || !signedIn) return;
     void registerPushNotifications({ askPermission: false }).catch(() => undefined);
     return listenForNotificationResponses(() => router.push("/settings/notifications"));
-  }, [signedIn, identity]);
+  }, [ready, signedIn, identity]);
 
   return (
     <>
@@ -86,8 +129,10 @@ function Navigation() {
         <Stack.Screen name="stories/new" options={{title:"Add story",presentation:"modal"}} />
         <Stack.Screen name="stories/[id]" options={{title:"Story"}} />
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false }} />
         {/* No header and no back: there is nowhere to go until you are in. */}
         <Stack.Screen name="sign-in" options={{ headerShown: false, gestureEnabled: false }} />
+        <Stack.Screen name="auth/complete" options={{ title: "Verify your email", gestureEnabled: false }} />
         <Stack.Screen name="join/[token]" options={{ title: "Join group" }} />
         <Stack.Screen name="groups/new" options={{ title: "New group", presentation: "modal" }} />
         <Stack.Screen name="groups/[id]/index" options={{ headerShown: false }} />

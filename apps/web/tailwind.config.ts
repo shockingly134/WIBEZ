@@ -8,10 +8,15 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
+        neutral: {
+          50: "#FCF8FF", 100: "#FCF8FF", 200: "#E6DDEF", 300: "#D0C4DF",
+          400: "#BBB0C8", 500: "#B0A1C2", 600: "#A596B8", 700: "#665575",
+          800: "#3A2F4B", 900: "#181321", 950: "#0D0A14",
+        },
         brand: {
-          primary: "#FF4D6D",
-          "primary-dark": "#C9184A",
-          secondary: "#FFB703",
+          primary: "#CE3453",
+          "primary-dark": "#B9254B",
+          secondary: "#FFE28A",
         },
         wz: {
           ink: "#0D0A14",

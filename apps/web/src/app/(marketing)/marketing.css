@@ -34,16 +34,7 @@ html:has(.wz-root) {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Fine grain, so the dark is not a flat fill. */
-.wz-root::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  opacity: 0.07;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.9 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
-}
+
 
 .wz-root > * {
   position: relative;
@@ -247,7 +238,7 @@ html:has(.wz-root) {
   text-transform: uppercase;
   color: var(--muted);
 }
-.wz-btn {
+.wz-header-row > .wz-btn {
   margin-left: auto;
 }
 /* Below 720px the tag lives in the footer instead. */
@@ -313,14 +304,14 @@ html:has(.wz-root) {
 
 /* ---------- hero ---------- */
 .wz-hero {
-  padding-block: clamp(40px, 7vw, 104px) clamp(56px, 8vw, 120px);
+  padding-block: clamp(36px, 5vw, 72px) clamp(56px, 7vw, 104px);
 }
 .wz-hero h1 {
   margin: 0;
   font-weight: 700;
-  font-size: clamp(2.4rem, 8vw, 5.8rem);
+  font-size: clamp(2.4rem, 7vw, 5.1rem);
   line-height: 0.98;
-  letter-spacing: -0.045em;
+  letter-spacing: -0.035em;
   text-wrap: pretty;
 }
 .wz-hero h1 .wz-serif {
@@ -452,8 +443,7 @@ html:has(.wz-root) {
   border: 1px dashed var(--violet);
   border-radius: 14px;
   background:
-    repeating-linear-gradient(135deg, transparent 0 11px, rgba(194, 162, 255, 0.06) 11px 12px),
-    var(--ink);
+    var(--s1);
 }
 .wz-sealed .wz-panel-title {
   color: var(--violet);
@@ -468,7 +458,7 @@ html:has(.wz-root) {
   border-radius: 14px;
   background: var(--s1);
   border: 1px solid var(--line);
-  border-top: 4px solid var(--sun);
+  border-color: var(--sun);
 }
 .wz-public .wz-panel-title {
   color: var(--sun);
@@ -1204,7 +1194,7 @@ html:has(.wz-root) {
   font-weight: 700;
   font-size: clamp(2.4rem, 8vw, 7rem);
   line-height: 0.98;
-  letter-spacing: -0.045em;
+  letter-spacing: -0.035em;
   text-wrap: balance;
 }
 .wz-closing h2 .wz-serif {
@@ -1443,8 +1433,7 @@ html:has(.wz-root) {
 .wz-room--sealed {
   border: 1px dashed var(--violet);
   background:
-    repeating-linear-gradient(135deg, transparent 0 11px, rgba(194, 162, 255, 0.06) 11px 12px),
-    var(--ink);
+    var(--s1);
 }
 .wz-room--sealed h3 {
   color: var(--violet);
@@ -1471,7 +1460,7 @@ html:has(.wz-root) {
 .wz-room--public {
   background: var(--s1);
   border: 1px solid var(--line);
-  border-top: 4px solid var(--sun);
+  border-color: var(--sun);
 }
 .wz-room--public h3 {
   color: var(--sun);
@@ -1620,7 +1609,7 @@ html:has(.wz-root) {
   color: var(--text);
 }
 .wz-wallfig .wz-wallfig-after {
-  border-top: 4px solid var(--violet);
+  border: 1px solid var(--violet);
 }
 .wz-wallfig .wz-wall-label {
   display: block;
@@ -1644,7 +1633,7 @@ html:has(.wz-root) {
   }
   .wz-wallfig .wz-wallfig-after {
     border-top: 0;
-    border-left: 4px solid var(--violet);
+    border: 1px solid var(--violet);
     padding-top: 22px;
   }
 }
@@ -1695,7 +1684,7 @@ html:has(.wz-root) {
   font-weight: 700;
   font-size: clamp(2.2rem, 7vw, 6rem);
   line-height: 1;
-  letter-spacing: -0.045em;
+  letter-spacing: -0.035em;
   text-wrap: balance;
 }
 .wz-who-line .wz-serif {
@@ -1882,4 +1871,25 @@ html:has(.wz-root) {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* Shared finishing details across marketing routes. */
+.wz-root a.wz-btn, .wz-root a.wz-skip { color: var(--ink); }
+.wz-root .wz-btn { justify-content: center; min-height: 48px; }
+.wz-root a:not(.wz-btn) { text-underline-offset: .25em; }
+.wz-root p { overflow-wrap: break-word; }
+.wz-root img { max-width: 100%; object-fit: contain; }
+.wz-root section[id] { scroll-margin-top: 24px; }
+.wz-hero h1 > .wz-bar { background: var(--violet); }
+.wz-hero-actions > :last-child { flex: 1 1 240px; max-width: 46ch; }
+.wz-header { border-bottom: 1px solid var(--line); }
+.wz-header-tag { letter-spacing: .05em; }
+@media (max-width: 719px) {
+  .wz-header-row { gap: 10px 16px; }
+  .wz-header-row > .wz-btn { padding-inline: 16px; font-size: .88rem; }
+  .wz-brand span { font-size: 1.12rem; }
+  .wz-hero h1 { line-height: 1.06; }
+  .wz-hero-copy { font-size: 1.05rem; }
+  .wz-hero .wz-aside { max-width: 400px; }
+  .wz-record { margin-top: 28px; }
 }

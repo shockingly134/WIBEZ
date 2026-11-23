@@ -22,3 +22,5 @@ export {
 } from "./decide";
 export * from "./attribution";
 export { anchorOptions, hasAnchorOption } from "./anchor";
+
+export * from "./from-suggestions";

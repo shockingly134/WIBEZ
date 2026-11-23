@@ -65,9 +65,9 @@ export default function LoginPage() {
   const label = state.step === "login" ? "Sign in" : state.step === "email" ? "Email me a link"
     : state.step === "register" ? "Create account" : "Reset password";
   const secondary = "min-h-12 px-3 py-3 rounded text-sm underline underline-offset-4 focus-visible:outline focus-visible:outline-2 disabled:opacity-50";
-  return <main className="min-h-screen bg-neutral-950 text-neutral-100 flex items-center justify-center px-6 py-12">
+  return <main className="wz-auth min-h-screen bg-neutral-950 text-neutral-100 flex items-center justify-center px-6 py-12">
     <div className="w-full max-w-sm">
-      <p className="text-xs font-semibold text-neutral-400 uppercase tracking-widest mb-8">WIBEZ</p>
+      <a href="/" aria-label="WIBEZ home" className="wz-auth-brand"><img src="/brand/logo-dark.png" alt="" width="40" height="48" />WIBEZ</a>
       <h1 className="text-2xl font-semibold mb-2">{state.step === "sent" ? "Check your email"
         : state.step === "email" ? state.purpose === "recovery" ? "Recover password" : "Create account" : label}</h1>
       <p className="text-sm text-neutral-300 mb-6 leading-relaxed">{state.step === "login" ? "Welcome back. Sign in with email and password."
@@ -92,7 +92,7 @@ export default function LoginPage() {
         {state.error && <p ref={errorRef} tabIndex={-1} role="alert" className="text-sm text-red-300 bg-red-500/10 rounded px-3 py-3 focus:outline focus:outline-2">{state.error}</p>}
         {state.message && <p role="status" className="text-sm text-neutral-300">{state.message}</p>}
         {state.step !== "sent" && <button name="action" value={state.step} disabled={pending}
-          className="min-h-12 bg-neutral-100 text-neutral-900 font-medium rounded px-3 py-3 hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 disabled:opacity-50">
+          className="wz-auth-submit min-h-12 font-medium rounded px-3 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 disabled:opacity-50">
           {pending ? "Please wait…" : label}</button>}
         {state.step === "login" ? <>
           <button name="action" value="signup" formNoValidate className={secondary} disabled={pending}>Create account</button>

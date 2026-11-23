@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { Platform, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { DESCRIPTION_MAX, SUGGESTION_COPY, copyFor } from "@/lib/plan-suggestions";
@@ -16,20 +15,20 @@ import { makeStyles, radius, space, type, useTheme } from "./theme";
  * set. Errors appear inline. The coral action on this screen stays "Share with
  * the group"; W's own action wears the assistant's cyan.
  */
-export function PlanSuggestionsEntry({ state, issue, reg, busy, error, onBudget, onStart }: {
+export function PlanSuggestionsEntry({ state, issue, reg, busy, error, open, onOpenChange, description, onDescription, blocked, onEnable, onBudget, onStart }: {
   state: ComposerState; issue: ComposerIssue | null; reg: Register; busy: boolean; error: string | null;
+  open: boolean; onOpenChange: (open: boolean) => void; description: string; onDescription: (text: string) => void;
+  blocked?: string; onEnable?: () => void;
   onBudget: (b: BudgetChoice) => void; onStart: (description: string) => void;
 }) {
   const s = useStyles();
   const { t, scheme } = useTheme();
-  const [open, setOpen] = useState(false);
-  const [description, setDescription] = useState("");
   const cents = budgetCents(state.budget);
 
   if (!open) {
     return (
       <Touchable accessibilityLabel={SUGGESTION_COPY.entryButton} accessibilityHint={SUGGESTION_COPY.entryLine} expanded={false}
-        haptic="light" onPress={() => setOpen(true)} style={s.entryButton}>
+        haptic="light" onPress={() => onOpenChange(true)} style={s.entryButton}>
         <WMark size={24} />
         <Text style={s.entryLabel}>{SUGGESTION_COPY.entryButton}</Text>
         <Ionicons name="chevron-down" size={18} color={t.blue} />
@@ -48,7 +47,7 @@ export function PlanSuggestionsEntry({ state, issue, reg, busy, error, onBudget,
       <View>
         <Text style={s.label}>{SUGGESTION_COPY.descriptionLabel}</Text>
         <TextInput
-          value={description} onChangeText={setDescription} multiline maxLength={DESCRIPTION_MAX}
+          value={description} onChangeText={onDescription} multiline maxLength={DESCRIPTION_MAX}
           placeholder={SUGGESTION_COPY.descriptionPlaceholder} placeholderTextColor={t.dim}
           accessibilityLabel={SUGGESTION_COPY.descriptionA11y} editable={!busy}
           style={[s.input, s.multiline, Platform.OS === "web" ? ({ outlineColor: t.focus } as object) : null]}
@@ -71,17 +70,19 @@ export function PlanSuggestionsEntry({ state, issue, reg, busy, error, onBudget,
         <Text style={s.disclosureText}>{SUGGESTION_COPY.disclosure}</Text>
       </View>
 
+      {blocked && <Inline>{blocked}</Inline>}
+      {onEnable && <Touchable accessibilityLabel="Enable W for this group" disabled={busy} onPress={onEnable} style={s.entryButton}><Text style={s.entryLabel}>Enable W for this group</Text></Touchable>}
       {error && <Inline>{error}</Inline>}
 
       <View style={s.actions}>
-        <Touchable accessibilityLabel={SUGGESTION_COPY.getOptions} disabled={busy} haptic="medium"
+        <Touchable accessibilityLabel={SUGGESTION_COPY.getOptions} disabled={busy || !!blocked} haptic="medium"
           onPress={() => onStart(description)} style={[s.primary, { backgroundColor: t.blue }]}>
           <Text style={[s.primaryText, { color: scheme === "dark" ? t.bg : t.onBrand }]}>
             {busy ? SUGGESTION_COPY.starting : SUGGESTION_COPY.getOptions}
           </Text>
         </Touchable>
         <Touchable accessibilityLabel={SUGGESTION_COPY.closeEntry} disabled={busy} haptic="none"
-          onPress={() => setOpen(false)} style={s.cancel}>
+          onPress={() => onOpenChange(false)} style={s.cancel}>
           <Text style={s.cancelText}>{SUGGESTION_COPY.closeEntry}</Text>
         </Touchable>
       </View>

@@ -1,0 +1,99 @@
+import { CHAT_BRIEF_RESPONSE_SCHEMA, ChatBriefModelOutputSchema, FIT_VERDICT_RESPONSE_SCHEMA, FitVerdictModelOutputSchema } from "@wibez/core";
+import { describe, expect, it, vi } from "vitest";
+import { DEFAULT_AI_CONFIG } from "./ai-config";
+import type { LedgerEntry } from "./ledger";
+import { MODE, TASK_MODE } from "./router";
+import { runTask, type Generate, type RunDeps, type TaskSpec } from "./run-task";
+
+const brief = { activity_phrase: "karaoke", day_phrases: ["sat"], headcount_phrase: "5 of us", budget_phrase: "$30 each", description: "chill night" };
+const verdict = { verdict: "clash", reason: "Seafood only", evidence_quote: "seafood" };
+
+const draftSpec: TaskSpec<unknown> = {
+  task: "draft_from_chat", system: "s", prompt: "Ali: can lah sat ok but i broke",
+  schema: CHAT_BRIEF_RESPONSE_SCHEMA, parse: ChatBriefModelOutputSchema, fieldsSent: ["chat"],
+};
+const fitSpec: TaskSpec<unknown> = {
+  task: "fit_check", system: "s", prompt: "note: no seafood", schema: FIT_VERDICT_RESPONSE_SCHEMA, parse: FitVerdictModelOutputSchema, fieldsSent: ["note"],
+};
+const composeSpec: TaskSpec<unknown> = { ...draftSpec, task: "compose_options", fieldsSent: ["activity", "dates"] };
+
+function deps(generate: Generate, over: Partial<RunDeps> = {}) {
+  const ledger: LedgerEntry[] = [];
+  return { ledger, deps: { generate, config: DEFAULT_AI_CONFIG, online: true, device: "available" as const, record: (e: LedgerEntry) => ledger.push(e), ...over } };
+}
+
+describe("runTask", () => {
+  it("runs Draft from chat on the device and records nothing sent", async () => {
+    const gen = vi.fn<Generate>(async () => ({ text: JSON.stringify(brief), source: "on_device" }));
+    const { deps: d, ledger } = deps(gen);
+    const r = await runTask(draftSpec, d);
+    expect(r).toMatchObject({ status: "ok", source: "on_device", value: brief });
+    expect(gen).toHaveBeenCalledWith(expect.objectContaining({ mode: MODE.ONLY_ON_DEVICE }));
+    expect(ledger[0]).toMatchObject({ source: "on_device", fieldsSent: [], charsSent: 0 });
+  });
+
+  it("never calls any model for a private task when the device has no model", async () => {
+    const gen = vi.fn<Generate>();
+    const { deps: d, ledger } = deps(gen, { device: "unavailable" });
+    const r = await runTask(fitSpec, d);
+    expect(r).toMatchObject({ status: "fallback", route: { kind: "manual" } });
+    expect(gen).not.toHaveBeenCalled();
+    expect(ledger[0]).toMatchObject({ source: null, charsSent: 0 });
+  });
+
+  it("discards a private answer that reports it ran in the cloud", async () => {
+    const gen = vi.fn<Generate>(async () => ({ text: JSON.stringify(verdict), source: "in_cloud" }));
+    const { deps: d } = deps(gen);
+    expect(await runTask(fitSpec, d)).toMatchObject({ status: "fallback", error: "boundary" });
+  });
+
+  it("retries a malformed device answer once on the device, then goes manual", async () => {
+    const gen = vi.fn<Generate>(async () => ({ text: "{not json", source: "on_device" }));
+    const { deps: d } = deps(gen);
+    expect(await runTask(fitSpec, d)).toMatchObject({ status: "fallback", route: { kind: "manual" } });
+    expect(gen).toHaveBeenCalledTimes(2);
+    expect(gen.mock.calls.every(([c]) => c.mode === MODE.ONLY_ON_DEVICE)).toBe(true);
+  });
+
+  it("gives a public task one cloud try after two bad answers", async () => {
+    const gen = vi.fn<Generate>()
+      .mockResolvedValueOnce({ text: "{}", source: "on_device" })
+      .mockResolvedValueOnce({ text: "{}", source: "on_device" })
+      .mockResolvedValueOnce({ text: JSON.stringify(brief), source: "in_cloud" });
+    const { deps: d, ledger } = deps(gen);
+    const r = await runTask(composeSpec, d);
+    expect(r).toMatchObject({ status: "ok", source: "in_cloud" });
+    expect(gen.mock.calls[2]![0].mode).toBe(MODE.ONLY_IN_CLOUD);
+    expect(ledger.at(-1)).toMatchObject({ fieldsSent: ["activity", "dates"], charsSent: composeSpec.prompt.length });
+  });
+
+  it("turns a model error into the manual path", async () => {
+    const gen = vi.fn<Generate>(async () => { throw new Error("403 App Check"); });
+    const { deps: d } = deps(gen);
+    expect(await runTask(composeSpec, d)).toMatchObject({ status: "fallback", error: "model_error" });
+  });
+
+  it("pre-check moves a mis-routed private task back to the device and reports it", async () => {
+    const saved = TASK_MODE.draft_from_chat;
+    TASK_MODE.draft_from_chat = { mode: MODE.PREFER_IN_CLOUD, reason: "simulated bad edit" };
+    try {
+      const gen = vi.fn<Generate>(async () => ({ text: JSON.stringify(brief), source: "on_device" }));
+      const onCorrection = vi.fn();
+      const { deps: d } = deps(gen, { onCorrection });
+      expect(await runTask(draftSpec, d)).toMatchObject({ status: "ok", source: "on_device" });
+      expect(gen.mock.calls.every(([c]) => c.mode === MODE.ONLY_ON_DEVICE)).toBe(true);
+      expect(onCorrection).toHaveBeenCalledWith({ task: "draft_from_chat", requested: MODE.PREFER_IN_CLOUD, used: MODE.ONLY_ON_DEVICE });
+    } finally {
+      TASK_MODE.draft_from_chat = saved;
+    }
+  });
+
+  it("pre-check makes no call at all while the device model is still downloading", async () => {
+    const gen = vi.fn<Generate>();
+    const { deps: d, ledger } = deps(gen, { device: "downloading" });
+    expect(await runTask(draftSpec, d)).toMatchObject({ status: "fallback", error: "not_ready" });
+    expect(gen).not.toHaveBeenCalled();
+    expect(ledger[0]).toMatchObject({ source: null, charsSent: 0 });
+  });
+});
+

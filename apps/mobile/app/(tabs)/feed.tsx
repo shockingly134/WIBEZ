@@ -311,7 +311,7 @@ export default function ExploreScreen() {
             <Ionicons
               name="calendar-outline"
               size={23}
-              color={!day ? t.onBrand : t.text}
+              color={!day ? t.onViolet : t.text}
             />
           </Touchable>
           {days.map((date) => {
@@ -512,7 +512,7 @@ type Event = Awaited<ReturnType<typeof api.feed>>[number];
 function EventCard({ event, past }: { event: Event; past: boolean }) {
   const s = useStyles();
   const { t } = useTheme();
-  const [imageFailed, setImageFailed] = useState(false);
+  const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
   const photo = event.media[0]?.url;
   const joined = event.viewer_joined || event.viewer_host;
   return (
@@ -523,16 +523,16 @@ function EventCard({ event, past }: { event: Event; past: boolean }) {
     >
       <View style={s.event}>
         <View style={s.eventArt}>
-          {photo && !imageFailed ? (
+          {photo && photo !== failedPhoto ? (
             <Image
               source={{ uri: photo }}
               resizeMode="cover"
-              onError={() => setImageFailed(true)}
+              onError={() => setFailedPhoto(photo)}
               style={s.eventPhoto}
             />
           ) : (
             <LinearGradient
-              colors={[t.violet, t.warmDeep]}
+              colors={["#51318A", "#251637"]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={s.eventPhoto}
@@ -543,8 +543,8 @@ function EventCard({ event, past }: { event: Event; past: boolean }) {
                     activityIcons[(event.activity_type ?? "").toLowerCase()] ??
                     "people-outline"
                   }
-                  size={94}
-                  color="rgba(255,255,255,0.55)"
+                  size={76}
+                  color="rgba(241,231,255,0.6)"
                 />
               </View>
             </LinearGradient>
@@ -675,10 +675,10 @@ const useStyles = makeStyles((t) => ({
     gap: 6,
     backgroundColor: t.surface,
   },
-  dayActive: { backgroundColor: t.brandDeep },
+  dayActive: { backgroundColor: t.violet },
   dayName: { ...type.small, color: t.muted },
   dayNumber: { ...type.title, fontSize: 21, color: t.text },
-  onActive: { color: t.onBrand },
+  onActive: { color: t.onViolet },
   category: {
     minHeight: 46,
     borderRadius: 24,
@@ -690,14 +690,14 @@ const useStyles = makeStyles((t) => ({
   categoryText: { ...type.smallMed, color: t.muted },
   event: {
     backgroundColor: t.surface,
-    borderRadius: 28,
+    borderRadius: 16,
     padding: 0,
     overflow: "hidden",
   },
   eventArt: {
-    minHeight: 304,
+    minHeight: 264,
     justifyContent: "space-between",
-    borderRadius: 28,
+    borderRadius: 16,
     overflow: "hidden",
     backgroundColor: t.violetSoft,
   },
@@ -705,11 +705,11 @@ const useStyles = makeStyles((t) => ({
   eventOverlay: { position: "absolute", width: "100%", height: "100%" },
   artCircle: {
     position: "absolute",
-    right: -20,
-    top: 12,
-    width: 235,
-    height: 235,
-    borderRadius: 120,
+    right: 12,
+    top: 20,
+    width: 132,
+    height: 132,
+    borderRadius: 66,
     alignItems: "center",
     justifyContent: "center",
     transform: [{ rotate: "-18deg" }],
@@ -738,8 +738,8 @@ const useStyles = makeStyles((t) => ({
   },
   eventTitle: {
     ...type.title,
-    fontSize: 27,
-    lineHeight: 32,
+    fontSize: 23,
+    lineHeight: 29,
     letterSpacing: -0.6,
     color: "#fff",
   },
@@ -748,7 +748,7 @@ const useStyles = makeStyles((t) => ({
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 8,
-    paddingHorizontal: 10,
+    paddingHorizontal: 16,
     paddingVertical: 12,
     alignItems: "center",
   },

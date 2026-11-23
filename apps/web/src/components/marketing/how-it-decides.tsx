@@ -55,9 +55,6 @@ export function HowItDecides() {
   return (
     <section id="how" className="wz-section" aria-labelledby="how-title" style={{ scrollMarginTop: 8 }}>
       <div className="wz-wrap">
-        <p className="wz-label wz-mono">
-          <b>02</b> / How it decides
-        </p>
         <div className="wz-grid wz-how-head">
           <div className="wz-a">
             <span className="wz-tag wz-mono" style={{ marginBottom: 20 }}>

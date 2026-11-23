@@ -1,5 +1,5 @@
 import {
-  DEFAULT_PLANNING_CONSTRAINT_VALUES,
+  DEFAULT_PLANNING_CONSTRAINT_VALUES, profileToConstraintValues,
   type MemberPlanningConstraints, type PlanningConstraintsValues,
 } from "@wibez/core";
 import { sql } from "../db";
@@ -34,7 +34,13 @@ export async function readOwnPlanningConstraints(groupId: string, userId: string
     SELECT ${COLUMNS} FROM member_planning_constraints
     WHERE group_id = ${groupId}::uuid AND user_id = ${userId}::uuid`;
   if (row) return present(row);
-  return { group_id: groupId, exists: false, ...DEFAULT_PLANNING_CONSTRAINT_VALUES, created_at: null, updated_at: null };
+  // No limits set for this group: the member's own first-run profile stands in, then the defaults.
+  const [profile] = await sql`SELECT home_station, travel_modes, budget_comfort_cents, budget_limit_cents, halal_required,
+    priorities, weekday_late_ok FROM user_planning_profiles WHERE user_id = ${userId}::uuid`;
+  const values = profile
+    ? profileToConstraintValues(profile as unknown as Parameters<typeof profileToConstraintValues>[0])
+    : DEFAULT_PLANNING_CONSTRAINT_VALUES;
+  return { group_id: groupId, exists: false, ...values, created_at: null, updated_at: null };
 }
 
 export async function upsertOwnPlanningConstraints(

@@ -176,7 +176,9 @@ describe("nobody else can obtain them", () => {
   it("only the /me routes, the owner's export and account deletion touch the table", () => {
     // A new response that joins this table is a leak until proven otherwise.
     const root = resolve(__dirname, "..");
-    const allowed = new Set(["services/planning-constraints.ts", "routes/profile.ts", "services/account-privacy.ts"]);
+    // suggestion-ranking.ts feeds the engine; its response carries only the order and one count,
+    // proven by "puts the option everyone can afford first and never returns anyone's limits" in booking-review.test.ts.
+    const allowed = new Set(["services/planning-constraints.ts", "routes/profile.ts", "services/account-privacy.ts", "services/suggestion-ranking.ts"]);
     const offenders: string[] = [];
     for (const dir of ["routes", "services"]) {
       for (const file of readdirSync(resolve(root, dir))) {

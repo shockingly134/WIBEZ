@@ -20,7 +20,8 @@ import { NeedsYou } from "@/components/needs-you";
 import { CreateSheet, focusBack, type Anchor } from "@/components/create-sheet";
 
 /** What a member sees. Nothing here exposes the queue's internals. */
-function statusTone(status: string): "brand" | "good" | "warn" | "neutral" {
+function statusTone(status: string): "brand" | "good" | "warn" | "bad" | "neutral" {
+  if (status === "held" || status === "declined" || status === "cancelled") return "bad";
   if (status === "booked" || status === "accepted") return "good";
   if (status === "quoted" || status === "info_needed") return "warn";
   if (status === "queued" || status === "under_review") return "brand";
@@ -108,7 +109,7 @@ function GroupRow({ group, index }: { group: GroupSummary; index: number }) {
     : `${group.member_count} ${group.member_count === 1 ? "member" : "members"}`;
 
   const toneColour = (tone: ReturnType<typeof statusTone>) =>
-    tone === "good" ? t.green : tone === "warn" ? t.amber : tone === "brand" ? t.brand : t.dim;
+    tone === "good" ? t.green : tone === "warn" ? t.amber : tone === "bad" ? t.red : tone === "brand" ? t.blue : t.dim;
 
   return (
     <FadeIn delay={Math.min(index, 6) * 40}>
@@ -160,7 +161,7 @@ function GroupRow({ group, index }: { group: GroupSummary; index: number }) {
         <View style={[styles.liveDot, { backgroundColor: toneColour(statusTone(live.status)) }]} />
         <View style={{ flex: 1, gap: 3 }}>
           <Text style={styles.liveTitle} numberOfLines={1}>{live.title}</Text>
-          <Text style={styles.liveStatus}>{REQUEST_STATUS_COPY[live.status] ?? live.status}</Text>
+          <Text style={[styles.liveStatus, { color: toneColour(statusTone(live.status)) }]}>{REQUEST_STATUS_COPY[live.status] ?? live.status}</Text>
         </View>
         <PlanChevron expanded={expanded} />
       </Touchable>}
@@ -327,7 +328,7 @@ export default function GroupsScreen() {
         {all.filter(g => !g.archived_at && g.live_request).slice(0, 5).map(g => <Touchable surfaceFeedback key={g.id} onPress={() => router.push(`/requests/${g.live_request!.id}`)} style={styles.asidePlan}>
           <Text style={styles.groupName}>{g.live_request!.title}</Text>
           <Text style={styles.asideBody}>{g.name}</Text>
-          <Text style={{ ...type.smallMed, color: t.violet }}>{REQUEST_STATUS_COPY[g.live_request!.status] ?? g.live_request!.status}</Text>
+          <Text style={{ ...type.smallMed, color: statusTone(g.live_request!.status) === "good" ? t.green : statusTone(g.live_request!.status) === "warn" ? t.amber : statusTone(g.live_request!.status) === "bad" ? t.red : t.muted }}>{REQUEST_STATUS_COPY[g.live_request!.status] ?? g.live_request!.status}</Text>
         </Touchable>)}
         {!counts.plans && <Text style={styles.asideBody}>Group plans appear here when you start one.</Text>}
         <Button label="Explore events" variant="secondary" onPress={() => router.push("/feed")} />
@@ -392,11 +393,11 @@ const useStylesSheet = makeStyles((t) => ({
     minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5,
     backgroundColor: t.surfaceAlt, alignItems: "center", justifyContent: "center",
   },
-  filterCountOn: { backgroundColor: t.brand },
+  filterCountOn: { backgroundColor: t.surface },
   // On the inactive pill the badge is surfaceAlt, so white text vanishes into
   // it on the light palette. The text follows the badge, not the brand.
   filterCountText: { ...type.micro, color: t.muted, letterSpacing: 0, fontSize: 10 },
-  filterCountTextOn: { color: t.onBrand },
+  filterCountTextOn: { color: t.violet },
 
   row: { flexDirection: "row", alignItems: "center", gap: 16, paddingVertical: 18 },
   rowBody: { flex: 1, gap: 4 },

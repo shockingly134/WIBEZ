@@ -1,15 +1,35 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { normaliseMobile, normaliseUen, text, wibezBand } from "@wibez/core";
+import { BUDGET_COMFORT_ABOVE_LIMIT, PlanningProfileInputSchema, normaliseMobile, normaliseUen, text, wibezBand } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
 import { isBlockedBetween } from "../services/blocks";
 import { purgeAccountPrivateData } from "../services/account-privacy";
 import { revokeDeletedCalendarGrant } from "../services/calendar";
+import { deleteOwnPlanningProfile, readOwnPlanningProfile, upsertOwnPlanningProfile } from "../services/planning-profile";
+import { planningLimitsEnabled } from "../env";
 
 export const profileRoutes = new Hono();
 profileRoutes.use("*", requireAuth);
+
+// ── first-run planning profile (sealed: only the member, and the ranking engine) ──
+profileRoutes.use("/me/planning-profile", async (_c, next) => {
+  if (!planningLimitsEnabled()) throw forbidden("planning_limits_closed", "Private planning limits aren't available yet.");
+  await next();
+});
+profileRoutes.get("/me/planning-profile", async (c) => ok(c, await readOwnPlanningProfile(c.get("actor").id)));
+profileRoutes.put("/me/planning-profile", async (c) => {
+  const parsed = PlanningProfileInputSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) {
+    const comfort = parsed.error.issues.find(
+      (i) => i.code === "custom" && (i as { params?: { code?: string } }).params?.code === BUDGET_COMFORT_ABOVE_LIMIT);
+    if (comfort) throw badRequest(BUDGET_COMFORT_ABOVE_LIMIT, comfort.message);
+    throw badRequest("invalid_body", parsed.error.issues.map((i) => i.message).join("; "));
+  }
+  return ok(c, await upsertOwnPlanningProfile(c.get("actor").id, parsed.data));
+});
+profileRoutes.delete("/me/planning-profile", async (c) => ok(c, { deleted: await deleteOwnPlanningProfile(c.get("actor").id) }));
 
 profileRoutes.get("/me/profile", async (c) => {
   const actor = c.get("actor");
@@ -252,6 +272,7 @@ profileRoutes.get("/me/export", async (c) => {
            p.weekday_late_ok, p.priority_factor, p.created_at, p.updated_at
     FROM member_planning_constraints p JOIN groups g ON g.id = p.group_id
     WHERE p.user_id = ${me} ORDER BY g.name`;
+  const planning_profile = await readOwnPlanningProfile(me);
 
   return ok(c, {
     exported_at: new Date().toISOString(),
@@ -259,7 +280,7 @@ profileRoutes.get("/me/export", async (c) => {
     user, profile, wibez_score: wibez ?? null, verifications, sessions,
     personality: personality ?? null, match_pool: match_pool ?? null,
     payout_proxy: payout_proxy ?? null,
-    groups, planning_constraints, invites_created, messages, reactions,
+    groups, planning_constraints, planning_profile, invites_created, messages, reactions,
     plans, votes, nudges, attendance,
     payments, expenses, expense_shares, settlements,
     posts, comments, likes, event_interests,

@@ -7,7 +7,7 @@
  * (CLAUDE.md rule 7), and a run's host_runs row ties the options to the
  * queries and result hashes that back them.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type postgres from "postgres";
 import {
@@ -96,7 +96,7 @@ async function queueVersion(tx: Tx, set: { id: string; group_id: string }, versi
  * or the set is shared. Anything else is the same not-found a stranger gets.
  * Platform admins have no special access.
  */
-async function visibleSet(actor: Actor, id: string) {
+export async function visibleSet(actor: Actor, id: string) {
   if (!z.string().uuid().safeParse(id).success) throw NOT_FOUND();
   const [set] = await sql`SELECT * FROM suggestion_sets WHERE id = ${id}::uuid`;
   if (!set) throw NOT_FOUND();
@@ -105,7 +105,7 @@ async function visibleSet(actor: Actor, id: string) {
   return set;
 }
 
-function requireCreator(set: Record<string, unknown>, actor: Actor) {
+export function requireCreator(set: Record<string, unknown>, actor: Actor) {
   if (set.created_by !== actor.id) throw forbidden("suggestion_creator_only", "Only the person who asked W for these options can do that.");
 }
 
@@ -372,7 +372,7 @@ async function failVersionInTx(tx: Tx, setId: string, version: number, runId: st
     WHERE id = ${setId}::uuid AND generating_version = ${version} RETURNING id`;
   if (!changed.length || !runId) return;
   await tx`UPDATE host_runs SET status = (CASE WHEN status = 'queued' THEN 'cancelled' ELSE 'failed' END)::host_run_status,
-      error_code = ${code}, error_message = ${reason}
+      error_code = ${code}, error_message = ${reason}, result = NULL
     WHERE id = ${runId}::uuid AND status IN ('queued', 'running')`;
   await tx`UPDATE host_actions SET host_state = 'failed', error = ${code}
     WHERE run_id = ${runId}::uuid AND host_state = 'dispatching'`;
@@ -432,7 +432,8 @@ export async function processSuggestionJob(job: DurableJob, deps: SuggestionDeps
     VALUES (${set.group_id}, ${runId}::uuid, 'web_search', ${JSON.stringify({ provider: provider.name, queries, max_results: SEARCH_RESULTS_PER_QUERY })}, 'dispatching') RETURNING id`;
   const found: SourceResult[] = [];
   try {
-    for (const q of queries) found.push(...await provider.search(q, { maxResults: SEARCH_RESULTS_PER_QUERY, timeoutMs: SEARCH_TIMEOUT_MS }));
+    const results = await Promise.all(queries.map(q => provider.search(q, { maxResults: SEARCH_RESULTS_PER_QUERY, timeoutMs: SEARCH_TIMEOUT_MS })));
+    found.push(...results.flat());
   } catch {
     await sql`UPDATE host_actions SET host_state = 'failed', error = 'search_failed' WHERE id = ${searchAudit!.id}`;
     return failVersion(setId, version, runId, "search_failed", SEARCH_FAILED);
@@ -550,17 +551,24 @@ function normaliseBrowserOutput(raw: string): string {
 export async function submitModelOutput(actor: Actor, setId: string, body: unknown) {
   const b = parse(ModelOutputBodySchema, body);
   await withModelHandoff(actor, setId, b.version, async (tx, cur, runId, shown) => {
-    const version = b.version;
-    const gate = gateSuggestions({ raw: normaliseBrowserOutput(b.raw), results: shown, budgetCapCents: cur.budget_cap_cents as number | null });
-    await tx`UPDATE host_actions SET host_state = 'completed', dispatched_at = now(),
-      output = ${JSON.stringify({ response_sha256: sha256(b.raw), source: b.source, model: b.model, client_reported: true,
-        accepted: gate.ok ? gate.suggestions.length : 0, dropped: gate.dropped, ...(gate.ok ? {} : { failure: gate.code }) })}
-      WHERE run_id = ${runId}::uuid AND tool = 'model_call' AND host_state = 'dispatching'`;
-    await tx`UPDATE host_runs SET model = ${`firebase-ai-logic:${b.model}`} WHERE id = ${runId}::uuid`;
-    if (!gate.ok) return failVersionInTx(tx, setId, version, runId, gate.code, gate.reason);
-    await publishVersion(tx, cur, runId, shown, gate);
+    await completeModelOutput(tx, cur, runId, shown, b.raw, normaliseBrowserOutput(b.raw), b.source, b.model);
   });
   return getSuggestionSet(actor, setId);
+}
+
+/** Both browser protocols finish through the same locked evidence gate. */
+async function completeModelOutput(tx: Tx, cur: postgres.Row, runId: string, shown: SourceResult[],
+  raw: string, rawForGate: string, source: "ON_DEVICE" | "IN_CLOUD" | null, model: string) {
+  const setId = cur.id as string;
+  const version = cur.generating_version as number;
+  const gate = gateSuggestions({ raw: rawForGate, results: shown, budgetCapCents: cur.budget_cap_cents as number | null });
+  await tx`UPDATE host_actions SET host_state = 'completed', dispatched_at = now(),
+    output = ${JSON.stringify({ response_sha256: sha256(raw), source: source, model: model, client_reported: true,
+      accepted: gate.ok ? gate.suggestions.length : 0, dropped: gate.dropped, ...(gate.ok ? {} : { failure: gate.code }) })}
+    WHERE run_id = ${runId}::uuid AND tool = 'model_call' AND host_state = 'dispatching'`;
+  await tx`UPDATE host_runs SET model = ${`firebase-ai-logic:${model}`} WHERE id = ${runId}::uuid`;
+  if (!gate.ok) return failVersionInTx(tx, setId, version, runId, gate.code, gate.reason);
+  await publishVersion(tx, cur, runId, shown, gate);
 }
 
 export async function failModel(actor: Actor, id: string, body: unknown) {
@@ -617,7 +625,55 @@ export async function purgeSuggestionPersonalData(tx: Tx, userId: string) {
   await tx`UPDATE host_actions SET input = jsonb_set(input, '{queries}', '"removed on account deletion"'::jsonb)
     WHERE tool = 'web_search' AND input ? 'queries' AND run_id IN (
       SELECT id FROM host_runs WHERE requested_by = ${userId} AND idempotency_key LIKE ${`${RUN_KEY_PREFIX}%`})`;
-  await tx`UPDATE host_runs SET status = 'cancelled', error_code = 'requester_deleted'
+  await tx`UPDATE host_runs SET status = 'cancelled', error_code = 'requester_deleted', result = NULL
     WHERE requested_by = ${userId} AND status IN ('queued', 'running') AND idempotency_key LIKE ${`${RUN_KEY_PREFIX}%`}`;
 }
 
+
+/** Compatibility with the browser screens merged on main. No server inference. */
+export async function claimFirebaseSuggestions(actor: Actor, setId: string) {
+  try {
+    return await withModelHandoff(actor, setId, undefined, async (tx, set, runId, sources) => {
+      const [run] = await tx`SELECT result FROM host_runs WHERE id = ${runId}::uuid`;
+      const prior = run?.result?.firebase as {claimUntil?:number;clientAttempts?:number} | undefined;
+      if ((prior?.claimUntil ?? 0) > Date.now() || (prior?.clientAttempts ?? 0) >= 3) return null;
+      const claim = randomUUID();
+      const model = (process.env.FIREBASE_SUGGESTION_MODEL ?? 'gemini-3.5-flash-lite').slice(0,80);
+      await tx`UPDATE host_runs SET result = ${JSON.stringify({firebase:{claim,claimUntil:Date.now()+120_000,clientAttempts:(prior?.clientAttempts??0)+1,model}})} WHERE id = ${runId}::uuid`;
+      const messages = buildSuggestionPrompt(await briefForSet(tx,set),sources);
+      const input = {system:messages[0]!.content,prompt:messages[1]!.content};
+      // This protocol uses numeric output, so audit the prompt actually served.
+      await tx`UPDATE host_actions SET input = input || ${JSON.stringify({prompt_sha256:sha256(JSON.stringify(input)),prompt_protocol:'numeric'})}::jsonb
+        WHERE run_id = ${runId}::uuid AND tool = 'model_call' AND host_state = 'dispatching'`;
+      return {version:set.generating_version as number,claim,model,...input};
+    });
+  } catch(error) {
+    if(error instanceof HttpError && error.code === 'suggestion_model_not_pending') return null;
+    throw error;
+  }
+}
+
+export async function submitFirebaseSuggestions(actor: Actor, setId: string, body: unknown) {
+  const b = parse(z.object({version:z.number().int().positive(),claim:z.string().uuid(),raw:z.string().max(30_000).optional(),failed:z.boolean().optional()}).strict(),body);
+  if(b.raw === undefined && b.failed !== true) throw badRequest('invalid_body','Invalid model response.');
+  try {
+    await withModelHandoff(actor,setId,b.version,async(tx,set,runId,sources)=>{
+      const [run] = await tx`SELECT result FROM host_runs WHERE id = ${runId}::uuid`;
+      const claim = run?.result?.firebase as {claim?:string;claimUntil?:number;model?:string} | undefined;
+      if(!claim || claim.claim !== b.claim || (claim.claimUntil??0) <= Date.now())
+        throw conflict('suggestion_outdated','This generation attempt expired. Try again.');
+      if(b.failed) {
+        await failVersionInTx(tx,setId,b.version,runId,'firebase_model_failed','Gemini could not complete this search. Check Firebase AI Logic, App Check and model access, then refine to retry.');
+      } else {
+        // The main frontend uses the existing numeric nullable Gemini schema.
+        // It does not report inferenceSource, so do not invent a location label.
+        await completeModelOutput(tx,set,runId,sources,b.raw!,b.raw!,null,claim.model!);
+      }
+    });
+  } catch(error) {
+    if(error instanceof HttpError && error.code === 'suggestion_model_not_pending')
+      throw conflict('suggestion_outdated','This generation attempt expired. Reload the options.');
+    throw error;
+  }
+  return getSuggestionSet(actor,setId);
+}

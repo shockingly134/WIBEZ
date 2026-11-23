@@ -26,6 +26,7 @@ import {
 /* ── Copy ─────────────────────────────────────────────────────────────────── */
 
 export const SUGGESTION_COPY = {
+  directions: "Directions",
   // Who made it
   byW: "Suggested by W, the AI assistant",
   byWShort: "Suggested by W",
@@ -56,7 +57,7 @@ export const SUGGESTION_COPY = {
   generatingRefineTitle: "Refining the options…",
   generatingRefineBody: "The earlier options stay here until the new ones are ready.",
   stopWaiting: "Stop waiting",
-  stopWaitingNote: "Leaving does not cancel the search, and these options will not be listed anywhere else.",
+  stopWaitingNote: "Leaving does not cancel the search. Return from the same plan to check it again.",
   failedTitle: "W could not find options",
   failedFallback: "Something went wrong while searching. Nothing was saved.",
   backToPlanning: "Back to planning",
@@ -180,10 +181,10 @@ export const FEATURE_UNAVAILABLE_CODES = [
 ] as const;
 
 const START_ERROR_COPY: Record<string, string> = {
-  plan_suggestions_disabled: "W cannot look for options right now.",
-  assistant_disabled: "W cannot look for options right now.",
-  assistant_not_configured: "W cannot look for options right now.",
-  search_not_configured: "W cannot look for options right now.",
+  plan_suggestions_disabled: "Option search is switched off for this service. The service owner needs to enable plan suggestions.",
+  assistant_disabled: "W is switched off for this service.",
+  assistant_not_configured: "The AI provider is not connected for option search. Contact the service owner.",
+  search_not_configured: "Web search is not connected. The service owner needs to configure Tavily.",
   group_ai_disabled: "W is turned off for this group in its settings.",
   suggestion_daily_cap: "This group has used today's option searches. Try again tomorrow.",
   assistant_rate_limit: "W is busy. Wait a minute and try again.",
@@ -264,6 +265,14 @@ export function sourceDomain(url: string): string | null {
 /** The link to open: only plain http(s) with a host, never another scheme. */
 export const safeSourceUrl = (url: string): string | null => (sourceDomain(url) ? url.trim() : null);
 
+/** Only explicit demo markers and reserved example domains identify synthetic data. */
+export function isDemoContent(title: string, urls: readonly string[] = []): boolean {
+  return /\(demo\)/i.test(title) || urls.some(url => {
+    const domain = sourceDomain(url);
+    return domain === "example.com" || !!domain?.endsWith(".example.com");
+  });
+}
+
 /** "checked just now", "checked 12m ago", "checked 3h ago", "checked 2d ago", then "checked 4 Nov". */
 export function checkedAgo(iso: string, now: number): string {
   const at = Date.parse(iso);
@@ -294,6 +303,8 @@ export type OptionView = {
   availability: AvailabilityView;
   why: string;
   source: { domain: string | null; url: string | null; title: string | null; checked: string };
+  /** Google Maps transit directions to the venue, from wherever the viewer is. null when there is no venue name. */
+  directionsUrl: string | null;
 };
 
 /**
@@ -316,6 +327,7 @@ export function optionView(s: Suggestion, now: number): OptionView {
     id: s.id,
     title: s.title,
     venueLine: venue ? (area ? `${venue} · ${area}` : venue) : null,
+    directionsUrl: venue ? directionsUrl(venue, area ?? null) : null,
     price: { text: priceText(s.price_min_cents, s.price_max_cents), found },
     // The tag needs a price: the server never flags one without it, and neither do we.
     overBudget: s.over_budget && found,
@@ -663,4 +675,14 @@ export function askedDates(dates: readonly string[]): string {
   return dates
     .map((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) ? sgTime(`${d}T12:00:00+08:00`, { weekday: "short", hour: undefined, minute: undefined }) : "")
     .filter(Boolean).join(", ");
+}
+
+/**
+ * A Google Maps directions link (the public URL scheme: no key, no cost). No
+ * origin is sent, so Maps starts from the viewer's own location and WIBEZ never
+ * learns or shares where anyone lives. Transit, because most of us take the MRT.
+ */
+export function directionsUrl(venueName: string, area: string | null): string {
+  const destination = [venueName.trim(), area?.trim(), "Singapore"].filter(Boolean).join(", ");
+  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}&travelmode=transit`;
 }

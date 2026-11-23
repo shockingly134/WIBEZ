@@ -39,6 +39,17 @@ export interface PlanningConstraints {
   weekdayLateOk: boolean;
   /** "Matters most" — doubles that factor's weight before renormalising. */
   priorityFactor: SoftFactor | null;
+  /**
+   * Several "matters most" picks (the first-run questions allow more than
+   * one). When present it replaces `priorityFactor`: each listed factor is
+   * doubled before renormalising.
+   */
+  priorityFactors?: readonly SoftFactor[];
+  /**
+   * Gets home by public transport (no car). Only read by the last-train rule;
+   * absent = false, so rounds built before the rule existed score as before.
+   */
+  reliesOnTransit?: boolean;
 }
 
 export interface MemberInput {
@@ -52,9 +63,20 @@ export interface MemberInput {
 
 export interface CandidateOption {
   id: OptionId;
+  /** All-in per head (service charge and GST included when known). 0 when `priceKnown` is false. */
   pricePerHeadCents: number;
   halalOk: boolean;
   endsLateOnWeekday: boolean;
+  /**
+   * false = no verified price. The limit gate passes (nothing proves the option
+   * is over anyone's limit) and the budget factor becomes `unknownPriceBudgetFactor`
+   * for members who stated a budget. Absent = true.
+   */
+  priceKnown?: boolean;
+  /** false = opening hours were not verified for the plan's window. Absent = true. */
+  hoursKnown?: boolean;
+  /** Ends after the last MRT train (about 23:30). Absent = false. */
+  endsAfterLastTrain?: boolean;
 }
 
 export interface PlanRoundInput {
@@ -80,6 +102,10 @@ export interface CellInput {
   travelMin: number;
   available: boolean;
   workload: number;
+  /** See CandidateOption. Absent = true / true / false. */
+  priceKnown?: boolean;
+  hoursKnown?: boolean;
+  endsAfterLastTrain?: boolean;
 }
 
 export interface GateResults {

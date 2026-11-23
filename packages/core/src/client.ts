@@ -12,6 +12,7 @@ import type { ActivityRequest, CreateActivityRequest, GroupPlanCards, PlansNeedi
 import type { PrivateUser, RegisterUser, UserRole } from "./schemas/user";
 import type { ChatMessage } from "./chat";
 import type { MemberPlanningConstraints, PlanningConstraintsInput } from "./schemas/planning-constraints";
+import type { PlanningProfile, PlanningProfileInput } from "./schemas/planning-profile";
 import type { WaitlistSignup, WaitlistSignupResult } from "./schemas/waitlist";
 import { createAssistantClient } from "./assistant";
 import { createNotificationsClient } from "./notifications";
@@ -227,6 +228,7 @@ export function createClient(opts: ClientOptions) {
     walletPlus: createWalletPlusClient(request),
     /** AI-suggested plan options — docs/PLAN-SUGGESTIONS.md. */
     suggestions: createPlanSuggestionsClient(request),
+    testTavily: () => request<{ status: "ok" | "empty"; provider: "tavily"; query: string; elapsed_ms: number; result_count: number; results: { title: string; url: string }[] }>("POST", "/dev/provider-checks/tavily"),
 
     health: () => request<{ status: string; timestamp: string }>("GET", "/health"),
 
@@ -262,6 +264,9 @@ export function createClient(opts: ClientOptions) {
       request<MemberPlanningConstraints>("PUT", `/groups/${groupId}/planning-constraints/me`, body),
     deleteMyPlanningConstraints: (groupId: string) =>
       request<{ deleted: boolean }>("DELETE", `/groups/${groupId}/planning-constraints/me`),
+    // ── first-run planning profile: yours only, the default for every group ──
+    getMyPlanningProfile: () => request<PlanningProfile | null>("GET", "/me/planning-profile"),
+    putMyPlanningProfile: (body: PlanningProfileInput) => request<PlanningProfile>("PUT", "/me/planning-profile", body),
 
     // ── public ────────────────────────────────────────────────────────────
     /** Same answer whether or not the address was already listed. */

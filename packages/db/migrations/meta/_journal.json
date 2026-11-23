@@ -257,7 +257,14 @@
     {
       "idx": 36,
       "version": "7",
-      "when": 1795243929279,
+      "when": 1795244811269,
+      "tag": "0033_user_planning_profiles",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1795244811270,
       "tag": "0036_suggestion_model_handoff",
       "breakpoints": true
     }

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import type { SuggestionReaction, SuggestionSet } from "@wibez/core";
 import { api, onSessionChange } from "./session";
+import { clearPendingVenueGenerations, completeVenueSuggestions, withVenueDeadline, VENUE_SUGGESTIONS_SCHEMA } from "../ai/venue-suggestions";
+import { MODE } from "../ai/router";
 import { useMotionActive } from "./motion";
 import {
   CARD_REFRESH_MS, SUGGESTION_COPY, errorCode, initialReactions, pollDecision, reactionsReducer, suggestionErrorText, visibleOptions,
@@ -17,6 +19,7 @@ import {
 export function useSuggestionPolling(setId: string | undefined) {
   const active = useMotionActive();
   const [set, setSet] = useState<SuggestionSet | null>(null);
+  const [stage, setStage] = useState<"searching" | "generating">("searching");
   const [error, setError] = useState<string | null>(null);
   const [gone, setGone] = useState(false);
   const [stop, setStop] = useState<PollStop | null>(null);
@@ -24,7 +27,7 @@ export function useSuggestionPolling(setId: string | undefined) {
   const latest = useRef<SuggestionSet | null>(null);
   const run = useRef({ startedAt: Date.now(), polls: 0, errors: 0 });
 
-  useEffect(() => onSessionChange(() => { latest.current = null; setSet(null); setGone(false); setError(null); }), []);
+  useEffect(() => onSessionChange(() => { clearPendingVenueGenerations(); latest.current = null; setSet(null); setGone(false); setError(null); }), []);
 
   useEffect(() => {
     if (!active || !setId) return;
@@ -33,8 +36,23 @@ export function useSuggestionPolling(setId: string | undefined) {
     const tick = async () => {
       let notFound = false;
       try {
-        const next = await api.suggestions.getSuggestionSet(setId);
+        let next = await api.suggestions.getSuggestionSet(setId);
         if (stopped) return;
+        latest.current = next;
+        setSet(next);
+        if (next.generating_version) {
+          next = await completeVenueSuggestions(api.suggestions, next, input => {
+            if (!stopped) setStage("generating");
+            return withVenueDeadline(async () => {
+              const firebase = await import("../ai/firebase-ai");
+              const config = await firebase.initHybrid();
+              if (!config.aiEnabled || !config.cloudEnabled || !firebase.hybridSupported) throw new Error("Cloud Gemini cannot run here.");
+              const output = await firebase.generate({ mode: MODE.ONLY_IN_CLOUD, system: input.system, prompt: input.prompt, schema: VENUE_SUGGESTIONS_SCHEMA, cloudModel: input.model });
+              return output.text;
+            });
+          });
+          if (stopped) return;
+        }
         run.current.errors = 0;
         latest.current = next;
         setSet(next);
@@ -62,6 +80,7 @@ export function useSuggestionPolling(setId: string | undefined) {
   const restart = useCallback(() => {
     run.current = { startedAt: Date.now(), polls: 0, errors: 0 };
     setStop(null);
+    setStage("searching");
     setRestarts((n) => n + 1);
   }, []);
 
@@ -72,7 +91,7 @@ export function useSuggestionPolling(setId: string | undefined) {
     setError(null);
   }, []);
 
-  return { set, error, gone, stop, active, accept, restart };
+  return { set, error, gone, stop, active, stage, accept, restart };
 }
 
 /**

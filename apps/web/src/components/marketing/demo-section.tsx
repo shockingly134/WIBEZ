@@ -4,9 +4,6 @@ export function DemoSection() {
   return (
     <section id="demo" className="wz-section" aria-labelledby="demo-title" style={{ scrollMarginTop: 8 }}>
       <div className="wz-wrap">
-        <p className="wz-label wz-mono">
-          <b>01</b> / The sealed table
-        </p>
         <div className="wz-grid wz-demo-head">
           <div className="wz-a">
             <h2 className="wz-h2" id="demo-title">

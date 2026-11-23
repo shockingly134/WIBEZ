@@ -32,9 +32,6 @@ export function WorksToday() {
   return (
     <section id="today" className="wz-section wz-today" aria-labelledby="today-title" style={{ scrollMarginTop: 8 }}>
       <div className="wz-wrap">
-        <p className="wz-label wz-mono">
-          <b>03</b> / What works today
-        </p>
         <div className="wz-grid wz-ledger-head">
           <div className="wz-a">
             <h2 className="wz-h2" id="today-title">

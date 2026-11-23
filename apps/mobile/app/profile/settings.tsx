@@ -94,7 +94,7 @@ export default function SettingsScreen() {
                 >
                   <Ionicons
                     name={option.icon} size={18}
-                    color={active ? t.brand : t.muted}
+                    color={active ? t.violet : t.muted}
                   />
                   <Text style={[styles.modeLabel, active && styles.modeLabelOn]}>
                     {option.label}
@@ -114,7 +114,7 @@ export default function SettingsScreen() {
           <Text style={styles.cardTitle}>Account</Text>
           <Button label="Sign out" variant="secondary" onPress={async () => {
             await signOut();
-            router.replace("/sign-in");
+            // The mounted root auth gate redirects when the session changes.
           }} />
         </Card>
 
@@ -177,9 +177,9 @@ const useStylesSheet = makeStyles((t) => ({
   modeRow:     { flexDirection: "row", gap: space.xs },
   mode:        { flex: 1, alignItems: "center", gap: 6, paddingVertical: space.md,
                  borderRadius: radius.md, borderWidth: 1, borderColor: t.border },
-  modeOn:      { borderColor: t.brand, backgroundColor: t.brandSoft },
+  modeOn:      { borderColor: t.violet, backgroundColor: t.violetSoft },
   modeLabel:   { ...type.smallMed, color: t.muted },
-  modeLabelOn: { color: t.brandText },
+  modeLabelOn: { color: t.violet },
   input:       { backgroundColor: t.surfaceAlt, borderRadius: radius.sm,
                  padding: space.md, color: t.text, ...type.body },
   switchRow:   { flexDirection: "row", alignItems: "center", gap: space.sm },

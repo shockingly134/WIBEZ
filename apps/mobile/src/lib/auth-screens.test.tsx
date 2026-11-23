@@ -1,0 +1,35 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+const state = vi.hoisted(() => ({ result: { data: null as unknown, loading: false, error: null as string | null, reload: vi.fn() }, buttons: [] as { label: string; onPress?: () => Promise<void> }[], mounted: true, replace: vi.fn() }));
+vi.mock("react-native", () => {
+  const element = ({ children }: { children: React.ReactNode }) => createElement("div", null, children);
+  return { View: element, Text: element, ScrollView: element, RefreshControl: () => null, Pressable: element, Platform: { OS: "web" }, Alert: {}, Share: {} };
+});
+vi.mock("expo-linear-gradient", () => ({ LinearGradient: "div" }));
+vi.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
+vi.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+vi.mock("expo-router", () => ({ Stack: Object.assign(({ children }: { children: React.ReactNode }) => createElement("nav", null, children), { Screen: () => null }), router: { replace: (...args: unknown[]) => { if (!state.mounted) throw new Error("Attempted to navigate before mounting the Root Layout component"); state.replace(...args); }, push: vi.fn() }, useRootNavigationState: () => ({ key: "root" }), useSegments: () => ["profile"], useGlobalSearchParams: () => ({}) }));
+vi.mock("@/lib/session", () => ({ api: {}, signOut: async () => { state.mounted = false; }, loadSession: async () => {}, onSessionChange: () => () => {}, isSignedIn: () => false, currentDevUser: () => null, currentSessionToken: () => null }));
+vi.mock("@/lib/use-api", () => ({ useApi: () => state.result }));
+vi.mock("@/lib/format", () => ({ sgDate: () => "" }));
+vi.mock("@/lib/adaptive-layout", () => ({ useAdaptiveLayout: () => ({ split: false, gutter: 16 }) }));
+vi.mock("@/lib/planning-limits", () => ({ planningLimitsEnabled: () => false }));
+vi.mock("@/lib/motion", () => ({ useReducedMotion: () => true }));
+vi.mock("@/lib/onboarding", () => ({ onboardingState: vi.fn(), shouldAsk: () => false }));
+vi.mock("@/lib/push-notifications", () => ({ listenForNotificationResponses: vi.fn(), registerPushNotifications: vi.fn() }));
+vi.mock("@/lib/dialog", () => ({ notify: vi.fn() }));
+vi.mock("@/components/social", () => ({ CreateMenu: () => null, PersonCard: () => null }));
+vi.mock("@/components/dev-switcher", () => ({ DevAccountSwitcher: () => null }));
+vi.mock("@/components/theme", () => ({ ThemeProvider: ({ children }: { children: React.ReactNode }) => children, useTheme: () => ({ t: {}, mode: "system", scheme: "light" }), makeStyles: () => () => ({}), type: {}, radius: {}, space: {} }));
+vi.mock("@/components/ui", () => ({ Screen: "main", Card: "section", Touchable: "button", Avatar: () => null, Loading: () => createElement("span", null, "Loading"), ErrorNotice: ({ message }: { message: string }) => createElement("span", null, message), Button: (props: { label: string; onPress?: () => Promise<void> }) => { state.buttons.push(props); return createElement("button", null, props.label); } }));
+import ProfileScreen from "../../app/(tabs)/profile";
+import SettingsScreen from "../../app/profile/settings";
+import RootLayout from "../../app/_layout";
+beforeEach(() => { state.result = { data: null, loading: false, error: null, reload: vi.fn() }; state.buttons = []; state.mounted = true; state.replace.mockClear(); });
+describe("authentication screen lifecycle", () => {
+  it("renders safely after identity changes clear the loaded profile", () => { expect(() => renderToStaticMarkup(createElement(ProfileScreen))).not.toThrow(); expect(renderToStaticMarkup(createElement(ProfileScreen))).toContain("Loading"); });
+  it("shows fetch errors without dereferencing null", () => { state.result.error = "Session expired"; expect(renderToStaticMarkup(createElement(ProfileScreen))).toContain("Session expired"); });
+  it("leaves navigation to the root auth gate after sign-out", async () => { renderToStaticMarkup(createElement(SettingsScreen)); await expect(state.buttons.find(button => button.label === "Sign out")!.onPress!()).resolves.toBeUndefined(); expect(state.replace).not.toHaveBeenCalled(); });
+  it("mounts a navigator before session restoration completes", () => { expect(renderToStaticMarkup(createElement(RootLayout))).toContain("<nav>"); });
+});

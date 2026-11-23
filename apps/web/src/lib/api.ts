@@ -7,11 +7,14 @@ const baseUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
 export const publicApi = createClient({ baseUrl, fetch });
 
 /** Authenticated feed pages use the caller's session; local dev fallback is API-gated. */
-export function feedApi() {
+export async function feedApi() {
+  const token = await sessionToken();
+  const devUserId = process.env.FEED_DEV_USER_ID ?? process.env.ADMIN_DEV_USER_ID ?? "";
   return createClient({
     baseUrl,
-    getSessionToken: sessionToken,
-    devUserId: process.env.FEED_DEV_USER_ID ?? process.env.ADMIN_DEV_USER_ID ?? null,
+    getSessionToken: () => token,
+    // A real session takes precedence over local example/configuration values.
+    devUserId: !token && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(devUserId) ? devUserId : null,
     fetch,
   });
 }

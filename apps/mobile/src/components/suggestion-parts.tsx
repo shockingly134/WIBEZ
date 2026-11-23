@@ -2,7 +2,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { Animated, Easing, Linking, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useMotionActive, useReducedMotion } from "@/lib/motion";
-import { SUGGESTION_COPY, copyFor, type OptionView } from "@/lib/plan-suggestions";
+import { SUGGESTION_COPY, copyFor, isDemoContent, type OptionView } from "@/lib/plan-suggestions";
 import { Pill, Touchable } from "./ui";
 import { makeStyles, radius, space, type, useTheme } from "./theme";
 
@@ -80,9 +80,13 @@ export function Inline({ tone = "error", children }: { tone?: "error" | "info"; 
 }
 
 /** The source: a link showing its domain and how long ago it was checked. Plain text when the link cannot be opened. */
-export function SourceLink({ source }: { source: OptionView["source"] }) {
+export function SourceLink({ source, demo = false }: { source: OptionView["source"]; demo?: boolean }) {
   const s = useStyles();
   const { t } = useTheme();
+  if (demo || isDemoContent("", source.url ? [source.url] : [])) return <View style={s.sourceRow}>
+    <Ionicons name="document-text-outline" size={16} color={t.muted} />
+    <View style={s.factContent}><Text style={s.termsTitle}>Demo data</Text><Text style={s.sourceChecked}>Fictional venue · no live source check</Text></View>
+  </View>;
   if (!source.url || !source.domain) {
     return (
       <View style={s.sourceRow}>
@@ -98,7 +102,7 @@ export function SourceLink({ source }: { source: OptionView["source"] }) {
     <Touchable accessibilityRole="link" accessibilityLabel={`${copyFor.sourceLink(source.domain)}, ${source.checked}`}
       haptic="none" onPress={() => { void Linking.openURL(url).catch(() => undefined); }} style={s.link}>
       <Ionicons name="open-outline" size={16} color={t.blue} />
-      <Text style={s.linkText}>{copyFor.sourceLine(source.domain, source.checked)}</Text>
+      <View style={{ flexShrink: 1, gap: 3 }}><Text style={s.linkText}>{source.domain}</Text><Text style={s.sourceChecked}>{source.checked.replace(/^checked/, "Checked")}</Text></View>
     </Touchable>
   );
 }
@@ -108,41 +112,47 @@ export function SourceLink({ source }: { source: OptionView["source"] }) {
  * line; the compact one is for the chat card. Nothing here is computed beyond
  * formatting: a missing price says so, hours appear only as the quoted snippet.
  */
-export function OptionBody({ view, variant, budgetTag }: { view: OptionView; variant: "full" | "compact"; budgetTag: string }) {
+export function OptionBody({ view, variant, budgetTag, showHeading = true }: { view: OptionView; variant: "full" | "compact"; budgetTag: string; showHeading?: boolean }) {
+  const s = useStyles(), { t } = useTheme();
+  const full = variant === "full";
+  const demo = isDemoContent(view.title, view.source.url ? [view.source.url] : []);
+  return <View style={s.body}>
+    {showHeading && <Text accessibilityRole="header" style={[s.title, full && s.titleFull]}>{view.title}</Text>}
+    <View style={s.priceRow}>
+      <View style={{ gap: 4, flexShrink: 1 }}><Text style={s.factLabel}>{demo ? "Sample price" : "Source price"}</Text><Text style={[s.price, !view.price.found && { color: t.muted }]}>{view.price.text}</Text></View>
+      {view.overBudget && <Pill label={budgetTag} tone="warn" />}
+    </View>
+    <View style={s.factRow}>
+      <Ionicons name="location-outline" size={20} color={t.violet} />
+      <View style={s.factContent}><Text style={s.factLabel}>Location</Text><Text style={s.factValue}>{view.venueLine ?? "Location not listed"}</Text></View>
+    </View>
+    <View style={s.factRow}>
+      <Ionicons name="time-outline" size={20} color={t.violet} />
+      <View style={s.factContent}><Text style={s.factLabel}>{view.availability.kind === "hours_listed" ? (demo ? "Sample hours" : "Hours from the source") : "Availability"}</Text><Text style={s.factValue}>{view.availability.kind === "hours_listed" ? view.availability.quote : view.availability.text}</Text></View>
+    </View>
+    {full && <View style={s.why}><Text style={s.factLabel}>Why it fits</Text><Text style={s.whyText}>{view.why}</Text></View>}
+    <View style={s.linkRow}><SourceLink source={view.source} demo={demo} />{view.directionsUrl && <DirectionsLink url={view.directionsUrl} venue={view.venueLine ?? view.title} />}</View>
+  </View>;
+}
+
+export function UncheckedTerms({ demo = false }: { demo?: boolean }) {
+  const s = useStyles(), { t } = useTheme();
+  return <View style={s.termsNotice}>
+    <Ionicons name="document-text-outline" size={19} color={t.muted} />
+    <View style={s.factContent}><Text style={s.termsTitle}>{demo ? "Demo terms not provided" : "Terms not checked yet"}</Text><Text style={s.termsText}>{demo ? "This fictional plan has no booking policy. Real plans need a final price, deposit and cancellation policy before booking." : "Confirm the final price, deposit and cancellation policy with the venue before booking."}</Text></View>
+  </View>;
+}
+
+/** Opens Google Maps transit directions in the viewer's own Maps, from their own location. */
+export function DirectionsLink({ url, venue }: { url: string; venue: string }) {
   const s = useStyles();
   const { t } = useTheme();
-  const full = variant === "full";
   return (
-    <View style={s.body}>
-      <Text accessibilityRole="header" style={[s.title, full && s.titleFull]}>{view.title}</Text>
-      {view.venueLine && <Text style={s.venue}>{view.venueLine}</Text>}
-
-      <View style={s.priceRow}>
-        <Text style={[s.price, !view.price.found && { color: t.muted }]}>{view.price.text}</Text>
-        {view.overBudget && <Pill label={budgetTag} tone="warn" />}
-      </View>
-
-      {view.availability.kind === "hours_listed" ? (
-        <View style={s.availability}>
-          <Text style={s.availLabel}>{view.availability.label}</Text>
-          <Text style={s.availQuote}>{view.availability.quote}</Text>
-        </View>
-      ) : (
-        <View style={s.availRow}>
-          <Ionicons name="information-circle-outline" size={16} color={t.muted} style={{ marginTop: 2 }} />
-          <Text style={s.availText}>{view.availability.text}</Text>
-        </View>
-      )}
-
-      {full && (
-        <View style={s.why}>
-          <Text style={s.whyLabel}>{SUGGESTION_COPY.whyLabel}</Text>
-          <Text style={s.whyText}>{view.why}</Text>
-        </View>
-      )}
-
-      <SourceLink source={view.source} />
-    </View>
+    <Touchable accessibilityRole="link" accessibilityLabel={`Directions to ${venue} in Google Maps`} haptic="light"
+      onPress={() => { void Linking.openURL(url).catch(() => undefined); }} style={s.directions}>
+      <Ionicons name="navigate" size={15} color={t.violet} />
+      <Text style={s.directionsText}>{SUGGESTION_COPY.directions}</Text>
+    </Touchable>
   );
 }
 
@@ -161,20 +171,31 @@ const useStyles = makeStyles((t) => ({
   sourceRow: { flexDirection: "row", alignItems: "flex-start", gap: 6, minHeight: 32 },
   sourcePlain: { ...type.small, color: t.muted, flex: 1 },
   link: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 48, alignSelf: "flex-start", paddingVertical: space.xs },
-  linkText: { ...type.smallMed, color: t.blue, flexShrink: 1, textDecorationLine: "underline" },
+  linkText: { ...type.smallMed, color: t.blue, flexShrink: 1 },
 
-  body: { gap: space.xs },
+  body: { gap: 18 },
+  sourceChecked: { ...type.micro, color: t.muted, letterSpacing: 0 },
+  factRow: { flexDirection: "row", gap: 12, alignItems: "flex-start" },
+  factContent: { flex: 1, minWidth: 0, gap: 5 },
+  factLabel: { ...type.small, fontSize: 12, color: t.muted },
+  factValue: { ...type.bodyMed, fontSize: 15, lineHeight: 22, color: t.text },
+  termsNotice: { flexDirection: "row", gap: 12, borderTopWidth: 1, borderColor: t.border, paddingTop: 16 },
+  termsTitle: { ...type.smallMed, color: t.text },
+  termsText: { ...type.small, color: t.muted, lineHeight: 21 },
+  linkRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: space.md },
+  directions: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 48, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: t.violetSoft },
+  directionsText: { ...type.smallMed, color: t.violet },
   title: { ...type.heading, color: t.text },
   titleFull: { fontSize: 19, lineHeight: 25 },
   venue: { ...type.small, color: t.muted },
-  priceRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.sm, marginTop: 2 },
-  price: { ...type.bodyMed, color: t.text, fontVariant: ["tabular-nums"] },
+  priceRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: space.sm, paddingBottom: 16, borderBottomWidth: 1, borderColor: t.border },
+  price: { ...type.title, fontSize: 24, color: t.text, fontVariant: ["tabular-nums"] },
   availRow: { flexDirection: "row", alignItems: "flex-start", gap: 6 },
   availText: { ...type.small, color: t.muted, flex: 1 },
   availability: { gap: 2 },
   availLabel: { ...type.micro, color: t.dim, textTransform: "uppercase" },
   availQuote: { ...type.small, color: t.text, fontStyle: "italic" },
-  why: { gap: 2, marginTop: space.xs },
+  why: { gap: 6 },
   whyLabel: { ...type.micro, color: t.dim, textTransform: "uppercase" },
-  whyText: { ...type.body, color: t.text },
+  whyText: { ...type.body, fontSize: 15, lineHeight: 23, color: t.text },
 }));

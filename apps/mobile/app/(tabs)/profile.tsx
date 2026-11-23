@@ -16,6 +16,7 @@ import {
 import { CreateMenu, PersonCard } from "@/components/social";
 import { makeStyles, type, useTheme } from "@/components/theme";
 import { useAdaptiveLayout } from "@/lib/adaptive-layout";
+import { planningLimitsEnabled } from "@/lib/planning-limits";
 export default function ProfileScreen() {
   const { t } = useTheme();
   const s = styles();
@@ -30,7 +31,7 @@ export default function ProfileScreen() {
     void suggestions.reload();
     void connections.reload();
   };
-  if (profile.loading && !profile.data)
+  if (!profile.data && !profile.error)
     return (
       <Screen>
         <Loading />
@@ -42,7 +43,8 @@ export default function ProfileScreen() {
         <ErrorNotice message={profile.error} onRetry={profile.reload} />
       </Screen>
     );
-  const p = profile.data!;
+  const p = profile.data;
+  if (!p) return null;
   return (
     <Screen>
       <ScrollView
@@ -167,6 +169,20 @@ export default function ProfileScreen() {
           </View>
           <Ionicons name="chevron-forward" size={20} color={t.violet} />
         </Touchable>
+        {planningLimitsEnabled() && (
+          <Touchable
+            accessibilityLabel="Edit your planning profile"
+            onPress={() => router.push("/onboarding?from=profile")}
+            style={s.notice}
+          >
+            <Ionicons name="compass-outline" size={25} color={t.violet} />
+            <View style={{ flex: 1 }}>
+              <Text style={s.name}>Your planning profile</Text>
+              <Text style={s.meta}>Home base, travel, budget and what matters. Only you see it</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={20} color={t.violet} />
+          </Touchable>
+        )}
         {!!p.interests.length && (
           <View style={s.wrap}>
             {p.interests.map((interest) => (

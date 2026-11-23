@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CreateActivityRequestSchema, PreferredWindowSchema } from "./schemas/activity-request";
+import type { BookingModelInput, BookingReview } from "./hybrid";
 
 /**
  * AI-suggested plan options ("ask W for options") — the contract shared by the
@@ -237,5 +238,77 @@ export function createPlanSuggestionsClient(request: SuggestionRequest) {
         "POST", `/suggestion-sets/${setId}/choose`, body),
     listSuggestionSets: (groupId: string) =>
       request<SuggestionSetSummary[]>("GET", `/groups/${groupId}/suggestion-sets`),
+    getRanking: (setId: string) =>
+      request<SuggestionRanking>("GET", `/suggestion-sets/${setId}/ranking`),
+    claimFirebaseGeneration: (id: string) => request<FirebaseSuggestionGeneration | null>("POST", `/suggestion-sets/${id}/generation`),
+    submitFirebaseGeneration: (id: string, body: { version: number; claim: string; raw?: string; failed?: boolean }) => request<SuggestionSet>("POST", `/suggestion-sets/${id}/generation/output`, body),
+    startBookingReview: (setId: string, body: { suggestion_id: string; headcount: number }) =>
+      request<BookingModelInput>("POST", `/suggestion-sets/${setId}/booking-reviews`, body),
+    getBookingReview: (id: string) =>
+      request<BookingReview>("GET", `/booking-reviews/${id}`),
+    submitBookingReview: (id: string, body: { raw: string; source: "in_cloud" | "on_device"; model: string }) =>
+      request<BookingReview>("POST", `/booking-reviews/${id}/output`, body),
+    failBookingReview: (id: string, code: "no_model" | "model_error" | "offline" | "cloud_off") =>
+      request<BookingReview>("POST", `/booking-reviews/${id}/failed`, { code }),
+    confirmBookingReview: (id: string, body: ConfirmBookingReview) =>
+      request<{ review: BookingReview; request: Record<string, unknown> & { id: string; version: number } }>(
+        "POST", `/booking-reviews/${id}/confirm`, body),
   };
 }
+
+// ── ranking and booking review (ranking engine and booking review plan) ──────
+
+/** GET /suggestion-sets/:id/ranking. The engine trace never leaves the server. */
+export const SuggestionRankingSchema = z.object({
+  set_id: z.string().uuid(),
+  mode: z.enum(["include", "majority", "insufficient_options", "too_few_members"]),
+  /** Option ids, best first. */
+  order: z.array(z.string().uuid()),
+  top: z.string().uuid().nullable(),
+  top_attend_count: z.number().int().nullable(),
+  member_count: z.number().int(),
+  travel_checked: z.boolean(),
+  params_version: z.number().int(),
+});
+export type SuggestionRanking = z.infer<typeof SuggestionRankingSchema>;
+
+/** POST /suggestion-sets/:id/booking-reviews */
+export const StartBookingReviewSchema = z.object({
+  suggestion_id: z.string().uuid(),
+  headcount: CreateActivityRequestSchema.shape.headcount_requested,
+}).strict();
+
+export const BOOKING_RAW_MAX = 20_000;
+
+/** POST /booking-reviews/:id/output: the browser's raw Gemini answer, checked by the server gate. */
+export const BookingReviewOutputBodySchema = z.object({
+  raw: z.string().max(BOOKING_RAW_MAX),
+  source: z.enum(["in_cloud", "on_device"]),
+  model: z.string().max(100),
+}).strict();
+
+/** POST /booking-reviews/:id/failed */
+export const BookingReviewFailedBodySchema = z.object({
+  code: z.enum(["no_model", "model_error", "offline", "cloud_off"]),
+}).strict();
+
+/**
+ * POST /booking-reviews/:id/confirm — the host's second confirm. The total
+ * they saw must still be the total on the card, or the request is refused.
+ */
+export const ConfirmBookingReviewSchema = z.object({
+  acknowledged_total_cents: z.number().int().nonnegative().nullable(),
+  windows: CreateActivityRequestSchema.shape.preferred_windows,
+  headcount: CreateActivityRequestSchema.shape.headcount_requested,
+}).strict();
+
+/** `dev_messages.meta` on the Before we book card. */
+export const BookingReviewCardMetaSchema = z.object({
+  card: z.literal("booking_review"),
+  review_id: z.string().uuid(),
+  set_id: z.string().uuid(),
+});
+export type BookingReviewCardMeta = z.infer<typeof BookingReviewCardMetaSchema>;
+export type ConfirmBookingReview = z.input<typeof ConfirmBookingReviewSchema>;
+
+export type FirebaseSuggestionGeneration = { version: number; claim: string; model: string; system: string; prompt: string };

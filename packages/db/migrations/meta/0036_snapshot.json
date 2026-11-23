@@ -1,6 +1,6 @@
 {
   "id": "c3143c4f-f549-4ea2-94d9-adc3880bd307",
-  "prevId": "cbd6ee2d-424a-4186-a87b-d255ab2a23dd",
+  "prevId": "d0d7c9ac-6db0-406a-8d7a-81fbc6e0617d",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -8743,6 +8743,105 @@
         }
       },
       "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.user_planning_profiles": {
+      "name": "user_planning_profiles",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "region": {
+          "name": "region",
+          "type": "varchar(12)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "home_station": {
+          "name": "home_station",
+          "type": "varchar(40)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "travel_modes": {
+          "name": "travel_modes",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
+        "budget_comfort_cents": {
+          "name": "budget_comfort_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "budget_limit_cents": {
+          "name": "budget_limit_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "halal_required": {
+          "name": "halal_required",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "priorities": {
+          "name": "priorities",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
+        "weekday_late_ok": {
+          "name": "weekday_late_ok",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "user_planning_profiles_user_id_users_id_fk": {
+          "name": "user_planning_profiles_user_id_users_id_fk",
+          "tableFrom": "user_planning_profiles",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},

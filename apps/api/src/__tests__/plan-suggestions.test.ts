@@ -3,7 +3,7 @@
  * ever reached: global fetch throws, and the pipeline gets a fake fetch that
  * answers search with fixtures from @wibez/ai; synthetic browser output is submitted separately.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { MODEL_OUTPUTS, RESULTS, MALFORMED_OUTPUT, NO_SUPPORTED_SUGGESTIONS } from "@wibez/ai";
 import { sql } from "../db";
@@ -122,7 +122,7 @@ describe("authorisation and switches", () => {
   it("requires a session on every route", async () => {
     const id = randomUUID();
     for (const [m, p] of [["POST", `/groups/${groupId}/suggestion-sets`], ["GET", `/groups/${groupId}/suggestion-sets`], ["GET", `/suggestion-sets/${id}`],
-      ["GET", `/suggestion-sets/${id}/model-input`], ["POST", `/suggestion-sets/${id}/model-output`], ["POST", `/suggestion-sets/${id}/model-failed`], ["POST", `/suggestion-sets/${id}/refine`], ["DELETE", `/suggestion-sets/${id}/suggestions/${id}`], ["POST", `/suggestion-sets/${id}/share`],
+      ["POST", `/suggestion-sets/${id}/generation`], ["POST", `/suggestion-sets/${id}/generation/output`], ["GET", `/suggestion-sets/${id}/model-input`], ["POST", `/suggestion-sets/${id}/model-output`], ["POST", `/suggestion-sets/${id}/model-failed`], ["POST", `/suggestion-sets/${id}/refine`], ["DELETE", `/suggestion-sets/${id}/suggestions/${id}`], ["POST", `/suggestion-sets/${id}/share`],
       ["POST", `/suggestion-sets/${id}/choose`], ["PUT", `/suggestions/${id}/reaction`]] as const) {
       expect((await call(null, m, p, m === "GET" ? undefined : {})).status).toBe(401);
     }
@@ -131,7 +131,7 @@ describe("authorisation and switches", () => {
     vi.stubEnv("PLAN_SUGGESTIONS_ENABLED", "false");
     const id = randomUUID();
     for (const [m, p] of [["POST", `/groups/${groupId}/suggestion-sets`], ["GET", `/groups/${groupId}/suggestion-sets`], ["GET", `/suggestion-sets/${id}`],
-      ["GET", `/suggestion-sets/${id}/model-input`], ["POST", `/suggestion-sets/${id}/model-output`], ["POST", `/suggestion-sets/${id}/model-failed`], ["POST", `/suggestion-sets/${id}/refine`], ["DELETE", `/suggestion-sets/${id}/suggestions/${id}`], ["POST", `/suggestion-sets/${id}/share`],
+      ["POST", `/suggestion-sets/${id}/generation`], ["POST", `/suggestion-sets/${id}/generation/output`], ["GET", `/suggestion-sets/${id}/model-input`], ["POST", `/suggestion-sets/${id}/model-output`], ["POST", `/suggestion-sets/${id}/model-failed`], ["POST", `/suggestion-sets/${id}/refine`], ["DELETE", `/suggestion-sets/${id}/suggestions/${id}`], ["POST", `/suggestion-sets/${id}/share`],
       ["POST", `/suggestion-sets/${id}/choose`], ["PUT", `/suggestions/${id}/reaction`]] as const) {
       const r = await call(creator, m, p, m === "GET" ? undefined : {});
       expect([r.status, r.body.error.code]).toEqual([503, "plan_suggestions_disabled"]);
@@ -549,5 +549,88 @@ describe("handoff evidence boundary", () => {
     expect(await sql`SELECT 1 FROM suggestion_run_sources WHERE run_id=${(job.payload as {run_id:string}).run_id}`).toHaveLength(0);
     const state=(await get(friend,`/suggestion-sets/${set.id}`)).body.data;
     expect(state).toMatchObject({current_version:1,generating_version:null,needs_model:false});
+  });
+});
+
+describe("Firebase AI browser handoff", () => {
+  it("lets a new group owner enable W, searches without Nebius, and gates Gemini output", async () => {
+    vi.stubEnv("PLAN_SUGGESTIONS_PROVIDER", "firebase");
+    vi.stubEnv("NEBIUS_API_KEY", "");
+    const fresh = (await post(creator, "/groups", { name: "New owner booking test" })).body.data.id as string;
+    extraGroups.push(fresh);
+    expect((await post(creator, `/groups/${fresh}/suggestion-sets`, startBody())).body.error.code).toBe("group_ai_disabled");
+    expect((await patch(creator, `/groups/${fresh}`, { host_enabled: true })).status).toBe(200);
+    const started = await post(creator, `/groups/${fresh}/suggestion-sets`, startBody());
+    expect(started.status).toBe(202);
+    const id = started.body.data.id;
+    await runJob(id, fakeFetch(), false);
+    expect(outbound.every(o => o.url.startsWith("https://api.tavily.com/"))).toBe(true);
+    expect((await post(stranger, `/suggestion-sets/${id}/generation`)).status).toBe(404);
+    const claimed = await post(creator, `/suggestion-sets/${id}/generation`);
+    expect(claimed.status).toBe(200);
+    expect(claimed.body.data).toMatchObject({ version: 1, model: "gemini-3.5-flash-lite" });
+    expect(claimed.body.data.prompt).not.toContain(SECRET_CHAT);
+    const [audit] = await sql`SELECT input FROM host_actions a JOIN host_runs r ON r.id=a.run_id
+      WHERE r.idempotency_key=${`plan-suggestions:${id}:1`} AND a.tool='model_call'`;
+    expect(audit!.input.prompt_sha256).toBe(createHash('sha256').update(JSON.stringify({system:claimed.body.data.system,prompt:claimed.body.data.prompt})).digest('hex'));
+    expect((await post(creator, `/suggestion-sets/${id}/generation`)).body.data).toBeNull();
+    expect((await post(creator, `/suggestion-sets/${id}/generation/output`, { version: 1, claim: randomUUID(), raw: MODEL_OUTPUTS.all_good!.raw })).status).toBe(409);
+    const result = await post(creator, `/suggestion-sets/${id}/generation/output`, { version: 1, claim: claimed.body.data.claim, raw: MODEL_OUTPUTS.all_good!.raw });
+    expect(result.status).toBe(200);
+    expect(result.body.data.status).toBe("ready");
+    expect(result.body.data.suggestions).toHaveLength(3);
+    const [run] = await sql`SELECT result FROM host_runs WHERE group_id = ${fresh} AND idempotency_key = ${`plan-suggestions:${id}:1`}`;
+    expect(run!.result.firebase).toBeUndefined();
+  });
+  it("fails safely when Firebase cannot run instead of publishing unchecked options", async () => {
+    vi.stubEnv("PLAN_SUGGESTIONS_PROVIDER", "firebase");
+    const started = await post(creator, `/groups/${groupId}/suggestion-sets`, startBody());
+    expect(started.status).toBe(202);
+    const id = started.body.data.id;
+    await runJob(id, fakeFetch(), false);
+    const claim = (await post(creator, `/suggestion-sets/${id}/generation`)).body.data;
+    const result = await post(creator, `/suggestion-sets/${id}/generation/output`, { version: 1, claim: claim.claim, failed: true });
+    expect(result.body.data.status).toBe("failed");
+    expect(result.body.data.failure_reason).toContain("App Check");
+    expect(result.body.data.suggestions).toHaveLength(0);
+  });
+});
+
+it("starts independent web searches together instead of stacking their latency", async () => {
+  const started = await post(creator, `/groups/${groupId}/suggestion-sets`, startBody());
+  expect(started.status).toBe(202);
+  const job = await pendingJob(started.body.data.id);
+  let count = 0;
+  let release!: () => void;
+  const bothStarted = new Promise<void>(resolve => { release = resolve; });
+  const processing = processSuggestionJob(job, { fetch: fakeFetch(), search: { name: "tavily", search: async () => {
+    count += 1;
+    if (count >= 2) release();
+    await bothStarted;
+    return RESULTS;
+  } } });
+  try { await vi.waitFor(() => expect(count).toBeGreaterThanOrEqual(2), { timeout: 1000 }); }
+  finally { release(); await processing; }
+  await finishModel(started.body.data.id, creator, fakeFetch());
+  expect((await get(creator, `/suggestion-sets/${started.body.data.id}`)).body.data.status).toBe("ready");
+});
+
+describe("merged browser claim concurrency", () => {
+  it("grants only one tab a claim and rejects a replaced claim", async () => {
+    await ageJobs();
+    const started = await post(creator, `/groups/${groupId}/suggestion-sets`, startBody());
+    const id = started.body.data.id;
+    await runJob(id, fakeFetch(), false);
+    const claims = await Promise.all([post(creator, `/suggestion-sets/${id}/generation`),post(creator, `/suggestion-sets/${id}/generation`)]);
+    const granted = claims.map(r => r.body.data).filter(Boolean);
+    expect(granted).toHaveLength(1);
+    await sql`UPDATE host_runs SET result = jsonb_set(result, '{firebase,claimUntil}', '0'::jsonb)
+      WHERE idempotency_key = ${`plan-suggestions:${id}:1`}`;
+    const replacement = (await post(creator, `/suggestion-sets/${id}/generation`)).body.data;
+    expect(replacement.claim).not.toBe(granted[0].claim);
+    expect((await post(creator, `/suggestion-sets/${id}/generation/output`, {version:1,claim:granted[0].claim,raw:MODEL_OUTPUTS.all_good!.raw})).status).toBe(409);
+    expect((await post(creator, `/suggestion-sets/${id}/generation/output`, {version:1,claim:replacement.claim,raw:MODEL_OUTPUTS.all_good!.raw})).status).toBe(200);
+    expect((await post(creator, `/suggestion-sets/${id}/generation/output`, {version:1,claim:replacement.claim,raw:MODEL_OUTPUTS.all_good!.raw})).status).toBe(409);
+    expect((await get(creator, `/suggestion-sets/${id}`)).body.data.suggestions).toHaveLength(3);
   });
 });

@@ -44,6 +44,12 @@ export interface PlanningParams {
   readonly drySpellExclusions: number;
   /** Sorted ascending by `minMembers`; the first row must start at 2. */
   readonly compromiseThresholds: readonly CompromiseThreshold[];
+  /** Budget factor for an option with no verified price, for a member who stated a budget. */
+  readonly unknownPriceBudgetFactor: number;
+  /** Multiplies the time factor when opening hours were not verified. */
+  readonly unknownHoursFactor: number;
+  /** Multiplies the travel factor when the option ends after the last train and the member relies on transit. */
+  readonly lastTrainTravelFactor: number;
 }
 
 /**
@@ -76,6 +82,24 @@ export const PLANNING_PARAMS: PlanningParams = Object.freeze({
     Object.freeze({ minMembers: 6, lower: 0.35, upper: 0.55 }),
     Object.freeze({ minMembers: 8, lower: 0.4, upper: 0.6 }),
   ]),
+  // Read only when a round passes the optional facts below (priceKnown,
+  // hoursKnown, endsAfterLastTrain); rounds without them score exactly as before.
+  unknownPriceBudgetFactor: 0.6,
+  unknownHoursFactor: 0.8,
+  lastTrainTravelFactor: 0.5,
+});
+
+/**
+ * Version 2 (docs: ranking engine and booking review plan, additions 1, 2, 3, 7).
+ * The only changed number is the travel curve: k = 12 instead of 7, because
+ * 40 to 60 minute trips are normal in Singapore and k = 7 scored a member 10
+ * minutes past comfort at about 0.2. Still uncalibrated. Version 1 stays the
+ * default so stored traces and the attribution gate replay unchanged.
+ */
+export const PLANNING_PARAMS_V2: PlanningParams = Object.freeze({
+  ...PLANNING_PARAMS,
+  version: 2,
+  travelK: 12,
 });
 
 /**

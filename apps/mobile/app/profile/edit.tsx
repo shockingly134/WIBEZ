@@ -164,7 +164,7 @@ const useStylesSheet = makeStyles((t) => ({
     paddingHorizontal: 13, paddingVertical: 8, borderRadius: radius.pill,
     backgroundColor: t.surfaceAlt,
   },
-  chipOn: { backgroundColor: t.brand },
+  chipOn: { backgroundColor: t.violet },
   chipText: { ...type.smallMed, color: t.muted },
-  chipTextOn: { color: t.onBrand },
+  chipTextOn: { color: t.onViolet },
 }));

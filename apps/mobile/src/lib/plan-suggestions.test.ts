@@ -69,6 +69,7 @@ describe("copy scan", () => {
     const files = [
       "app/suggestions/[id].tsx", "src/components/suggestion-card.tsx", "src/components/suggestion-parts.tsx",
       "src/components/suggestion-choose-sheet.tsx", "src/components/plan-suggestions-entry.tsx", "src/lib/use-suggestion-set.ts",
+      "src/components/booking-review-view.tsx", "src/lib/booking-review.ts",
     ];
     for (const file of files) expect(readFileSync(resolve(process.cwd(), file), "utf8"), file).not.toMatch(FORBIDDEN_COPY);
   });

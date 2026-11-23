@@ -148,6 +148,9 @@ export function cellInputFor(
     travelMin: own(own(input.travelMin, option.id), memberId)!,
     available: own(own(input.available, option.id), memberId) ?? true,
     workload: own(own(input.workload, option.id), memberId) ?? 1,
+    ...(option.priceKnown === false ? { priceKnown: false } : {}),
+    ...(option.hoursKnown === false ? { hoursKnown: false } : {}),
+    ...(option.endsAfterLastTrain === true ? { endsAfterLastTrain: true } : {}),
   };
 }
 

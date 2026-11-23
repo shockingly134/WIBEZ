@@ -9,7 +9,7 @@ import { confirmAction } from "@/lib/dialog";
 import { Button, Screen } from "@/components/ui";
 import { PlanSuggestionsEntry } from "@/components/plan-suggestions-entry";
 import {
-  isFeatureUnavailable, nonceFor, probeOutcome, showEntry, startFields, suggestionErrorText, validateStart, type Probe,
+  nonceFor, startFields, suggestionErrorText, validateStart,
 } from "@/lib/plan-suggestions";
 import { makeStyles, space, type } from "@/components/theme";
 import {
@@ -49,21 +49,22 @@ export default function PlanScreen() {
   /** A plan that was created but whose vote failed: a retry must not create a second one. */
   const created = useRef<{ id: string; version: number } | null>(null);
 
-  // "Get options from W" is offered only where it can run: W is on for the group and the feature answers.
-  // The probe is the cheap shared-options list, which says "disabled" while the feature is off.
-  const [probe, setProbe] = useState<Probe>("checking");
+  const [searchOpen, setSearchOpen] = useState(true);
+  const [description, setDescription] = useState("");
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
   const askNonce = useRef<{ key: string; nonce: string } | null>(null);
-  useEffect(() => {
-    if (!id) return;
-    let alive = true;
-    setProbe("checking");
-    api.suggestions.listSuggestionSets(id)
-      .then(() => { if (alive) setProbe(probeOutcome(null)); })
-      .catch((e: unknown) => { if (alive) setProbe(probeOutcome(e)); });
-    return () => { alive = false; };
-  }, [id]);
+  const canEnableW = group.data?.my_role === "owner" || group.data?.my_role === "admin";
+  const searchBlocked = !group.data ? "Loading group settings…"
+    : group.data.archived_at ? "This group is archived."
+    : !group.data.host_enabled ? (canEnableW ? "Enable W below to search for options. This lets group members use AI features." : "Ask the group owner or an admin to enable W in group settings.") : undefined;
+
+  async function enableW() {
+    setAsking(true); setAskError(null);
+    try { await api.updateGroup(id!, { host_enabled: true }); await group.reload(); }
+    catch (error) { setAskError(suggestionErrorText(error)); }
+    finally { setAsking(false); }
+  }
 
   // The group's size is the natural headcount, until the member picks their own.
   const memberCount = group.data?.member_count;
@@ -134,7 +135,7 @@ export default function PlanScreen() {
 
   /** Starts a set of options from what the composer holds, then opens the review screen. */
   async function askW(description: string) {
-    if (asking) return;
+    if (asking || searchBlocked) return;
     const problem = validateStart(state);
     if (problem) { goTo(problem.step); setTimeout(() => show(problem), 0); return; }
     setAsking(true);
@@ -145,7 +146,6 @@ export default function PlanScreen() {
       const set = await api.suggestions.startSuggestionSet(id!, { ...fields, client_nonce: askNonce.current.nonce });
       router.push(`/suggestions/${set.id}`);
     } catch (e) {
-      if (isFeatureUnavailable(e)) setProbe("unavailable");
       setAskError(suggestionErrorText(e));
     } finally {
       setAsking(false);
@@ -153,10 +153,12 @@ export default function PlanScreen() {
   }
 
   function next() {
-    if (busy) return;
+    if (busy || asking) return;
     const problem = validateStep(step, state);
     if (problem) { show(problem); return; }
-    if (step === 3) void share(); else goTo((step + 1) as ComposerStep);
+    if (step === 3) {
+      if (state.needsBooking) void askW(description); else void share();
+    } else goTo((step + 1) as ComposerStep);
   }
 
   return (
@@ -183,9 +185,10 @@ export default function PlanScreen() {
               <StepDetails state={state} issue={issue} reg={reg}
                 onHeadcount={(n) => { headcountTouched.current = true; edit((c) => ({ ...c, headcount: n })); }}
                 onBudget={(budget) => edit((c) => ({ ...c, budget }))}
-                onBooking={(needsBooking) => edit((c) => ({ ...c, needsBooking }))}>
-                {showEntry(group.data?.host_enabled, probe) && !group.data?.archived_at && (
-                  <PlanSuggestionsEntry state={state} issue={issue} reg={reg} busy={asking} error={askError}
+                onBooking={(needsBooking) => { edit((c) => ({ ...c, needsBooking })); if (needsBooking) setSearchOpen(true); }}>
+                {!group.data?.archived_at && (
+                  <PlanSuggestionsEntry state={state} issue={issue} reg={reg} busy={asking} error={askError} open={searchOpen} onOpenChange={setSearchOpen} description={description} onDescription={setDescription}
+                    blocked={searchBlocked} onEnable={!group.data?.host_enabled && canEnableW ? () => void enableW() : undefined}
                     onBudget={(budget) => edit((c) => ({ ...c, budget }))} onStart={(d) => void askW(d)} />
                 )}
               </StepDetails>
@@ -197,9 +200,11 @@ export default function PlanScreen() {
           <Text accessibilityLabel={`Summary. ${composerSummary(state)}`} style={s.summary} numberOfLines={3}>
             {composerSummary(state)}
           </Text>
+          {askError && !searchOpen && <Text accessibilityRole="alert" style={s.submitError}>{askError}</Text>}
           {submitError && (
             <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={s.submitError}>{submitError}</Text>
           )}
+          {step === 3 && state.needsBooking && <Button label="Share my own plan without W" variant="ghost" disabled={busy || asking} onPress={() => void share()} />}
           <View style={s.actions}>
             {step > 1 && (
               <View style={s.back}>
@@ -207,7 +212,7 @@ export default function PlanScreen() {
               </View>
             )}
             <View style={s.primary}>
-              <Button label={busy ? "Sharing…" : step === 3 ? "Share with the group" : "Next"} onPress={next} disabled={busy} />
+              <Button label={busy ? "Sharing…" : asking ? "Starting…" : step === 3 ? (state.needsBooking ? "Find options with W" : "Share with the group") : "Next"} onPress={next} disabled={busy || asking || (step === 3 && state.needsBooking && !!searchBlocked)} />
             </View>
           </View>
         </View>
