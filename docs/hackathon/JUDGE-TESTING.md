@@ -10,13 +10,30 @@ WIBEZ is a group-planning web app for friends in Singapore. It splits each AI ta
 
 1. In Chrome, open `chrome://flags/#prompt-api-for-gemini-nano-multimodal-input`, set it to **Enabled**, and relaunch.
 2. Open `chrome://on-device-internals`. Under Model status, Gemini Nano should be **Ready**. If it says downloadable, the app offers a **Set up private AI** button that starts the download (about 2 GB, once).
-3. Sign in with the judge account below, or register with any email you can open.
+3. Sign in as the judge account below.
 
-| Account | Email | Password |
+All five accounts share one password, given in the Devpost testing instructions.
+
+| Account | Email | Who they are |
 |---|---|---|
-| Judge | `<fill in>` | `<fill in>` |
+| **Judge (start here)** | `priya@demo.wibez.test` | Priya, who organises the group. No planning profile yet, so you see the six first-run questions. |
+| Aisha | `aisha@demo.wibez.test` | Needs halal food. Lives in Bedok. |
+| Wei Ming | `weiming@demo.wibez.test` | Student; privately can't spend more than $30. Never says so in the chat. |
+| Arun | `arun@demo.wibez.test` | Lives in Joo Koon, at the far west end of the East-West line. Wants to be home early. |
+| Jia Hui | `jiahui@demo.wibez.test` | Wants karaoke. Lives in Punggol. |
 
-`<To do before submission: put the judge account in a demo group with three friends, a week of chat and a shortlist of options.>`
+**The story.** Arun is back from a posting in Penang, and the *Kallang Saturday crew* is planning a welcome-back meetup for the coming Saturday. The chat has a week of real planning mixed with noise. Priya asked W for options, and the group has started voting on four real venues, each with a dated quote from its own page:
+
+| Option | Source (checked 24 Nov 2026) |
+|---|---|
+| Bouldering at Climb Central, Kallang Wave Mall | Adult entry $31.40, shoes and harness $9.00, GST included |
+| Karaoke at Teo Heng KTV, Kallang Wave Mall | Charged per room per hour; bring your own food |
+| Halal grill and hotpot at Seoul Garden | Weekend adult buffet from $34.90++ |
+| Chinese dinner at Asia Grand | 10% service charge plus taxes; credit hold for 8 or more |
+
+Sign in as other members to vote, or to see that each one's limits stay private.
+
+Reset everything with `pnpm db:seed:demo` (add `--allow-remote` for the hosted database). Dates move with the day you run it.
 
 ## 2. What to try (about 8 minutes)
 
@@ -26,8 +43,8 @@ WIBEZ is a group-planning web app for friends in Singapore. It splits each AI ta
 | 2 | Open **Profile > What left your device** | — | The draft is listed as **On this device · nothing sent**. |
 | 3 | On the shortlist, tap **Would this work for me?** on any option | Device only | A private verdict from your own budget, halal need and notes. Try a different budget: it rechecks and saves nothing. |
 | 4 | Tap **Write it** next to the note when sharing options | Device first | A one-line note. The badge says whether it was written on the device or by cloud Gemini; numbers are always stripped. |
-| 5 | Look at the order of the options | No AI | A planning engine ranks them from each member's sealed limits and Google Maps transit times. *Best fit for the group* appears only when that cannot reveal anyone's limit. |
-| 6 | Choose an option that needs booking | Cloud only (stronger model) | A **Before we book** card: cancellation, deposit, minimum spend and service charge, each with a quote from the venue's own page, and the all-in total in Singapore dollars. Confirming takes two taps. |
+| 5 | Look at the order of the options | No AI | A planning engine ranks them from each member's sealed limits and Google Maps transit times. In this group karaoke is the only option all five can do (Wei Ming can't afford climbing), but naming it would hint at someone's budget, so the attribution gate shows no *Best fit* badge and keeps W's original order. That is the gate working. |
+| 6 | Choose Seoul Garden and say it needs booking | Cloud only (stronger model) | A **Before we book** card: cancellation, deposit, minimum spend and service charge, each with a quote from the venue's own page, and the all-in total in Singapore dollars. Confirming takes two taps. |
 | 7 | Back in the ledger | — | The booking review is listed as **Cloud · sent venue pages, date, headcount**: field names and a character count, never content. |
 
 ## 3. Why each task runs where it does
