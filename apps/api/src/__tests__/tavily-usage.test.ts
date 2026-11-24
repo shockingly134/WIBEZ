@@ -8,6 +8,7 @@ import { cleanupUsers, get, makeUser } from "./helpers";
 let key: string;
 const users: string[] = [];
 beforeEach(() => {
+  vi.stubEnv("SEARCH_FIXTURES_ENABLED", "false");
   key = `test-${randomUUID()}`;
   vi.stubEnv("TAVILY_API_KEY", key);
   vi.stubEnv("TAVILY_MONTHLY_CREDIT_LIMIT", "5");

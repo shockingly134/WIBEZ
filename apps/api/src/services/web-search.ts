@@ -1,3 +1,5 @@
+import { searchFixturesEnabled } from "../env";
+import { fixtureSearchProvider, fixtureExtractProvider } from "./search-fixtures";
 import { HttpError } from "../http";
 import { reserveTavilyCredits } from "./tavily-usage";
 
@@ -22,6 +24,7 @@ export const SEARCH_TIMEOUT_MS = 10_000;
  * read defensively, so a shape correction is confined to `toResults`.
  */
 export function tavilyProvider(apiKey: string, doFetch: typeof fetch = fetch): SearchProvider {
+  if (searchFixturesEnabled()) return fixtureSearchProvider;
   const toResults = (body: unknown): WebResult[] => {
     const rows = (body as { results?: unknown })?.results;
     if (!Array.isArray(rows)) return [];
@@ -67,6 +70,7 @@ export interface PageExtractProvider {
  * Read defensively, like the search adapter.
  */
 export function tavilyExtractProvider(apiKey: string, doFetch: typeof fetch = fetch): PageExtractProvider {
+  if (searchFixturesEnabled()) return fixtureExtractProvider;
   return {
     name: "tavily_extract",
     async extract(urls, { timeoutMs }) {

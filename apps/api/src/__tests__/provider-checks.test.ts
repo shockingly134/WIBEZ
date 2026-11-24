@@ -5,7 +5,8 @@ import { cleanupUsers, makeUser, post } from "./helpers";
 let tavilyTestKey = "";
 const users: string[] = [];
 async function user() { const id = await makeUser(); users.push(id); return id; }
-beforeEach(() => { vi.stubEnv("NODE_ENV", "test"); vi.stubEnv("ALLOW_DEV_AUTH", "true"); vi.stubEnv("TAVILY_API_KEY", tavilyTestKey ||= `test-${randomUUID()}`); });
+beforeEach(() => {
+  vi.stubEnv("SEARCH_FIXTURES_ENABLED", "false"); vi.stubEnv("NODE_ENV", "test"); vi.stubEnv("ALLOW_DEV_AUTH", "true"); vi.stubEnv("TAVILY_API_KEY", tavilyTestKey ||= `test-${randomUUID()}`); });
 afterEach(async () => {
   await sql`DELETE FROM provider_monthly_usage WHERE key_hash=${createHash("sha256").update(tavilyTestKey).digest("hex")}`;
   tavilyTestKey = "";
