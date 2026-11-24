@@ -85,7 +85,7 @@ export function planSuggestionsEnabled(): boolean {
 
 /** The search key is server-side only and never logged. */
 export function searchConfigured(): boolean {
-  return Boolean(process.env.TAVILY_API_KEY);
+  return searchFixturesEnabled() || Boolean(process.env.TAVILY_API_KEY);
 }
 
 /** Suggestion runs (first runs and refinements) per group per Singapore day. */
@@ -96,4 +96,11 @@ export function planSuggestionsGroupDailyCap(): number {
 
 export function devAuthAllowed(): boolean {
   return allowed({ isDevBuild: !isProduction(), flag: process.env.ALLOW_DEV_AUTH });
+}
+
+/** Explicit local-only search fixtures; never inferred from missing provider keys. */
+export function searchFixturesEnabled(): boolean {
+  return ["development", "test"].includes(process.env.NODE_ENV ?? "")
+    && process.env.ALLOW_DEV_AUTH === "true"
+    && process.env.SEARCH_FIXTURES_ENABLED === "true";
 }
