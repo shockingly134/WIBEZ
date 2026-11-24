@@ -37,7 +37,8 @@ export function FitCheck({ groupId, option }: { groupId: string; option: Suggest
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<FitResult | null>(null);
   const [limits, setLimits] = useState<FitLimits | null>(null);
-  const [onlyCode, setOnlyCode] = useState(false);
+  // Set when only the code checks ran; holds why the private model did not answer.
+  const [onlyCode, setOnlyCode] = useState<string | null>(null);
   const [tryBudget, setTryBudget] = useState("");
   const venue = venueOf(option);
 
@@ -52,12 +53,16 @@ export function FitCheck({ groupId, option }: { groupId: string; option: Suggest
       const note = [device?.about, device?.allergies && `Allergies: ${device.allergies}`, device?.food.length ? `Food: ${device.food.join(", ")}` : ""].filter(Boolean).join(". ");
       let model: FitResult | null = null;
       if (hybridSupported && note) {
-        const [config, status] = await Promise.all([initHybrid(), deviceModelStatus()]);
-        const r = await runTask({ task: "fit_check", system: FIT_SYSTEM_PROMPT, prompt: fitPrompt(note, venue.text), schema: FIT_VERDICT_RESPONSE_SCHEMA, parse: FitVerdictModelOutputSchema, fieldsSent: [] },
-          { generate, config, online: true, device: status });
-        if (r.status === "ok") model = checkModelVerdict(r.value, note, venue.text);
-        setOnlyCode(r.status !== "ok");
-      } else setOnlyCode(!note ? false : true);
+        try {
+          const [config, status] = await Promise.all([initHybrid(), deviceModelStatus()]);
+          const r = await runTask({ task: "fit_check", system: FIT_SYSTEM_PROMPT, prompt: fitPrompt(note, venue.text), schema: FIT_VERDICT_RESPONSE_SCHEMA, parse: FitVerdictModelOutputSchema, fieldsSent: [] },
+            { generate, config, online: true, device: status });
+          if (r.status === "ok") model = checkModelVerdict(r.value, note, venue.text);
+          setOnlyCode(r.status === "ok" ? null : r.route.reason);
+        } catch {
+          setOnlyCode("Private AI didn't answer");
+        }
+      } else setOnlyCode(note ? "Private AI isn't on in this browser" : null);
       setResult(combine(code, model));
     } finally { setBusy(false); }
   }
@@ -90,7 +95,7 @@ export function FitCheck({ groupId, option }: { groupId: string; option: Suggest
       </View>
       {result && <Text style={s.reason}>{result.reason}</Text>}
       {result?.evidence && <Text style={s.evidence}>{`"${result.evidence}"`}</Text>}
-      {onlyCode && <Text style={s.small}>{"Private AI isn't on in this browser, so only your budget and halal were checked."}</Text>}
+      {onlyCode && <Text style={s.small}>{`${onlyCode.replace(/; fill it in yourself$/, "")}, so only your budget and halal were checked.`}</Text>}
       {limits && (
         <View style={s.tryRow}>
           <Text style={s.small}>Try a different budget</Text>

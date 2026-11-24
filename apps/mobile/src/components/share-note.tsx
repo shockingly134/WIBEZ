@@ -22,9 +22,11 @@ export function ShareNote({ titles, value, onChange }: { titles: string[]; value
   const { t } = useTheme();
   const [busy, setBusy] = useState(false);
   const [where, setWhere] = useState<"on_device" | "in_cloud" | null>(null);
+  // Why no note was written (off, offline, unusable answer). Typing your own always works.
+  const [why, setWhy] = useState<string | null>(null);
 
   async function write() {
-    setBusy(true);
+    setBusy(true); setWhy(null);
     try {
       const [config, device] = await Promise.all([initHybrid(), deviceModelStatus()]);
       const r = await runTask({
@@ -33,6 +35,9 @@ export function ShareNote({ titles, value, onChange }: { titles: string[]; value
         prompt: `Options: ${titles.join("; ")}`, schema: NOTE_SCHEMA, parse: parseNote, fieldsSent: ["option titles"],
       }, { generate, config, online: typeof navigator === "undefined" || navigator.onLine !== false, device });
       if (r.status === "ok") { onChange(cleanShareNote(String(r.value ?? ""))); setWhere(r.source); }
+      else { setWhere(null); setWhy(`${r.route.reason}. Type a note instead.`); }
+    } catch {
+      setWhere(null); setWhy("W couldn't write a note just now. Type one instead.");
     } finally { setBusy(false); }
   }
 
@@ -48,6 +53,7 @@ export function ShareNote({ titles, value, onChange }: { titles: string[]; value
           </Touchable>
         )}
       </View>
+      {why && <Text accessibilityLiveRegion="polite" style={s.small}>{why}</Text>}
       {where && <Text style={s.small}>{where === "on_device" ? "Written on this device" : "Written by cloud Gemini from the option titles"} · numbers removed</Text>}
     </View>
   );
