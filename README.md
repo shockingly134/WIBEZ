@@ -43,7 +43,7 @@ How the split is enforced:
 - **Router** (`apps/mobile/src/ai/router.ts`) picks the mode per task; private and raw-chat tasks have no cloud branch at all. A test checks every combination.
 - **Pre-call check** (`guardCall`) forces any device-only task back to `only_on_device`, or stops it when no on-device model is ready. An after-call tripwire discards a device-only answer that reports `in_cloud`.
 - **The model points, code decides.** Draft from chat returns phrases that code checks against the chat (`resolveBrief`). Cloud answers pass server-side truth gates that keep only facts quoted in a source; every money figure is computed in integer cents.
-- **Ranking is maths, not AI.** A tested planning engine ranks options from members' sealed limits (budget, halal, travel by Google Maps, late finishes) and only the order and one count reach the group.
+- **Ranking is maths, not AI.** A tested planning engine ranks options from members' sealed limits (budget, halal, travel by Google Maps, late finishes, travel fairness). An attribution gate then decides how much of the result the group may see, so a ranking can never reveal one person's limit. No count of who can attend is ever shown.
 - **Privacy ledger.** Profile > What left your device lists every AI action, where it ran and the field names sent, never content.
 - **Kill switch.** Remote Config (`ai_enabled`, `ai_cloud_enabled`, `ai_cloud_model`, `ai_review_model`) can turn AI off during a demo.
 
