@@ -3,6 +3,7 @@ import type { SuggestionReaction, SuggestionSet } from "@wibez/core";
 import { api, onSessionChange } from "./session";
 import { clearPendingVenueGenerations, completeVenueSuggestions, withVenueDeadline, VENUE_SUGGESTIONS_SCHEMA } from "../ai/venue-suggestions";
 import { MODE } from "../ai/router";
+import { appendLedger, ledgerEntry } from "../ai/ledger";
 import { useMotionActive } from "./motion";
 import {
   CARD_REFRESH_MS, SUGGESTION_COPY, errorCode, initialReactions, pollDecision, reactionsReducer, suggestionErrorText, visibleOptions,
@@ -48,6 +49,10 @@ export function useSuggestionPolling(setId: string | undefined) {
               const config = await firebase.initHybrid();
               if (!config.aiEnabled || !config.cloudEnabled || !firebase.hybridSupported) throw new Error("Cloud Gemini cannot run here.");
               const output = await firebase.generate({ mode: MODE.ONLY_IN_CLOUD, system: input.system, prompt: input.prompt, schema: VENUE_SUGGESTIONS_SCHEMA, cloudModel: input.model });
+              // The Privacy ledger lists this call: public plan fields and search results only, never chat.
+              const task = input.version > 1 ? "refine_options" : "compose_options";
+              appendLedger(ledgerEntry({ at: new Date(), task, route: { kind: "model", mode: MODE.ONLY_IN_CLOUD, reason: "Public plan fields and search results" },
+                source: output.source, fieldsSent: ["plan fields", "search results"], promptChars: input.system.length + input.prompt.length }));
               return output.text;
             });
           });
