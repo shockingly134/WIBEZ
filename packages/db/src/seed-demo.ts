@@ -1,8 +1,8 @@
 /**
  * Judge demo seed: `pnpm db:seed:demo`
  *
- * Creates the five accounts, the group, a week of chat, private planning
- * profiles and a shared set of four real Kallang options (src/demo/story.ts).
+ * Creates the five accounts, two groups with their chat, private planning
+ * profiles and a shared set of four real Kallang options in each (src/demo/story.ts).
  * Safe to run again: it deletes only the accounts on the demo email domain and
  * the groups they own, then writes everything fresh with dates relative to now.
  *
@@ -19,7 +19,7 @@ import { createHash, randomBytes } from "node:crypto";
 import postgres from "postgres";
 import { requireRootEnv } from "@wibez/core/node";
 import { hashDemoPassword } from "./demo/password";
-import { CHAT, CHECKED_AT, GROUP_NAME, MEMBERS, OPTIONS, REACTIONS, chatTime, demoSaturday, sgtIso, type DemoMemberKey } from "./demo/story";
+import { CHECKED_AT, GROUPS, MEMBERS, OPTIONS, chatTime, demoSaturday, sgtIso, type DemoGroup, type DemoMemberKey } from "./demo/story";
 
 requireRootEnv("DATABASE_URL");
 const DATABASE_URL = process.env.DATABASE_URL!;
@@ -75,68 +75,73 @@ async function main() {
             ${p.budget_limit_cents}, ${p.halal_required}, ${p.priorities}, ${p.weekday_late_ok})`;
       }
     }
-    const owner = ids.priya;
-
-    // ── the group and its chat ──────────────────────────────────────────────
-    const [group] = await tx`INSERT INTO groups (name, kind, created_by, neighbourhood, host_enabled)
-      VALUES (${GROUP_NAME}, 'invite', ${owner}, 'Kallang', true) RETURNING id`;
-    const groupId = group!.id as string;
-    for (const m of MEMBERS) {
-      await tx`INSERT INTO group_members (group_id, user_id, role, joined_at)
-        VALUES (${groupId}, ${ids[m.key]}, ${m.key === "priya" ? "owner" : "member"}, ${new Date(now.getTime() - 30 * 86_400_000)})`;
-    }
-    const [thread] = await tx`INSERT INTO threads (group_id, firestore_path) VALUES (${groupId}, ${`groups/${groupId}/messages`}) RETURNING id`;
-    for (const [daysAgo, time, author, body] of CHAT) {
-      await tx`INSERT INTO dev_messages (thread_id, author_id, body, kind, created_at)
-        VALUES (${thread!.id}, ${ids[author]}, ${body}, 'text', ${chatTime(now, daysAgo, time)})`;
-    }
-
-    // ── the options W found, already shared to the group ────────────────────
-    const date = demoSaturday(now);
-    const windows = [{ start: sgtIso(date, "14:00"), end: sgtIso(date, "21:00") }];
-    const sharedAt = new Date(now.getTime() - 20 * 60_000);
-    const [set] = await tx`INSERT INTO suggestion_sets (group_id, created_by, status, current_version, description,
-        budget_cap_cents, headcount, windows, candidate_dates, activity_hint, shared_at, created_at, updated_at)
-      VALUES (${groupId}, ${owner}, 'ready', 1, 'Welcome-back meetup for Arun: climbing or karaoke, then a halal dinner',
-        4000, ${MEMBERS.length}, ${tx.json(windows)}, ${tx.json([date])}, 'climbing or karaoke', null,
-        ${new Date(sharedAt.getTime() - 5 * 60_000)}, ${sharedAt})
-      RETURNING id`;
-    const setId = set!.id as string;
-    const optionIds: string[] = [];
-    for (const [position, o] of OPTIONS.entries()) {
-      const [row] = await tx`INSERT INTO suggestions (set_id, version, position, title, activity_type, venue_name, area,
-          price_min_cents, price_max_cents, over_budget, availability, hours_snippet, source_url, source_title,
-          source_sha256, checked_at, why_it_fits)
-        VALUES (${setId}, 1, ${position}, ${o.title}, ${o.activity_type}, ${o.venue_name}, ${o.area},
-          ${o.price_min_cents}, ${o.price_max_cents}, ${o.price_min_cents !== null && o.price_min_cents > 4000},
-          ${o.hours_snippet ? "hours_listed" : "not_checked"}, ${o.hours_snippet}, ${o.source_url}, ${o.source},
-          ${sha256(o.source)}, ${CHECKED_AT}, ${o.why_it_fits})
-        RETURNING id`;
-      optionIds.push(row!.id as string);
-    }
-
-    // Shared the way shareSuggestionSet does it: an audited host action, then the card in chat.
-    const meta = { card: "plan_suggestions", set_id: setId, version: 1, option_count: OPTIONS.length };
-    const [audit] = await tx`INSERT INTO host_actions (group_id, tool, input, host_state)
-      VALUES (${groupId}, 'share_suggestions', ${tx.json({ actor_id: owner, set_id: setId, version: 1 })}, 'approved') RETURNING id`;
-    const [card] = await tx`INSERT INTO dev_messages (thread_id, author_id, body, kind, meta, created_at)
-      VALUES (${thread!.id}, ${owner}, ${`Here's what W found for Saturday, vote away!\nPriya Nair shared ${OPTIONS.length} options suggested by W, the AI assistant.`},
-        'host', ${tx.json(meta)}, ${sharedAt}) RETURNING id`;
-    await tx`UPDATE suggestion_sets SET status = 'shared', shared_at = ${sharedAt}, shared_message_id = ${card!.id} WHERE id = ${setId}`;
-    await tx`UPDATE host_actions SET output = ${tx.json({ message_id: card!.id })}, host_state = 'completed', dispatched_at = ${sharedAt} WHERE id = ${audit!.id}`;
-
-    for (const [who, index, reaction] of REACTIONS) {
-      await tx`INSERT INTO suggestion_reactions (suggestion_id, user_id, reaction) VALUES (${optionIds[index]!}, ${ids[who]}, ${reaction})`;
-    }
+    for (const g of GROUPS) await seedGroup(tx, g, ids, now);
   });
 
-  console.log(`Demo seeded: "${GROUP_NAME}", ${MEMBERS.length} members, ${CHAT.length} chat lines, ${OPTIONS.length} real options for Saturday ${demoSaturday(now)}.`);
+  for (const g of GROUPS) {
+    console.log(`Demo seeded: "${g.name}", ${g.members.length} members, ${g.chat.length} chat lines, ${OPTIONS.length} real options for Saturday ${demoSaturday(now, g.weeksLater)}.`);
+  }
   console.log("Sign in as any of:");
   for (const e of emails) console.log(`  ${e}`);
   console.log(`Judge account: ${emails[0]} (has no planning profile yet, so it sees the first-run questions).`);
   console.log(generated
     ? `Password (generated, shown once; set DEMO_PASSWORD in .env to choose your own): ${password}`
     : "Password: the DEMO_PASSWORD value in your .env.");
+}
+
+type Tx = postgres.TransactionSql;
+
+/** One group: members, chat, the options W found, shared to chat the way shareSuggestionSet does it, then votes. */
+async function seedGroup(tx: Tx, g: DemoGroup, ids: Record<DemoMemberKey, string>, now: Date) {
+  const owner = ids[g.owner];
+  const ownerName = MEMBERS.find((m) => m.key === g.owner)!.displayName;
+  const [group] = await tx`INSERT INTO groups (name, kind, created_by, neighbourhood, host_enabled)
+    VALUES (${g.name}, 'invite', ${owner}, 'Kallang', true) RETURNING id`;
+  const groupId = group!.id as string;
+  for (const key of g.members) {
+    await tx`INSERT INTO group_members (group_id, user_id, role, joined_at)
+      VALUES (${groupId}, ${ids[key]}, ${key === g.owner ? "owner" : "member"}, ${new Date(now.getTime() - 30 * 86_400_000)})`;
+  }
+  const [thread] = await tx`INSERT INTO threads (group_id, firestore_path) VALUES (${groupId}, ${`groups/${groupId}/messages`}) RETURNING id`;
+  for (const [daysAgo, time, author, body] of g.chat) {
+    await tx`INSERT INTO dev_messages (thread_id, author_id, body, kind, created_at)
+      VALUES (${thread!.id}, ${ids[author]}, ${body}, 'text', ${chatTime(now, daysAgo, time)})`;
+  }
+
+  const date = demoSaturday(now, g.weeksLater);
+  const windows = [{ start: sgtIso(date, "14:00"), end: sgtIso(date, "21:00") }];
+  const sharedAt = new Date(now.getTime() - 20 * 60_000);
+  const [set] = await tx`INSERT INTO suggestion_sets (group_id, created_by, status, current_version, description,
+      budget_cap_cents, headcount, windows, candidate_dates, activity_hint, created_at, updated_at)
+    VALUES (${groupId}, ${owner}, 'ready', 1, ${g.description}, 4000, ${g.members.length}, ${tx.json(windows)},
+      ${tx.json([date])}, ${g.activityHint}, ${new Date(sharedAt.getTime() - 5 * 60_000)}, ${sharedAt})
+    RETURNING id`;
+  const setId = set!.id as string;
+  const optionIds: string[] = [];
+  for (const [position, o] of OPTIONS.entries()) {
+    const [row] = await tx`INSERT INTO suggestions (set_id, version, position, title, activity_type, venue_name, area,
+        price_min_cents, price_max_cents, over_budget, availability, hours_snippet, source_url, source_title,
+        source_sha256, checked_at, why_it_fits)
+      VALUES (${setId}, 1, ${position}, ${o.title}, ${o.activity_type}, ${o.venue_name}, ${o.area},
+        ${o.price_min_cents}, ${o.price_max_cents}, ${o.price_min_cents !== null && o.price_min_cents > 4000},
+        ${o.hours_snippet ? "hours_listed" : "not_checked"}, ${o.hours_snippet}, ${o.source_url}, ${o.source},
+        ${sha256(o.source)}, ${CHECKED_AT}, ${o.why_it_fits})
+      RETURNING id`;
+    optionIds.push(row!.id as string);
+  }
+
+  const meta = { card: "plan_suggestions", set_id: setId, version: 1, option_count: OPTIONS.length };
+  const [audit] = await tx`INSERT INTO host_actions (group_id, tool, input, host_state)
+    VALUES (${groupId}, 'share_suggestions', ${tx.json({ actor_id: owner, set_id: setId, version: 1 })}, 'approved') RETURNING id`;
+  const [card] = await tx`INSERT INTO dev_messages (thread_id, author_id, body, kind, meta, created_at)
+    VALUES (${thread!.id}, ${owner}, ${`${g.shareNote}\n${ownerName} shared ${OPTIONS.length} options suggested by W, the AI assistant.`},
+      'host', ${tx.json(meta)}, ${sharedAt}) RETURNING id`;
+  await tx`UPDATE suggestion_sets SET status = 'shared', shared_at = ${sharedAt}, shared_message_id = ${card!.id} WHERE id = ${setId}`;
+  await tx`UPDATE host_actions SET output = ${tx.json({ message_id: card!.id })}, host_state = 'completed', dispatched_at = ${sharedAt} WHERE id = ${audit!.id}`;
+
+  for (const [who, index, reaction] of g.reactions) {
+    await tx`INSERT INTO suggestion_reactions (suggestion_id, user_id, reaction) VALUES (${optionIds[index]!}, ${ids[who]}, ${reaction})`;
+  }
 }
 
 main().then(() => sql.end()).catch(async (error) => {

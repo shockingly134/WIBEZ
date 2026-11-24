@@ -1,8 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { rankSuggestions } from "@wibez/core";
-import { CHAT, MEMBERS, OPTIONS, REACTIONS, chatTime, demoSaturday, sgtIso } from "../demo/story";
+import { GROUPS, MEMBERS, OPTIONS, chatTime, demoSaturday, sgtIso, type DemoGroup } from "../demo/story";
 import { SCRYPT, derive, hashDemoPassword } from "../demo/password";
 
 const dollars = (cents: number) => (cents / 100).toFixed(2);
@@ -29,54 +30,87 @@ describe("judge demo story", () => {
 
   it("fits Draft from chat: at most 50 lines, all within 14 days, all in the past, oldest first", () => {
     const now = new Date("2026-11-24T06:00:00.000Z");
-    expect(CHAT.length).toBeLessThanOrEqual(50);
-    const times = CHAT.map(([d, t]) => chatTime(now, d, t).getTime());
-    for (const t of times) {
-      expect(t).toBeLessThan(now.getTime());
-      expect(now.getTime() - t).toBeLessThan(14 * 86_400_000);
+    for (const g of GROUPS) {
+      expect(g.chat.length).toBeLessThanOrEqual(50);
+      const times = g.chat.map(([d, t]) => chatTime(now, d, t).getTime());
+      for (const t of times) {
+        expect(t).toBeLessThan(now.getTime());
+        expect(now.getTime() - t).toBeLessThan(14 * 86_400_000);
+      }
+      expect([...times].sort((a, b) => a - b)).toEqual(times);
     }
-    expect([...times].sort((a, b) => a - b)).toEqual(times);
   });
 
   it("plans a Saturday at least four days ahead, in Singapore time", () => {
     expect(demoSaturday(new Date("2026-11-24T06:00:00.000Z"))).toBe("2026-11-28");
+    expect(demoSaturday(new Date("2026-11-24T06:00:00.000Z"), 1)).toBe("2026-12-05");
     // Thursday 01:00 in Singapore is still Wednesday in UTC.
     expect(demoSaturday(new Date("2026-11-25T17:00:00.000Z"))).toBe("2026-12-05");
     expect(sgtIso("2026-11-28", "14:00")).toBe("2026-11-28T06:00:00.000Z");
   });
 
-  it("only reacts with members and options that exist", () => {
-    const keys = new Set(MEMBERS.map((m) => m.key));
-    for (const [who, i] of REACTIONS) {
-      expect(keys.has(who)).toBe(true);
-      expect(OPTIONS[i]).toBeDefined();
+  it("only uses members, authors and options that exist in each group", () => {
+    for (const g of GROUPS) {
+      const inGroup = new Set(g.members);
+      expect(inGroup.has(g.owner)).toBe(true);
+      for (const [, , author] of g.chat) expect(inGroup.has(author)).toBe(true);
+      for (const [who, i] of g.reactions) {
+        expect(inGroup.has(who)).toBe(true);
+        expect(OPTIONS[i]).toBeDefined();
+      }
     }
   });
 
-  it("gives the engine a real problem: karaoke is the one everyone can go to, and the gate keeps that private", () => {
+  /**
+   * Ranks a group the way the API does, with fresh random uuids for members and
+   * options. The engine breaks ties by id, so the seed's outcome must hold for
+   * any ids the database hands out, not just for one lucky ordering.
+   */
+  const rank = (g: DemoGroup) => {
+    const uid = Object.fromEntries(MEMBERS.map((m) => [m.key, randomUUID()])) as Record<string, string>;
+    const oid: string[] = OPTIONS.map(() => randomUUID());
     const r = rankSuggestions({
       suggestions: OPTIONS.map((o, i) => ({
-        id: `o${i}`, price_min_cents: o.price_min_cents, price_max_cents: o.price_max_cents,
+        id: oid[i]!, price_min_cents: o.price_min_cents, price_max_cents: o.price_max_cents,
         source_text: `${o.source} ${o.hours_snippet ?? ""}`, availability: o.hours_snippet ? "hours_listed" : "not_checked",
         activity_type: o.activity_type,
       })),
-      members: MEMBERS.map((m) => ({
-        user_id: m.key,
+      members: MEMBERS.filter((m) => g.members.includes(m.key)).map((m) => ({
+        user_id: uid[m.key]!,
         limits: m.profile ? {
-          user_id: m.key, halal_required: m.profile.halal_required, budget_limit_cents: m.profile.budget_limit_cents,
+          user_id: uid[m.key]!, halal_required: m.profile.halal_required, budget_limit_cents: m.profile.budget_limit_cents,
           budget_comfort_cents: m.profile.budget_comfort_cents, has_car: false, travel_comfort_min: 45,
           weekday_late_ok: m.profile.weekday_late_ok, priority_factor: m.profile.priorities[0] ?? null,
         } : null,
       })),
-      reactions: REACTIONS.map(([u, i, reaction]) => ({ suggestion_id: `o${i}`, user_id: u, reaction })),
+      reactions: g.reactions.map(([u, i, reaction]) => ({ suggestion_id: oid[i]!, user_id: uid[u]!, reaction })),
       windowEndIso: "2026-11-28T13:00:00.000Z",
     });
-    expect(r.decision.chosen).toBe("o1");
-    const climb = r.decision.trace.options.find((o) => o.optionId === "o0")!;
-    expect(climb.attendable).not.toContain("weiming");
-    // Naming karaoke would hint at someone's budget, so nothing is singled out.
-    expect(r.public.release_view).toBe("none");
-    expect(r.public.top).toBeNull();
+    return { r, chosen: oid.indexOf(r.decision.chosen!), top: r.public.top === null ? null : oid.indexOf(r.public.top),
+      first: oid.indexOf(r.public.order[0]!), climbers: r.decision.trace.options.find((o) => o.optionId === oid[0])!.attendable,
+      weiming: uid.weiming! };
+  };
+  const RUNS = 12;
+
+  it("with Wei Ming: karaoke is the one everyone can go to, and the gate keeps that private", () => {
+    for (let k = 0; k < RUNS; k += 1) {
+      const x = rank(GROUPS[0]!);
+      expect(x.chosen).toBe(1);
+      expect(x.climbers).not.toContain(x.weiming);
+      expect(x.r.public.release_view).toBe("none");
+      expect(x.top).toBeNull();
+    }
+  });
+
+  it("the climbing crew: no limit decides anything, so the gate names Climb Central as the best fit", () => {
+    for (let k = 0; k < RUNS; k += 1) {
+      const x = rank(GROUPS[1]!);
+      expect(x.chosen).toBe(0);
+      expect(x.r.public.release_view).toBe("full");
+      expect(x.top).toBe(0);
+      expect(x.first).toBe(0);
+      expect(x.r.public.top_attend_count).toBeNull();
+    }
   });
 
   it("hashes passwords exactly as the API verifies them", async () => {

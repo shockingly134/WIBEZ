@@ -33,6 +33,8 @@ All five accounts share one password, given in the Devpost testing instructions.
 
 Sign in as other members to vote, or to see that each one's limits stay private.
 
+**A second group, for contrast.** Priya is also in the *Kallang climbing crew*: the same four venues a week later, but without Wei Ming. Nobody's limit decides anything there, so the same engine can safely say which option fits, and the card shows **Best fit for the group** on Climb Central. Open both groups side by side to see the attribution gate hold back in one and release in the other.
+
 Reset everything with `pnpm db:seed:demo` (add `--allow-remote` for the hosted database). Dates move with the day you run it.
 
 ## 2. What to try (about 8 minutes)
@@ -43,7 +45,7 @@ Reset everything with `pnpm db:seed:demo` (add `--allow-remote` for the hosted d
 | 2 | Open **Profile > What left your device** | — | The draft is listed as **On this device · nothing sent**. |
 | 3 | On the shortlist, tap **Would this work for me?** on any option | Device only | A private verdict from your own budget, halal need and notes. Try a different budget: it rechecks and saves nothing. |
 | 4 | Tap **Write it** next to the note when sharing options | Device first | A one-line note. The badge says whether it was written on the device or by cloud Gemini; numbers are always stripped. |
-| 5 | Look at the order of the options | No AI | A planning engine ranks them from each member's sealed limits and Google Maps transit times. In this group karaoke is the only option all five can do (Wei Ming can't afford climbing), but naming it would hint at someone's budget, so the attribution gate shows no *Best fit* badge and keeps W's original order. That is the gate working. |
+| 5 | Compare the options card in both groups | No AI | A planning engine ranks options from each member's sealed limits and Google Maps transit times. In the *Saturday crew*, karaoke is the only option all five can do (Wei Ming can't afford climbing), but naming it would hint at someone's budget, so the attribution gate shows no badge and keeps W's original order. In the *climbing crew* nothing private decides the result, so **Best fit for the group** appears on Climb Central. No count of who can go is ever shown. |
 | 6 | Choose Seoul Garden and say it needs booking | Cloud only (stronger model) | A **Before we book** card: cancellation, deposit, minimum spend and service charge, each with a quote from the venue's own page, and the all-in total in Singapore dollars. Confirming takes two taps. |
 | 7 | Back in the ledger | — | The booking review is listed as **Cloud · sent venue pages, date, headcount**: field names and a character count, never content. |
 

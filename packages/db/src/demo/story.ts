@@ -204,13 +204,75 @@ export const CHAT: readonly [number, string, DemoMemberKey, string][] = [
   [1, "18:41", "priya", "Yup 5. I'll ask W for some options"],
 ];
 
+/** One group in the demo: who is in it, its chat, the votes, and which Saturday it plans. */
+export type DemoGroup = {
+  name: string;
+  members: readonly DemoMemberKey[];
+  /** Who asked W and shared the card. */
+  owner: DemoMemberKey;
+  description: string;
+  activityHint: string;
+  /** Weeks after the first demo Saturday. */
+  weeksLater: number;
+  chat: readonly [number, string, DemoMemberKey, string][];
+  reactions: readonly [DemoMemberKey, number, "up" | "down"][];
+  shareNote: string;
+};
+
+/**
+ * Two groups, the same four venues. With Wei Ming in the group, naming the
+ * best fit would hint at his budget, so the gate shows nothing. The climbing
+ * crew has no limit that decides anything, so the same engine is free to name
+ * Climb Central as the best fit. Judges see the gate both ways.
+ */
+export const GROUPS: readonly DemoGroup[] = [
+  {
+    name: GROUP_NAME,
+    members: ["priya", "aisha", "weiming", "arun", "jiahui"],
+    owner: "priya",
+    description: "Welcome-back meetup for Arun: climbing or karaoke, then a halal dinner",
+    activityHint: "climbing or karaoke",
+    weeksLater: 0,
+    chat: CHAT,
+    reactions: REACTIONS,
+    shareNote: "Here's what W found for Saturday, vote away!",
+  },
+  {
+    name: "Kallang climbing crew",
+    members: ["priya", "aisha", "arun", "jiahui"],
+    owner: "priya",
+    description: "Monthly climb at Kallang, then dinner",
+    activityHint: "bouldering",
+    weeksLater: 1,
+    chat: [
+      [4, "21:05", "jiahui", "Monthly climb is the Saturday after next right?"],
+      [4, "21:07", "priya", "Yes! Same time, 2pm"],
+      [4, "21:10", "arun", "I'm finally back so count me in 💪"],
+      [3, "12:15", "aisha", "My forearms still hurt from last month 😂"],
+      [3, "12:16", "jiahui", "That means it worked"],
+      [2, "19:30", "arun", "Kallang Wave again? Or somewhere new"],
+      [2, "19:33", "priya", "Let me ask W, it can check other places too"],
+      [1, "20:00", "aisha", "Dinner after has to be halal pls"],
+      [1, "20:02", "priya", "Always 👍"],
+    ],
+    // Aisha's down vote on the non-halal dinner matters: without it the gate's
+    // answer here depends on how the database's random ids happen to sort.
+    reactions: [
+      ["jiahui", 0, "up"],
+      ["arun", 0, "up"],
+      ["aisha", 3, "down"],
+    ],
+    shareNote: "Options for our monthly climb",
+  },
+];
+
 /** The Saturday at least four days ahead, as a Singapore date (YYYY-MM-DD). */
-export function demoSaturday(now: Date): string {
+export function demoSaturday(now: Date, weeksLater = 0): string {
   const sgt = new Date(now.getTime() + 8 * 3600_000);
   const day = sgt.getUTCDay();
   let ahead = (6 - day + 7) % 7;
   if (ahead < 4) ahead += 7;
-  const d = new Date(Date.UTC(sgt.getUTCFullYear(), sgt.getUTCMonth(), sgt.getUTCDate() + ahead));
+  const d = new Date(Date.UTC(sgt.getUTCFullYear(), sgt.getUTCMonth(), sgt.getUTCDate() + ahead + 7 * weeksLater));
   return d.toISOString().slice(0, 10);
 }
 
@@ -227,5 +289,5 @@ export function chatTime(now: Date, daysAgo: number, hhmm: string): Date {
   const date = sgt.toISOString().slice(0, 10);
   const at = new Date(sgtIso(date, hhmm));
   // A line "today" that would land in the future is pulled back to just before now.
-  return at.getTime() > now.getTime() ? new Date(now.getTime() - (CHAT.length + 1) * 60_000) : at;
+  return at.getTime() > now.getTime() ? new Date(now.getTime() - 60 * 60_000) : at;
 }
