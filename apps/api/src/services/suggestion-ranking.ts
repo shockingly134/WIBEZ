@@ -60,7 +60,7 @@ async function travelMinutes(
 
 export async function rankSuggestionSet(actor: Actor, setId: string, deps: RankingDeps = {}): Promise<SuggestionRanking> {
   const set = await visibleSet(actor, setId);
-  const suggestions = await sql`SELECT id, venue_name, area, price_min_cents, price_max_cents, availability, source_title, hours_snippet
+  const suggestions = await sql`SELECT id, venue_name, area, activity_type, price_min_cents, price_max_cents, availability, source_title, hours_snippet
     FROM suggestions WHERE set_id = ${setId}::uuid AND version = ${set.current_version} AND removed_at IS NULL ORDER BY position`;
   // A member's limits for this group win; with none set, their first-run profile stands in (45-minute travel default).
   const members = await sql`SELECT gm.user_id,
@@ -103,6 +103,7 @@ export async function rankSuggestionSet(actor: Actor, setId: string, deps: Ranki
       // Only verbatim source text is scanned for "++" and halal: never model prose.
       source_text: `${s.source_title ?? ""} ${s.hours_snippet ?? ""}`,
       availability: s.availability as string,
+      activity_type: (s.activity_type as string | null) ?? null,
     })),
     members: members.map((m) => ({
       user_id: m.user_id as string,

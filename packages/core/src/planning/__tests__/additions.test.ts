@@ -258,3 +258,17 @@ describe("travel fairness (addition 5)", () => {
     expect(PLANNING_PARAMS_V2.travelSpreadPenalty).toBe(0.8);
   });
 });
+
+describe("halal gate applies to meals only", () => {
+  const base = { id: "x", price_min_cents: 3140, price_max_cents: 3140, source_text: "Climb Central entry", availability: "hours_listed" };
+  it("lets a halal member attend a climbing gym or karaoke room that never mentions halal", () => {
+    expect(candidateOption({ ...base, activity_type: "bouldering" }, null).halalOk).toBe(true);
+    expect(candidateOption({ ...base, activity_type: "Karaoke" }, null).halalOk).toBe(true);
+  });
+  it("keeps the strict gate for food and for an unknown type", () => {
+    expect(candidateOption({ ...base, activity_type: "dinner" }, null).halalOk).toBe(false);
+    expect(candidateOption({ ...base, activity_type: null }, null).halalOk).toBe(false);
+    expect(candidateOption(base, null).halalOk).toBe(false);
+    expect(candidateOption({ ...base, activity_type: "buffet", source_text: "Halal grill & hotpot buffet" }, null).halalOk).toBe(true);
+  });
+});

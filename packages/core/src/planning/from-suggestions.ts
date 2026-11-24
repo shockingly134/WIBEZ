@@ -89,6 +89,17 @@ export function reactionsToVotes(rows: readonly SuggestionReactionRow[]): Record
 
 // ── the round ────────────────────────────────────────────────────────────────
 
+/**
+ * Activities where nobody needs the venue to be halal-certified, because the
+ * activity itself is not a meal (climbing, karaoke, bowling…). Anything not on
+ * this list, including an unknown type, keeps the strict halal gate.
+ */
+const NOT_A_MEAL = /\b(climb|climbing|boulder|bouldering|karaoke|ktv|bowling|escape|badminton|futsal|cycling|kayak|kayaking|board games?|museum|cinema|movie|arcade|hike|hiking|trampoline|ice skating|laser tag)\b/i;
+
+export function isNotAMeal(activityType: string | null | undefined): boolean {
+  return typeof activityType === "string" && NOT_A_MEAL.test(activityType);
+}
+
 /** A verified option as the suggestions table stores it, plus the source text the gate checked. */
 export type RankableSuggestion = {
   id: string;
@@ -98,6 +109,8 @@ export type RankableSuggestion = {
   source_text: string;
   /** From the gate: "hours_listed" when opening hours were quoted from the source. */
   availability: string;
+  /** The option's activity type. A non-meal activity passes the halal gate; absent = strict. */
+  activity_type?: string | null;
 };
 
 /** A member's sealed limits, as member_planning_constraints stores them. null = the member set none. */
@@ -146,7 +159,7 @@ export function candidateOption(s: RankableSuggestion, windowEndIso: string | nu
   return {
     id: s.id,
     pricePerHeadCents: listed === null ? 0 : allInCents(listed, mentionsPlusPlus(s.source_text)),
-    halalOk: mentionsHalal(s.source_text),
+    halalOk: mentionsHalal(s.source_text) || isNotAMeal(s.activity_type),
     endsLateOnWeekday: timing.endsLateOnWeekday,
     ...(listed === null ? { priceKnown: false } : {}),
     ...(s.availability !== "hours_listed" ? { hoursKnown: false } : {}),
