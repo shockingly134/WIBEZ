@@ -255,8 +255,7 @@ export const GROUPS: readonly DemoGroup[] = [
       [1, "20:00", "aisha", "Dinner after has to be halal pls"],
       [1, "20:02", "priya", "Always 👍"],
     ],
-    // Aisha's down vote on the non-halal dinner matters: without it the gate's
-    // answer here depends on how the database's random ids happen to sort.
+    // Aisha passes on the non-halal dinner.
     reactions: [
       ["jiahui", 0, "up"],
       ["arun", 0, "up"],

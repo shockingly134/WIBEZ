@@ -272,3 +272,47 @@ describe("halal gate applies to meals only", () => {
     expect(candidateOption({ ...base, activity_type: "buffet", source_text: "Halal grill & hotpot buffet" }, null).halalOk).toBe(true);
   });
 });
+
+describe("ranking does not depend on how random ids sort", () => {
+  // Two options with no listed price and no votes tie exactly on W. The engine
+  // breaks ties by id, so ranking runs on position aliases: W's own order wins.
+  const limits = (over: Partial<NonNullable<MemberLimitsRow>> = {}): MemberLimitsRow => ({
+    user_id: "x", halal_required: false, budget_limit_cents: null, budget_comfort_cents: null, has_car: false,
+    travel_comfort_min: 45, weekday_late_ok: true, priority_factor: null, ...over,
+  });
+  const run = (ids: string[], users: string[]) => rankSuggestions({
+    suggestions: [
+      { id: ids[0]!, price_min_cents: 3140, price_max_cents: 4040, source_text: "Climb entry 31.40", availability: "hours_listed", activity_type: "bouldering" },
+      { id: ids[1]!, price_min_cents: null, price_max_cents: null, source_text: "Karaoke room per hour", availability: "hours_listed", activity_type: "karaoke" },
+      { id: ids[2]!, price_min_cents: null, price_max_cents: null, source_text: "Dinner, 10% service charge", availability: "hours_listed", activity_type: "dinner" },
+    ],
+    members: [
+      { user_id: users[0]!, limits: null },
+      { user_id: users[1]!, limits: limits({ halal_required: true, budget_limit_cents: 5000, budget_comfort_cents: 3500 }) },
+      { user_id: users[2]!, limits: limits({ budget_limit_cents: 6000, budget_comfort_cents: 4000 }) },
+      { user_id: users[3]!, limits: limits({ budget_limit_cents: 7000, budget_comfort_cents: 4000 }) },
+    ],
+    reactions: [{ suggestion_id: ids[0]!, user_id: users[3]!, reaction: "up" }, { suggestion_id: ids[0]!, user_id: users[2]!, reaction: "up" }],
+    windowEndIso: null,
+  });
+  const shape = (r: ReturnType<typeof run>, ids: string[]) => ({
+    view: r.public.release_view,
+    top: r.public.top === null ? null : ids.indexOf(r.public.top),
+    order: r.public.order.map((id) => ids.indexOf(id)),
+    chosen: r.decision.chosen === null ? null : ids.indexOf(r.decision.chosen),
+    shortlist: r.decision.shortlist.map((id) => ids.indexOf(id)),
+  });
+
+  it("gives the same answer whichever way the ids sort, and returns the real ids", () => {
+    const users = ["u-a", "u-b", "u-c", "u-d"];
+    const orders = [["a", "b", "c"], ["c", "b", "a"], ["b", "c", "a"], ["zz-1", "aa-2", "mm-3"]];
+    const shapes = orders.map((ids) => {
+      const r = run(ids, users);
+      for (const id of [...r.public.order, ...r.decision.shortlist, ...r.decision.trace.options.map((o) => o.optionId)]) expect(ids).toContain(id);
+      return shape(r, ids);
+    });
+    for (const s of shapes) expect(s).toEqual(shapes[0]);
+    // And the same for any order of member ids.
+    expect(shape(run(orders[0]!, ["z", "y", "x", "w"]), orders[0]!)).toEqual(shapes[0]);
+  });
+});

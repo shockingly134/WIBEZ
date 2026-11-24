@@ -237,24 +237,62 @@ export type PublicRanking = {
   release_view: ReleaseViewName;
 };
 
+/**
+ * The engine breaks an exact tie in W by option id. Suggestion ids are random
+ * uuids, so two options with identical cells (say two with no listed price and
+ * no votes) used to be ordered by chance, and that chance changed what the
+ * attribution gate would release for the very same group. Ranking runs on
+ * position aliases instead ("p0", "p1"…, sorting in W's own listing order), so
+ * a tie goes to the option W listed first, and the same facts always give the
+ * same answer. Ids are mapped back before anything is returned.
+ */
+const positionAlias = (i: number) => `p${String(i).padStart(2, "0")}`;
+
+function relabelDecision(d: PlanDecision, back: (id: string) => string): PlanDecision {
+  const opt = (id: string | null) => (id === null ? null : back(id));
+  return {
+    ...d,
+    chosen: opt(d.chosen),
+    shortlist: d.shortlist.map(back),
+    trace: {
+      ...d.trace,
+      cells: d.trace.cells.map((c) => ({ ...c, optionId: back(c.optionId) })),
+      options: d.trace.options.map((o) => ({ ...o, optionId: back(o.optionId) })),
+      inclusiveBest: opt(d.trace.inclusiveBest),
+      majorityBest: opt(d.trace.majorityBest),
+      drySpell: { ...d.trace.drySpell, candidate: opt(d.trace.drySpell.candidate) },
+    },
+  };
+}
+
 export function rankSuggestions(input: SuggestionRoundInput, params: PlanningParams = PLANNING_PARAMS_V2): { decision: PlanDecision; public: PublicRanking } {
-  const round = buildSuggestionRound(input);
-  const decision = decidePlan(round, params);
   const original = input.suggestions.map((s) => s.id);
+  const toAlias = new Map(original.map((id, i) => [id, positionAlias(i)] as const));
+  const fromAlias = new Map(original.map((id, i) => [positionAlias(i), id] as const));
+  const back = (alias: string) => fromAlias.get(alias) ?? alias;
+  const aliased: SuggestionRoundInput = {
+    ...input,
+    suggestions: input.suggestions.map((s) => ({ ...s, id: toAlias.get(s.id)! })),
+    reactions: input.reactions.flatMap((r) => toAlias.has(r.suggestion_id) ? [{ ...r, suggestion_id: toAlias.get(r.suggestion_id)! }] : []),
+    ...(input.travelMin ? { travelMin: (alias: string, userId: string) => input.travelMin!(back(alias), userId) } : {}),
+  };
+  const round = buildSuggestionRound(aliased);
+  const aliasDecision = decidePlan(round, params);
+  const decision = relabelDecision(aliasDecision, back);
   let release: ReturnType<typeof chooseRelease>["release"];
   try {
-    release = chooseRelease(round, decision, defaultRoundPriors(round), EMPTY_LEDGER, { planning: params }).release;
+    release = chooseRelease(round, aliasDecision, defaultRoundPriors(round), EMPTY_LEDGER, { planning: params }).release;
   } catch {
     release = { view: "none", payload: { view: "none" }, maxLift: 0, method: "over_limit" };
   }
   const p = release.payload;
-  const lifted = p.view === "full" || p.view === "chosen_and_shortlist" ? [p.chosen, ...p.shortlist]
+  const lifted = (p.view === "full" || p.view === "chosen_and_shortlist" ? [p.chosen, ...p.shortlist]
     : p.view === "chosen_only" ? [p.chosen]
-    : p.view === "shortlist_set" ? original.filter((id) => p.options.includes(id))
-    : [];
-  const first = [...new Set(lifted.filter((id): id is string => !!id))];
+    : p.view === "shortlist_set" ? original.filter((id) => p.options.includes(toAlias.get(id)!)).map((id) => toAlias.get(id)!)
+    : []).filter((id): id is string => !!id).map(back);
+  const first = [...new Set(lifted)];
   const order = [...first, ...original.filter((id) => !first.includes(id))];
-  const top = p.view === "full" || p.view === "chosen_and_shortlist" || p.view === "chosen_only" ? p.chosen : null;
+  const top = p.view === "full" || p.view === "chosen_and_shortlist" || p.view === "chosen_only" ? (p.chosen === null ? null : back(p.chosen)) : null;
   return {
     decision,
     public: {
