@@ -28,7 +28,7 @@ describe("booking review copy", () => {
   });
   it("orders options by the engine, leaving unknown ones at the end", () => {
     const opts = [{ id: "a" }, { id: "b" }, { id: "c" }];
-    const ranking = { set_id: "s", mode: "include" as const, order: ["c", "a"], top: "c", top_attend_count: 3, member_count: 3, travel_checked: false, params_version: 2 };
+    const ranking = { set_id: "s", mode: "include" as const, order: ["c", "a"], top: "c", top_attend_count: 3, member_count: 3, travel_checked: false, params_version: 2, release_view: "full" as const };
     expect(rankedOrder(opts, ranking).map((o) => o.id)).toEqual(["c", "a", "b"]);
     expect(rankedOrder(opts, { ...ranking, mode: "too_few_members" }).map((o) => o.id)).toEqual(["a", "b", "c"]);
   });

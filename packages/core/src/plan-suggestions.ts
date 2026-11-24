@@ -261,7 +261,8 @@ export function createPlanSuggestionsClient(request: SuggestionRequest) {
 /** GET /suggestion-sets/:id/ranking. The engine trace never leaves the server. */
 export const SuggestionRankingSchema = z.object({
   set_id: z.string().uuid(),
-  mode: z.enum(["include", "majority", "insufficient_options", "too_few_members"]),
+  /** Released only in the "full" view; null whenever the gate holds it back. */
+  mode: z.enum(["include", "majority", "insufficient_options", "too_few_members"]).nullable(),
   /** Option ids, best first. */
   order: z.array(z.string().uuid()),
   top: z.string().uuid().nullable(),
@@ -269,6 +270,8 @@ export const SuggestionRankingSchema = z.object({
   member_count: z.number().int(),
   travel_checked: z.boolean(),
   params_version: z.number().int(),
+  /** What the attribution gate released. "none" keeps the original order and no top pick. */
+  release_view: z.enum(["full", "chosen_and_shortlist", "chosen_only", "shortlist_set", "none"]),
 });
 export type SuggestionRanking = z.infer<typeof SuggestionRankingSchema>;
 

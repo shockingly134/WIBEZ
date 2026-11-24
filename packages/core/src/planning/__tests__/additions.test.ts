@@ -4,7 +4,7 @@ import { decidePlan } from "../decide";
 import { PLANNING_PARAMS, PLANNING_PARAMS_V2 } from "../params";
 import {
   allInCents, buildSuggestionRound, candidateOption, mentionsHalal, mentionsPlusPlus, rankSuggestions,
-  reactionsToVotes, windowTiming, type MemberLimitsRow, type RankableSuggestion,
+  reactionsToVotes, travelSpreadUneven, windowTiming, type MemberLimitsRow, type RankableSuggestion,
 } from "../from-suggestions";
 import type { CellInput, PlanningConstraints } from "../types";
 
@@ -123,9 +123,13 @@ describe("rankSuggestions", () => {
       reactions: [],
       windowEndIso: null,
     });
-    expect(r.public.top).toBe("cheap");
-    expect(r.public.order[0]).toBe("cheap");
-    expect(r.public.top_attend_count).toBe(3);
+    // The solver picks the affordable option; the attribution gate decides how much of that the group sees.
+    expect(r.decision.chosen).toBe("cheap");
+    expect(["full", "chosen_and_shortlist", "chosen_only", "shortlist_set", "none"]).toContain(r.public.release_view);
+    if (r.public.top !== null) { expect(r.public.top).toBe("cheap"); expect(r.public.order[0]).toBe("cheap"); }
+    expect([...r.public.order].sort()).toEqual(["cheap", "pricey", "unknown"]);
+    // A count of who can attend can reveal a limit, so it is never released.
+    expect(r.public.top_attend_count).toBeNull();
     expect(r.public.params_version).toBe(2);
     expect(JSON.stringify(r.public)).not.toContain("budget");
   });
@@ -193,5 +197,64 @@ describe("planning profile", () => {
     expect(reliesOnTransit(["transit", "ride_hail"])).toBe(true);
     expect(reliesOnTransit(["transit", "drive"])).toBe(false);
     expect(reliesOnTransit([])).toBe(true);
+  });
+});
+
+describe("attribution gate on the ranking", () => {
+  it("releases nothing about a member when only their private limit decides, and keeps the original order then", () => {
+    const limits = (over: Partial<NonNullable<MemberLimitsRow>> = {}): MemberLimitsRow => ({
+      user_id: "x", halal_required: false, budget_limit_cents: null, budget_comfort_cents: null, has_car: false,
+      travel_comfort_min: 30, weekday_late_ok: true, priority_factor: null, ...over,
+    });
+    const r = rankSuggestions({
+      suggestions: [
+        { id: "a", price_min_cents: 9000, price_max_cents: null, source_text: "Fine dining $90", availability: "hours_listed" },
+        { id: "b", price_min_cents: 1500, price_max_cents: null, source_text: "Hawker $15", availability: "hours_listed" },
+      ],
+      members: [{ user_id: "u1", limits: limits({ budget_limit_cents: 2000 }) }, { user_id: "u2", limits: null }],
+      reactions: [], windowEndIso: null,
+    });
+    if (r.public.release_view === "none") expect(r.public.order).toEqual(["a", "b"]);
+    expect(JSON.stringify(r.public)).not.toMatch(/2000|u1|u2|budget/);
+  });
+});
+
+describe("travel fairness (addition 5)", () => {
+  it("flags a trip more than twice the median, and only with enough checked trips", () => {
+    expect(travelSpreadUneven([15, 15, 15, 15, 70])).toBe(true);
+    expect(travelSpreadUneven([20, 25, 30, 40])).toBe(false);
+    expect(travelSpreadUneven([10, 70])).toBe(false); // a pair never trips it
+    expect(travelSpreadUneven([0, 0, 2, 30])).toBe(false); // median under 5 minutes
+    expect(travelSpreadUneven([15, 15, 30])).toBe(false); // exactly 2× is not over
+  });
+
+  it("drops an uneven option below an even one with the same cells otherwise", () => {
+    const limits = (): MemberLimitsRow => ({
+      user_id: "x", halal_required: false, budget_limit_cents: null, budget_comfort_cents: null, has_car: false,
+      travel_comfort_min: 120, weekday_late_ok: true, priority_factor: null,
+    });
+    const users = ["m1", "m2", "m3", "m4", "m5"];
+    const trips: Record<string, number[]> = { even: [25, 25, 25, 25, 25], uneven: [15, 15, 15, 15, 70] };
+    const input = {
+      suggestions: [
+        { id: "even", price_min_cents: 2000, price_max_cents: null, source_text: "$20", availability: "hours_listed" as const },
+        { id: "uneven", price_min_cents: 2000, price_max_cents: null, source_text: "$20", availability: "hours_listed" as const },
+      ],
+      members: users.map((u) => ({ user_id: u, limits: limits() })),
+      reactions: [], windowEndIso: null,
+      travelMin: (s: string, u: string) => trips[s]![users.indexOf(u)]!,
+    };
+    const round = buildSuggestionRound(input);
+    expect(round.options.find((o) => o.id === "uneven")?.travelSpreadUneven).toBe(true);
+    expect(round.options.find((o) => o.id === "even")?.travelSpreadUneven).toBeUndefined();
+    const { decision } = rankSuggestions(input);
+    const w = (id: string) => decision.trace.options.find((o) => o.optionId === id)!.score;
+    expect(w("uneven")).toBeLessThan(w("even"));
+    expect(decision.chosen).toBe("even");
+  });
+
+  it("leaves version 1 scoring untouched", () => {
+    expect(PLANNING_PARAMS.travelSpreadPenalty).toBe(1);
+    expect(PLANNING_PARAMS_V2.travelSpreadPenalty).toBe(0.8);
   });
 });

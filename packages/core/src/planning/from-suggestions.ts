@@ -8,6 +8,7 @@
  */
 
 import { decidePlan } from "./decide";
+import { chooseRelease, defaultRoundPriors, EMPTY_LEDGER, type ReleaseViewName } from "./attribution";
 import { PLANNING_PARAMS_V2, type PlanningParams } from "./params";
 import type { CandidateOption, MemberInput, PlanDecision, PlanRoundInput, SoftFactor, Vote } from "./types";
 import { SOFT_FACTORS } from "./types";
@@ -183,38 +184,74 @@ export function buildSuggestionRound(input: SuggestionRoundInput): PlanRoundInpu
       travelMin[o.id]![m.id] = t === null ? 0 : Math.max(0, Math.round(t));
     }
   }
-  return { members, options, votes, travelMin };
+  // Travel fairness reads only checked trips, so an unchecked route never makes an option look uneven.
+  const flagged = options.map((o) => {
+    const checked = members.map((m) => input.travelMin?.(o.id, m.id) ?? null).filter((t): t is number => t !== null);
+    return travelSpreadUneven(checked) ? { ...o, travelSpreadUneven: true } : o;
+  });
+  return { members, options: flagged, votes, travelMin };
+}
+
+/**
+ * Travel fairness: true when the longest trip is more than twice the median.
+ * Needs at least three checked trips and a median of at least 5 minutes, so a
+ * pair, or a venue next door to most of the group, never trips it by itself.
+ */
+export function travelSpreadUneven(minutes: readonly number[]): boolean {
+  if (minutes.length < 3) return false;
+  const sorted = [...minutes].map((m) => Math.max(0, m)).sort((a, b) => a - b);
+  const mid = sorted.length / 2;
+  const median = sorted.length % 2 === 1 ? sorted[Math.floor(mid)]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+  return median >= 5 && sorted[sorted.length - 1]! > 2 * median;
 }
 
 /**
  * What the group may see of a ranking. The trace (every member's gates and
- * factors) never leaves the server. Until the attribution gate is wired, the
- * group sees the order and, for the top option only, how many can attend.
+ * factors) never leaves the server, and the attribution gate decides how much
+ * of the decision is released so no member can learn much about another's
+ * halal need or budget limit. Options are always listed in their original
+ * position; only what the gate releases is lifted to the top.
  */
 export type PublicRanking = {
-  mode: PlanDecision["mode"];
+  mode: PlanDecision["mode"] | null;
   order: string[];
   top: string | null;
+  /** How many can attend the top option. Never released: a count can reveal a limit. */
   top_attend_count: number | null;
   member_count: number;
   params_version: number;
+  /** Which view the attribution gate released ("none" shows the options in their original order). */
+  release_view: ReleaseViewName;
 };
 
 export function rankSuggestions(input: SuggestionRoundInput, params: PlanningParams = PLANNING_PARAMS_V2): { decision: PlanDecision; public: PublicRanking } {
-  const decision = decidePlan(buildSuggestionRound(input), params);
-  const byScore = [...decision.trace.options].sort((a, b) => b.score - a.score || (a.optionId < b.optionId ? -1 : 1));
-  const order = [...decision.shortlist, ...byScore.map((o) => o.optionId).filter((id) => !decision.shortlist.includes(id))];
-  const top = decision.chosen;
-  const topTrace = top ? decision.trace.options.find((o) => o.optionId === top) : undefined;
+  const round = buildSuggestionRound(input);
+  const decision = decidePlan(round, params);
+  const original = input.suggestions.map((s) => s.id);
+  let release: ReturnType<typeof chooseRelease>["release"];
+  try {
+    release = chooseRelease(round, decision, defaultRoundPriors(round), EMPTY_LEDGER, { planning: params }).release;
+  } catch {
+    release = { view: "none", payload: { view: "none" }, maxLift: 0, method: "over_limit" };
+  }
+  const p = release.payload;
+  const lifted = p.view === "full" || p.view === "chosen_and_shortlist" ? [p.chosen, ...p.shortlist]
+    : p.view === "chosen_only" ? [p.chosen]
+    : p.view === "shortlist_set" ? original.filter((id) => p.options.includes(id))
+    : [];
+  const first = [...new Set(lifted.filter((id): id is string => !!id))];
+  const order = [...first, ...original.filter((id) => !first.includes(id))];
+  const top = p.view === "full" || p.view === "chosen_and_shortlist" || p.view === "chosen_only" ? p.chosen : null;
   return {
     decision,
     public: {
-      mode: decision.mode,
+      mode: p.view === "full" ? p.mode : null,
       order,
       top,
-      top_attend_count: topTrace ? topTrace.attendable.length : null,
+      top_attend_count: null,
       member_count: decision.trace.memberCount,
       params_version: decision.trace.paramsVersion,
+      release_view: release.view,
     },
   };
 }

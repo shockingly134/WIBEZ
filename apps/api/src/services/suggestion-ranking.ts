@@ -81,7 +81,7 @@ export async function rankSuggestionSet(actor: Actor, setId: string, deps: Ranki
     WHERE gm.group_id = ${set.group_id} AND gm.left_at IS NULL ORDER BY gm.user_id`;
   const base = {
     set_id: setId, order: suggestions.map((s) => s.id as string), top: null, top_attend_count: null,
-    member_count: members.length, travel_checked: false, params_version: 2,
+    member_count: members.length, travel_checked: false, params_version: 2, release_view: "none" as const,
   };
   if (members.length < 2 || suggestions.length === 0) return { ...base, mode: "too_few_members" };
 

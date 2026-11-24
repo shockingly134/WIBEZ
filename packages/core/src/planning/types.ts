@@ -77,6 +77,12 @@ export interface CandidateOption {
   hoursKnown?: boolean;
   /** Ends after the last MRT train (about 23:30). Absent = false. */
   endsAfterLastTrain?: boolean;
+  /**
+   * The longest checked trip to this option is more than twice the median
+   * (travel fairness: one member at 70 minutes must not hide behind four at 15).
+   * Multiplies W by `travelSpreadPenalty`. Absent = false.
+   */
+  travelSpreadUneven?: boolean;
 }
 
 export interface PlanRoundInput {
