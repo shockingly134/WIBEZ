@@ -7,7 +7,7 @@ import { BOOKING_COPY, rankedOrder } from "@/lib/booking-review";
 import { api } from "@/lib/session";
 import { useSuggestionCard } from "@/lib/use-suggestion-set";
 import {
-  SUGGESTION_COPY, chosenOption, copyFor, isRunning, optionView, permissionsFor, visibleOptions,
+  SUGGESTION_COPY, chosenOption, copyFor, isDemoContent, isRunning, optionView, permissionsFor, visibleOptions,
   type ReactionEntry,
 } from "@/lib/plan-suggestions";
 import { PlanOptionPreview } from "./plan-option-preview";
@@ -155,7 +155,7 @@ export const SuggestionCard = memo(function SuggestionCard({ meta, readOnlyReaso
             )}
             <PlanOptionPreview option={option} index={i} detailContent={<>
               <OptionBody view={view} variant="full" showHeading={false} budgetTag={SUGGESTION_COPY.overBudget} />
-              <UncheckedTerms />
+              <UncheckedTerms demo={isDemoContent(option.title, [option.source_url])} />
             </>} />
             <FitCheck groupId={set.group_id} option={option} />
             <Reactions title={view.title} entry={entry} disabled={reactDisabled}
