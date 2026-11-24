@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { ok } from "../http";
 import { requireAuth } from "../middleware/auth";
 import {
-  claimFirebaseSuggestions, submitFirebaseSuggestions, assertFeatureEnabled, chooseSuggestion, getSuggestionSet, listSharedSets, reactToSuggestion,
+  claimFirebaseSuggestions, submitFirebaseSuggestions, getModelInput, submitModelOutput, failModel, assertFeatureEnabled, chooseSuggestion, getSuggestionSet, listSharedSets, reactToSuggestion,
   refineSuggestionSet, removeSuggestion, shareSuggestionSet, startSuggestionSet,
 } from "../services/plan-suggestions";
 
@@ -34,5 +34,13 @@ planSuggestionRoutes.post("/suggestion-sets/:id/choose", async (c) =>
 planSuggestionRoutes.put("/suggestions/:id/reaction", async (c) =>
   ok(c, await reactToSuggestion(c.get("actor"), c.req.param("id"), await json(c))));
 
+planSuggestionRoutes.get("/suggestion-sets/:id/model-input", async c =>
+  ok(c, await getModelInput(c.get("actor"), c.req.param("id"))));
+planSuggestionRoutes.post("/suggestion-sets/:id/model-output", async c =>
+  ok(c, await submitModelOutput(c.get("actor"), c.req.param("id"), await json(c))));
+planSuggestionRoutes.post("/suggestion-sets/:id/model-failed", async c =>
+  ok(c, await failModel(c.get("actor"), c.req.param("id"), await json(c))));
+
+// Preserve main's claimed-generation protocol for the existing review screen.
 planSuggestionRoutes.post("/suggestion-sets/:id/generation", async c => ok(c, await claimFirebaseSuggestions(c.get("actor"), c.req.param("id"))));
 planSuggestionRoutes.post("/suggestion-sets/:id/generation/output", async c => ok(c, await submitFirebaseSuggestions(c.get("actor"), c.req.param("id"), await json(c))));

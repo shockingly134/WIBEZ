@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { createClient } from "../client";
 import {
-  ChooseSuggestionSchema, ModelSuggestionsOutputSchema, RefineSuggestionSetSchema,
+  createPlanSuggestionsClient, ChooseSuggestionSchema, ModelSuggestionsOutputSchema, RefineSuggestionSetSchema,
   StartSuggestionSetSchema, SuggestionAvailabilitySchema, SuggestionCardMetaSchema,
-  SuggestionReactionBodySchema,
+  SuggestionReactionBodySchema, BrowserModelSuggestionsSchema, ModelInputSchema, ModelOutputBodySchema, ModelFailedBodySchema, SUGGESTIONS_RESPONSE_SCHEMA,
 } from "../plan-suggestions";
 
 const window = { start: "2026-12-05T10:00:00+08:00", end: "2026-12-05T13:00:00+08:00", preference: 1 };
@@ -69,5 +69,38 @@ describe("plan suggestion client", () => {
     ]);
     expect(calls[2]![2]).toEqual({ prompt: "cheaper" });
     expect(calls[5]![2]).toEqual({ reaction: null });
+  });
+});
+
+describe("browser inference contract", () => {
+  const option = {title:"Bowling",activity_type:"bowling",venue_name:"Lanes",area:"",source_url:"https://a.sg",price_min_sgd:"5.50",price_max_sgd:"",hours_snippet:"",why_it_fits:"Group activity"};
+  it("accepts bounded all-string output, rejecting numeric/null/extra fields", () => {
+    expect(BrowserModelSuggestionsSchema.safeParse({suggestions:[option]}).success).toBe(true);
+    for (const bad of [{...option,price_min_sgd:5.5},{...option,area:null},{...option,member_names:["A"]}])
+      expect(BrowserModelSuggestionsSchema.safeParse({suggestions:[bad]}).success).toBe(false);
+    expect(BrowserModelSuggestionsSchema.safeParse({suggestions:Array(6).fill(option)}).success).toBe(false);
+    expect(BrowserModelSuggestionsSchema.safeParse({suggestions:[{...option,price_min_sgd:'x'.repeat(13)}]}).success).toBe(false);
+  });
+  it("exports a JSON schema without nullable fields and bounds submitted raw output", () => {
+    const item = SUGGESTIONS_RESPONSE_SCHEMA.properties.suggestions.items;
+    expect([...item.required].sort()).toEqual(Object.keys(option).sort());
+    expect(Object.values(item.properties).every(p => p.type === 'string')).toBe(true);
+    expect(ModelInputSchema.safeParse({version:1,system:'system',prompt:'prompt',schema:SUGGESTIONS_RESPONSE_SCHEMA}).success).toBe(true);
+    const body = {version:1,raw:JSON.stringify({suggestions:[option]}),source:'IN_CLOUD',model:'gemini-test'};
+    expect(ModelOutputBodySchema.safeParse(body).success).toBe(true);
+    for (const extra of [{raw:'x'.repeat(20001)},{version:0},{source:'unknown'},{sources:[]}])
+      expect(ModelOutputBodySchema.safeParse({...body,...extra}).success).toBe(false);
+    expect(ModelFailedBodySchema.safeParse({version:1,code:'no_model'}).success).toBe(true);
+    expect(ModelFailedBodySchema.safeParse({version:1,code:'arbitrary provider response'}).success).toBe(false);
+  });
+  it("exposes the three handoff client calls", async () => {
+    const request = vi.fn(async () => ({})) as never;
+    const client = createPlanSuggestionsClient(request);
+    await client.getModelInput('set');
+    await client.submitModelOutput('set',{version:1,raw:'{}',source:'ON_DEVICE',model:'nano'});
+    await client.failModel('set',{version:1,code:'model_error'});
+    expect(request).toHaveBeenNthCalledWith(1,'GET','/suggestion-sets/set/model-input');
+    expect(request).toHaveBeenNthCalledWith(2,'POST','/suggestion-sets/set/model-output',expect.objectContaining({source:'ON_DEVICE'}));
+    expect(request).toHaveBeenNthCalledWith(3,'POST','/suggestion-sets/set/model-failed',{version:1,code:'model_error'});
   });
 });

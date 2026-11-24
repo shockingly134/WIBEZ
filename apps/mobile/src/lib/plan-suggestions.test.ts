@@ -36,7 +36,7 @@ function set(o: Partial<SuggestionSet> = {}): SuggestionSet {
     id: SET_ID, group_id: GROUP, created_by: ME, status: "ready", current_version: 1, generating_version: null,
     refinements_used: 0, refinements_left: 5, description: "Something chill", budget_cap_cents: 3000, headcount: 4,
     candidate_dates: ["2026-12-05"], activity_hint: "bowling", failure_reason: null, last_error: null, shared_at: null,
-    shared_message_id: null, request_id: null, chosen_suggestion_id: null, is_creator: true, sent_to_providers: [],
+    shared_message_id: null, request_id: null, chosen_suggestion_id: null, needs_model: false, is_creator: true, sent_to_providers: [],
     created_at: "2026-11-17T03:00:00.000Z", updated_at: "2026-11-17T03:00:00.000Z",
     suggestions: [option(1), option(2), option(3)], ...o,
   };

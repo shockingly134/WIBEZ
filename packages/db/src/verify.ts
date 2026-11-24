@@ -45,13 +45,14 @@ const TRIGGERS: [table: string, trigger: string][] = [
   ["suggestion_sets", "suggestion_set_live_creator"],
   ["suggestion_reactions", "suggestion_reaction_live_member"],
   ["group_members", "group_member_departure_purges_suggestion_drafts"],
+  ["group_members", "group_member_departure_purges_suggestion_sources"],
 ];
 
 const FUNCTIONS = [
   "transition_request", "is_active_member", "claim_host_run", "finish_host_run",
   "extend_host_run_lease", "grant_app_role",
   "require_live_private_owner", "require_live_planning_member", "purge_departed_planning_constraints",
-  "require_live_suggestion_creator", "require_live_suggestion_reactor", "purge_departed_suggestion_drafts",
+  "require_live_suggestion_creator", "require_live_suggestion_reactor", "purge_departed_suggestion_drafts", "purge_departed_suggestion_sources",
 ];
 
 const CONSTRAINTS = [
@@ -66,7 +67,7 @@ const CONSTRAINTS = [
   "member_planning_constraints_home_station_coarse",
   "member_planning_constraints_membership_fk",
   "waitlist_signups_email_normalised",
-  "suggestion_sets_status_known", "suggestion_sets_versions_valid", "suggestion_sets_refinements_bounded",
+  "suggestion_sets_generation_stage_valid", "suggestion_sets_status_known", "suggestion_sets_versions_valid", "suggestion_sets_refinements_bounded",
   "suggestion_sets_budget_nonnegative", "suggestion_sets_failed_has_reason",
   "suggestions_price_valid", "suggestions_over_budget_needs_price", "suggestions_availability_known",
   "suggestions_hours_snippet_shape", "suggestions_no_booking_claims", "suggestion_reactions_value_known",

@@ -1,23 +1,45 @@
-# Plan suggestions ("ask W for options")
+# Plan suggestions with browser inference
 
-Server side only. The screens are built separately against the contract below.
+Updated 21 November 2026. The API searches with Tavily and validates suggestions. The creator's browser runs Firebase AI Logic. No planning model call is made by the API worker. Start, refine, polling, review, sharing, reactions and choosing keep their existing paths. The merged review screen uses the claimed-generation protocol described below. Live model access and App Check still require environment validation.
 
-## Not verified
+## Generation flow
 
-- **No live model or search call has been made.** Every test uses a fake `fetch` and hand-written fixtures (`packages/ai/src/suggestions/fixtures.ts`).
-- The Tavily adapter (`apps/api/src/services/web-search.ts`) follows Tavily's commonly documented request and response shape. Nobody has checked it against the live service or the current API reference. If the shape is different, the fix stays inside `toResults` and the request body.
-- `response_format: {type: "json_object"}` is sent to Nebius. Whether the configured NVIDIA model honours it has not been checked. Output that is not valid JSON fails the run safely.
-- Every cap, timeout and size below is an untuned default.
-- The instruction-quarantine filter is a heuristic. It catches the obvious attacks in the fixtures. The real defence is the gate: whatever the model was told, nothing survives that the source text does not back.
+1. A live group member starts `POST /groups/:id/suggestion-sets` with `StartSuggestionSetSchema`. The API checks the global feature flag, group AI switch, archive state, search configuration and rate/daily caps. It creates the set, host run and durable job atomically. A repeated client nonce returns the existing set. The new version starts in `searching`.
+2. The job rechecks access and claims the run. It logs `web_search` before making up to three basic Tavily searches. Results are deduplicated, stripped of instruction-like sentences, limited to ten, and bounded to 1,500 characters each.
+3. The worker rechecks membership and group settings under transaction locks, stores the exact prepared sources in `suggestion_run_sources`, writes a dispatching `model_call` audit and hands the lease to `client:<set>:<version>` for 15 minutes. It sets `generating_stage = awaiting_model` and returns. A replayed job does not repeat searches during this stage.
+4. Polling `GET /suggestion-sets/:id` returns `needs_model: true` only to the creator while awaiting a model. Only that browser fetches `model-input`, executes Firebase AI Logic, and submits `model-output` or `model-failed`. The browser must guard execution by set/version (including repeated polls) so it does not start duplicate paid model calls. The API guarantees first completion wins; it cannot prevent a browser from independently making duplicate model calls.
+5. The API locks the set, rechecks access, switches, stage, version and lease, then validates against its own stored sources. Successful publication, run completion, audit updates, source deletion and replacement of a shared card's metadata are atomic. A failed refinement retains the old version and sets `last_error`.
 
-## Flow
+## Browser handoff contract
 
-1. A live member composing a plan calls `POST /groups/:id/suggestion-sets` with an optional description (max 300), an optional budget cap (cents per head), the headcount, the windows already chosen and an optional activity hint. The server checks the preconditions, creates the set (`generating`), a `host_runs` row and a durable job in one transaction, and responds `202`.
-2. The worker (`plan_suggestions.generate`) checks every precondition again. It claims the run with a lease, then sends at most 3 web searches. A `host_actions` row (`web_search`) is written before the first search goes out. Results are deduplicated by URL, capped at 10, and stripped of sentences that sound like instructions to a model.
-3. The worker writes a `host_actions` row (`model_call`), then calls the existing Nebius client (`nebiusChat`, shared with the assistant) for JSON. Limits: 1500 tokens, 45 s timeout.
-4. The pure gate checks the answer. Only options it accepts are stored, together with `finish_host_run(...,'succeeded')` in one transaction. If no option survives, the set fails with a plain reason and nothing is stored.
-5. The creator reviews the set privately and may remove options. They may refine it with a prompt of up to 300 characters, which produces a new version and is allowed 5 times. They may then share it. Sharing posts one chat message.
-6. Members react to each option with `up` or `down`. The creator can choose one option, which becomes an ordinary plan the group votes on.
+All responses use `{ data }` or `{ error: { code, message } }`. Every endpoint requires authentication and the planning feature flag. Responses use `Cache-Control: no-store`.
+
+| Endpoint | Body | Result |
+|---|---|---|
+| `POST /groups/:id/suggestion-sets` | Existing `StartSuggestionSetSchema` | 202, the set with a generating version |
+| `POST /suggestion-sets/:id/refine` | `{ prompt }`, 1–300 characters | 202, the same set generating its next version; at most five refinements |
+| `GET /suggestion-sets/:id/model-input` | None | `{ version, system, prompt, schema }` |
+| `POST /suggestion-sets/:id/model-output` | `{ version, raw, source, model }` | The set after validation/publication or safe failure |
+| `POST /suggestion-sets/:id/model-failed` | `{ version, code }` | The set after immediate failure of this version |
+
+`raw` is a JSON string of at most 20,000 characters. `source` is `ON_DEVICE` or `IN_CLOUD`. `model` is a nonempty label of at most 80 characters. Both are recorded as **client-reported**, not verified inference provenance. Failure codes are `no_model` or `model_error`; never send provider error bodies or private notes.
+
+All three handoff endpoints return 404 to non-creators (including other members of a shared set and platform admins). Wrong version, wrong stage, expired lease and duplicate completion return 409 `suggestion_model_not_pending`. Archived groups and group AI-off return 403; global feature-off returns 503. An otherwise valid model answer that fails the schema or evidence gate completes the version as failed and returns the resulting set with HTTP 200.
+
+`schema` is standard JSON Schema (`SUGGESTIONS_RESPONSE_SCHEMA`), with all option fields required strings, no null values and at most five options. Use it as Chrome's response constraint; the Firebase client integration must configure the equivalent structured-output schema supported by its SDK. Do not send the JSON Schema blindly as a Firebase-specific Schema object if the SDK expects its own schema types.
+
+```json
+{
+  "version": 1,
+  "raw": "{\"suggestions\":[{\"title\":\"Bowling night\",\"activity_type\":\"bowling\",\"venue_name\":\"Strike Lane Bowl\",\"area\":\"\",\"source_url\":\"https://example.sg/bowling\",\"price_min_sgd\":\"5.50\",\"price_max_sgd\":\"8.00\",\"hours_snippet\":\"\",\"why_it_fits\":\"A group activity from the linked source.\"}]}",
+  "source": "IN_CLOUD",
+  "model": "your-configured-model-name"
+}
+```
+
+An empty string means unknown for prices, area and hours. Prices are plain decimal SGD strings, not currency-labelled prose. The server parses bounded decimal amounts through integer cents and converts to the existing gate's numeric input; invalid price strings discard both price bounds. The gate must still find the amounts in the source. Shared response prices remain integer cents or null. Raw model answers are hashed for the audit rather than stored as content.
+
+Types and typed client methods live in `packages/core/src/plan-suggestions.ts`: `getModelInput`, `submitModelOutput` and `failModel`, alongside existing methods. `SuggestionSet` and group summaries now include `needs_model`. Frontend fixtures need `needs_model: false` for idle sets.
 
 ## Truth rules and how each is enforced
 
@@ -35,140 +57,43 @@ The gate lives in `packages/ai/src/suggestions/gate.ts`. It is pure code with un
 
 Adversarial fixtures cover each rule: an injected price, a URL that was never returned, an invented price, an invented venue, booking words, an extra `availability` key, and prose instead of JSON.
 
-## What leaves WIBEZ
+## Privacy and retention
 
-The `SuggestionBrief` type is the whole payload. It holds the description, budget cap, headcount, Singapore dates (dates only, derived from the windows, with no record of who picked them), activity hint, refine prompt plus previous option names, and the fixed location "Singapore". It never includes chat messages, member names or `member_planning_constraints`; a test asserts this on the actual outgoing bodies. Each set response lists these items in `sent_to_providers` for the disclosure line.
+Only the approved description, budget cap, headcount, Singapore dates, activity hint and refinement brief/previous option names feed the prompt and search builders. No chat history, member records or private planning limits are loaded into this flow. Approved free text is still user-entered content; the server does not guarantee it is name-free if the planner explicitly types a name.
 
-## Package split
+Sources are stored temporarily, never accepted from the client on submit, and removed after publication or failure. Stale versions are failed and cleaned when read or accessed through a handoff endpoint after 15 minutes; this is lazy expiry, not a background retention sweeper. Departure removes the requester's stored sources; account deletion also removes descriptions, refinement text and search queries while keeping shared options. Source URLs and content hashes remain in the audit.
 
-- `packages/core/src/plan-suggestions.ts` holds the request bodies, response shapes, enums, the strict model-output schema, the chat-card meta schema and the typed client (`api.suggestions.*`). It sits in core because the API, the clients and the gate all use these schemas (CLAUDE.md rule 1).
-- `packages/ai/src/suggestions/` holds the gate, money/time parsing, query and prompt builders, fixtures and the offline evaluation. All of it is pure and has no I/O.
-- `apps/api` handles routes, the job, the Tavily adapter, audit and all Postgres access (rule 4). `@wibez/api` now depends on `@wibez/ai` through `workspace:*`.
+## Review, sharing and choosing
 
-## Flags and environment
+- `GET /suggestion-sets/:id`: creator-only before sharing; current members after sharing. Only the creator receives their description. Nonmembers get 404.
+- `GET /groups/:id/suggestion-sets`: up to 20 shared sets, newest first, with option counts.
+- `DELETE /suggestion-sets/:id/suggestions/:suggestionId`: creator-only removal before sharing.
+- `POST /suggestion-sets/:id/share`: creator-only, ready options only, group AI must be on. Retrying creates no second chat card.
+- `PUT /suggestions/:id/reaction`: `{ reaction: "up" | "down" | null }`; current members only, shared/current options only. Tallies count current members.
+- `POST /suggestion-sets/:id/choose`: existing `ChooseSuggestionSchema` with suggestion ID, windows, headcount and booking choice. Creates an ordinary plan and the creator's explicit vote through the existing service paths. Retry with the same option returns the existing plan.
 
-`PLAN_SUGGESTIONS_ENABLED` defaults to off. The feature also needs `ASSISTANT_ENABLED`, `NEBIUS_API_KEY`, `NEBIUS_MODEL` (NVIDIA) and `NEBIUS_BASE_URL` (the existing assistant checks), plus `TAVILY_API_KEY`. `PLAN_SUGGESTIONS_GROUP_DAILY_CAP` defaults to 10.
+A refinement of a shared set changes the existing message's version and count rather than adding another card. Its metadata remains `{ card: "plan_suggestions", set_id, version, option_count }`. Clients must refresh the set when metadata changes.
 
-## Limits
+## Flags and local testing
 
-| Limit | Value |
-|---|---|
-| Searches per run | 3 queries, 5 results each, at most 10 results shown, 1500 characters of text per result, 10 s timeout each |
-| Model call | 1500 max tokens, 45 s timeout, temperature 0.2 |
-| Options per version | 1–5 |
-| Refinements per set | 5 |
-| Runs per group per Singapore day | `PLAN_SUGGESTIONS_GROUP_DAILY_CAP`, default 10 |
-| Model requests per person per minute | 8, shared with the assistant (`admitModelRequest`) |
-| Retries | durable job and `host_runs.max_attempts` are both 3. A search or model failure fails the version straight away with a plain reason, so no paid call is repeated automatically. A version still generating after 15 minutes is reported as failed. |
+`PLAN_SUGGESTIONS_ENABLED` defaults off. Generation requires `TAVILY_API_KEY`, group AI enabled and a writable group. It no longer requires `ASSISTANT_ENABLED`, `NEBIUS_API_KEY` or an assistant model setting. The legacy assistant remains separate from this change. Existing daily caps and the shared per-user rate limit still apply. Monthly Tavily credit accounting and fixture-mode configuration are separate follow-up work.
 
-## Data model (migration 0032)
+Automated tests stub all outbound requests. The backend integration is testable without Shan's browser code: start a set, process its search job using fixtures, fetch model-input, and submit a synthetic answer. Never routinely run tests against the live Tavily key.
 
-- `suggestion_sets` has these columns: `group_id`, `created_by`, `client_nonce`, `status` (generating · ready · failed · shared · chosen), `current_version` (0 until the first success), `generating_version` (non-null while a run is in flight), `refinements_used`, `description` and `refine_prompt` (personal), `budget_cap_cents`, `headcount`, `windows` (kept for the creator, never sent out), `candidate_dates`, `activity_hint`, `failure_reason` (first run failed), `last_error` (a refine failed and the previous version is still shown), `shared_at`, `shared_message_id`, `request_id`, `chosen_suggestion_id`.
-- `suggestions` holds one row per verified option: `version`, `position`, `run_id`, `title`, `activity_type`, `venue_name`, `area`, `price_min_cents`, `price_max_cents`, `over_budget`, `availability`, `hours_snippet`, `source_url`, `source_title`, `source_sha256`, `checked_at`, `why_it_fits`, `removed_at`.
-- `suggestion_reactions` is keyed on `(suggestion_id, user_id)` and holds `up` or `down`.
-- Triggers do three things. A set can only be created by a live current member (P0024). A reaction needs a live current member and a shared set (P0024/P0025). When a membership ends, that member's unshared drafts are deleted.
+## Migration and deployment
 
-### Departure and account deletion
+`0036_suggestion_model_handoff` is the next migration generated by the current journal (its numbering includes historical branches). It adds the stage column, backfills existing in-flight versions as `searching`, adds the stage/version CHECK and temporary source table, and adds departure cleanup. Do not create the document's duplicate `firebase_uid` column; Firebase auth work is separate.
 
-A shared set is group content, like a plan, so it stays when its creator leaves. Reactions follow the vote rule: rows stay, but tallies count current members only. An unshared set is the creator's private draft, so the departure trigger deletes it. Account deletion (`purgeSuggestionPersonalData`) deletes unshared drafts and nulls `description` and `refine_prompt` on shared sets. It replaces the stored search queries with "removed on account deletion", because those queries were built from the creator's words. It also cancels in-flight runs; their jobs are removed by the existing payload `user_id` purge. The shared options and their sources stay.
+Apply migrations before deploying the new worker/API. Re-run `SELECT grant_app_role('wibez_app')` after migration, as described in the database runbook, if the API uses that role. The merged frontend uses the compatible claimed-generation endpoints below; validate live Firebase AI Logic and App Check before enabling planning suggestions for users. Model prompts are assembled from stored set fields and prepared sources; the existing truth gate remains authoritative.
 
-## Audit
+## Integrated browser protocol from main
 
-Every suggestion has a `run_id`. That run's `host_actions` rows hold:
-- `web_search` input: the provider name and the exact queries. Output: the URL, title and `content_sha256` of each result shown to the model.
-- `model_call` input: the model, `prompt_sha256` and the result URLs. Output: `response_sha256`, the accepted count and the dropped reasons.
-- `share_suggestions` and `plan_from_suggestion`: the creator actions.
+The review screen on main uses `POST /suggestion-sets/:id/generation` and `POST /suggestion-sets/:id/generation/output`. Both now share the same source table, generation stage, membership/version checks and publication transaction as model-input/model-output. Claim returns `{ version, claim, model, system, prompt }`, or null before search finishes or while another tab has an active claim. Claims last two minutes and permit at most three attempts per version. Only coordination metadata is stored on host_runs; prepared sources remain in suggestion_run_sources.
 
-Each suggestion's `source_sha256` matches a result hash, which traces it to the exact text that was checked. Full page text is not stored: it is third-party content, it is large, and the hash plus URL plus stored snippet (hours) is enough to show what was checked. `host_runs.result` records drops and neutralised fields.
+The generation/output body remains `{ version, claim, raw?, failed? }`, with numeric/nullable output as expected by main's existing VENUE_SUGGESTIONS_SCHEMA. The string-based model-output endpoint retains its stricter separate wire schema. Expired/replaced/finished claims return 409 suggestion_outdated, prompting the screen to clear its cached response. No inference location is recorded for this compatibility body because the frontend does not report one. Both protocols are browser-only; PLAN_SUGGESTIONS_PROVIDER no longer selects a server Nebius path. FIREBASE_SUGGESTION_MODEL selects the claimed browser model label.
 
-## Chat card meta contract
+The merged journal applies user-planning profiles (0033) before the handoff migration (0036). Both SQL migration files retain their published hashes; the latest snapshot includes both sets of schema changes.
 
-Share posts **one** `dev_messages` row. Its `kind` is `"host"`, its author is the creator, and its body reads "{name} shared N options suggested by W, the AI assistant." Its meta is:
-
-```json
-{ "card": "plan_suggestions", "set_id": "<uuid>", "version": 2, "option_count": 3 }
-```
-
-The client should render a suggestions card when `meta.card === "plan_suggestions"` (`SuggestionCardMetaSchema` in core) and load `GET /suggestion-sets/:set_id` to fill it. A refine of a shared set updates this same row's `meta` (`version`, `option_count`) instead of posting again. The message keeps its `created_at`, so polling clients do not see it again. Treat `version` as a hint, and refetch the set when the card is shown or refreshed. Retried shares never create a second card: the nonce is derived from the set id.
-
-## API
-
-All responses are `{ data }` or `{ error: { code, message } }`. Every route needs a session. When the flag is off, every route returns `503 plan_suggestions_disabled`. Platform admins get no special access.
-
-### POST /groups/:id/suggestion-sets → 202
-
-```json
-{ "description": "Something active, not too loud", "budget_cap_cents": 3000, "headcount": 4,
-  "windows": [{ "start": "2026-12-05T10:00:00+08:00", "end": "2026-12-05T13:00:00+08:00", "preference": 1 }],
-  "activity_hint": "bowling", "client_nonce": "6b0c3f3e-7f55-4d1e-9a8a-0f5f3d7b3c11" }
-```
-
-The response is the set (below) with `status: "generating"`. Sending the same `client_nonce` again returns the same set. Errors: `invalid_body` 400, `group_not_found` 404, `not_a_member` 403, `group_archived` 403, `group_ai_disabled` 403, `assistant_disabled` / `assistant_not_configured` / `search_not_configured` 503, `suggestion_daily_cap` 429, `assistant_rate_limit` 429.
-
-### GET /suggestion-sets/:id → 200
-
-```json
-{ "id": "…", "group_id": "…", "created_by": "…", "status": "ready", "current_version": 1, "generating_version": null,
-  "refinements_used": 0, "refinements_left": 5, "description": "Something active, not too loud",
-  "budget_cap_cents": 3000, "headcount": 4, "candidate_dates": ["2026-12-05"], "activity_hint": "bowling",
-  "failure_reason": null, "last_error": null, "shared_at": null, "shared_message_id": null,
-  "request_id": null, "chosen_suggestion_id": null, "is_creator": true,
-  "sent_to_providers": ["your description", "the budget cap", "the headcount", "the candidate dates (not who picked them)", "the activity hint", "the location: Singapore"],
-  "created_at": "…", "updated_at": "…",
-  "suggestions": [{ "id": "…", "version": 1, "position": 0, "title": "Bowling night in Tampines", "activity_type": "bowling",
-    "venue_name": "Strike Lane Bowl", "area": "Tampines", "price_min_cents": 550, "price_max_cents": 800, "over_budget": false,
-    "availability": "hours_listed", "hours_snippet": "Open daily 10am to 1am", "source_url": "https://…", "source_title": "…",
-    "checked_at": "…", "why_it_fits": "…", "removed": false, "reactions": { "up": 0, "down": 0 }, "my_reaction": null }] }
-```
-
-Until the set is shared, only the creator can read it; anyone else gets the same `404 suggestion_set_not_found` a non-member gets. After sharing, any current member can read it. `description` is only ever returned to the creator. Before sharing, the creator also sees removed options (`removed: true`); everyone else sees only the remaining ones. Poll while `generating_version` is non-null. Both null prices means "price not found". `hours_listed` means the source lists hours; it does not mean a slot is free.
-
-### POST /suggestion-sets/:id/refine → 202
-
-Body: `{ "prompt": "Cheaper, and indoors" }` (1–300 characters). Creator only. Errors: `suggestion_creator_only` 403, `suggestion_run_in_flight` 409, `refine_limit_reached` 409, `suggestion_already_chosen` 409, plus the start errors. Refine is allowed from `ready`, `failed` and `shared`. A failed refine keeps the previous version and sets `last_error`.
-
-### DELETE /suggestion-sets/:id/suggestions/:suggestionId → 200
-
-Creator only, before sharing. Returns the set. Errors: `suggestions_already_shared` 409, `suggestion_not_found` 404.
-
-### POST /suggestion-sets/:id/share → 200
-
-Creator only. The set must be `ready` with at least one remaining option. Sharing is idempotent. Errors: `suggestions_not_ready` 409, `no_options_left` 409, `group_ai_disabled` 403, `group_archived` 403.
-
-### PUT /suggestions/:id/reaction → 200
-
-Body: `{ "reaction": "up" | "down" | null }`. Any current member; shared sets only; current version only.
-
-```json
-{ "suggestion_id": "…", "reaction": "up", "reactions": { "up": 2, "down": 1 } }
-```
-
-Errors: `suggestion_not_found` 404 (non-member or not visible), `suggestions_not_shared` 409, `suggestion_outdated` 409, `group_archived` 403.
-
-### POST /suggestion-sets/:id/choose → 201
-
-```json
-{ "suggestion_id": "…", "windows": [{ "start": "…", "end": "…", "preference": 1 }], "headcount": 4, "needs_booking": false }
-```
-
-Creator only. The plan is created through `createPlanForGroup()`, the same path `POST /groups/:id/requests` uses, with `source: "host"`. It carries `title`, `activity_type`, `venue_preference` set to the venue name, `budget_per_head_cents` set to the cap, and a description naming the source URL. The creator's vote is then cast through `castPlanVote()` as the composer casts it: `in`, every window, at the plan's version. The response is `{ "set": {…, "status": "chosen"}, "request": { …plan } }`. Retrying with the same option returns the same plan. Errors: `suggestion_already_chosen` 409, `suggestions_not_ready` 409, `suggestion_not_found` 404, plus the plan-creation errors (`invalid_body`, `group_archived`).
-
-### GET /groups/:id/suggestion-sets → 200
-
-Shared sets in the group, newest first, at most 20. Each entry is the set without `suggestions` and `description`, plus `option_count`. Non-members get `403 not_a_member`.
-
-## Group switches
-
-- **AI off** (`host_enabled = false`): start, refine and share are refused with `group_ai_disabled`, and the worker re-checks before calling out. Reading, reacting and choosing still work, because that content is already in the group.
-- **Archived group:** members can still read; every write is refused with `group_archived`.
-
-## Firebase AI Logic venue generation
-
-Set `PLAN_SUGGESTIONS_PROVIDER=firebase` to use the existing browser Firebase AI Logic setup instead of Nebius for venue suggestions. Tavily remains server-side. The worker searches and stores a temporary creator-only prompt/evidence handoff on the active host run. The review screen claims the prompt, calls cloud Gemini through Firebase AI Logic and App Check, and submits raw output. The server validates it against its original search evidence before any option is published. The handoff is removed on completion, failure or requester deletion. Exclusive expiring claims prevent concurrent tabs from generating the same version at once; submission failures reuse the in-memory output instead of calling Gemini again.
-
-`FIREBASE_SUGGESTION_MODEL` selects the model (default `gemini-3.5-flash-lite`). No Nebius key is needed for this venue path. The browser must stay open while generation runs. Native builds without Firebase AI Logic support report a failed generation; they do not publish fabricated options. Existing assistant chat still uses its separately configured provider.
-
-In the composer, choosing booking opens W's search controls, and the main final-step action is **Find options with W**. New group owners can explicitly enable W there after reading the provider disclosure. Group AI stays off until they choose to enable it. Members see instructions to ask their group owner/admin. **Share my own plan without W** retains the manual path. Provider/setup failures remain visible instead of making the entry disappear.
 
 ## Check providers independently
 

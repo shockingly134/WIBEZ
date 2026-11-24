@@ -26,7 +26,7 @@ async function groupWith(...members: string[]) {
   return g!.id as string;
 }
 const set = (groupId: string, userId: string, extra: Record<string, unknown> = {}) =>
-  sql`INSERT INTO suggestion_sets ${sql({ group_id: groupId, created_by: userId, headcount: 4, windows: sql.json([]) as never, candidate_dates: sql.json(["2026-12-05"]) as never, generating_version: 1, ...extra } as never)} RETURNING id`;
+  sql`INSERT INTO suggestion_sets ${sql({ group_id: groupId, created_by: userId, headcount: 4, windows: sql.json([]) as never, candidate_dates: sql.json(["2026-12-05"]) as never, generating_version: 1, generating_stage: extra.generating_version === null ? null : "searching", ...extra } as never)} RETURNING id`;
 const option = (setId: string, extra: Record<string, unknown> = {}) =>
   sql`INSERT INTO suggestions ${sql({ set_id: setId, version: 1, position: 0, title: "Bowling", activity_type: "bowling", venue_name: "Lanes", source_url: "https://a.sg", source_sha256: hash, checked_at: new Date(), why_it_fits: "Fun", ...extra } as never)} RETURNING id`;
 
@@ -73,6 +73,14 @@ describe("suggestion sets", () => {
   });
 });
 
+describe("handoff stage constraints", () => {
+  it("requires a stage exactly when a version is in flight", async () => {
+    for (const extra of [{generating_stage:null},{generating_stage:'other'},{generating_version:null,generating_stage:'searching'}])
+      expect(await constraintOf(set(groupId,a,extra))).toBe('suggestion_sets_generation_stage_valid');
+    expect(await codeOf(set(groupId,a,{generating_stage:'awaiting_model'}))).toBe('ok');
+  });
+});
+
 describe("suggestions", () => {
   let setId: string;
   beforeAll(async () => { setId = (await set(groupId, a))[0]!.id as string; });
@@ -106,7 +114,7 @@ describe("reactions", () => {
   });
   it("need a shared set, a current member and a known value", async () => {
     expect(await codeOf(sql`INSERT INTO suggestion_reactions (suggestion_id,user_id,reaction) VALUES (${optionId},${b},'up')`)).toBe("P0025");
-    await sql`UPDATE suggestion_sets SET shared_at = now(), status = 'shared', current_version = 1, generating_version = NULL WHERE id = ${setId}`;
+    await sql`UPDATE suggestion_sets SET shared_at = now(), status = 'shared', current_version = 1, generating_version = NULL, generating_stage = NULL WHERE id = ${setId}`;
     expect(await codeOf(sql`INSERT INTO suggestion_reactions (suggestion_id,user_id,reaction) VALUES (${optionId},${outsider},'up')`)).toBe("P0024");
     expect(await constraintOf(sql`INSERT INTO suggestion_reactions (suggestion_id,user_id,reaction) VALUES (${optionId},${b},'love')`)).toBe("suggestion_reactions_value_known");
     expect(await codeOf(sql`INSERT INTO suggestion_reactions (suggestion_id,user_id,reaction) VALUES (${optionId},${b},'up')`)).toBe("ok");
@@ -121,7 +129,7 @@ describe("departure", () => {
     const draft = (await set(g, c))[0]!.id as string;
     const shared = (await set(g, c))[0]!.id as string;
     const opt = (await option(shared))[0]!.id as string;
-    await sql`UPDATE suggestion_sets SET shared_at = now(), status = 'shared', current_version = 1, generating_version = NULL WHERE id = ${shared}`;
+    await sql`UPDATE suggestion_sets SET shared_at = now(), status = 'shared', current_version = 1, generating_version = NULL, generating_stage = NULL WHERE id = ${shared}`;
     await sql`INSERT INTO suggestion_reactions (suggestion_id,user_id,reaction) VALUES (${opt},${c},'up')`;
     await sql`UPDATE group_members SET left_at = now() WHERE group_id = ${g} AND user_id = ${c}`;
     expect(await sql`SELECT 1 FROM suggestion_sets WHERE id = ${draft}`).toHaveLength(0);
