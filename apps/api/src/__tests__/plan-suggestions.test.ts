@@ -95,6 +95,7 @@ async function groupOf(owner: string, ...members: string[]) {
 }
 
 function enable() {
+  vi.stubEnv("SEARCH_FIXTURES_ENABLED", "false");
   vi.stubEnv("FIREBASE_SUGGESTION_MODEL", "gemini-3.5-flash-lite");
   vi.stubEnv("PLAN_SUGGESTIONS_ENABLED", "true");
   vi.stubEnv("ASSISTANT_ENABLED", "false");
@@ -159,6 +160,26 @@ describe("authorisation and switches", () => {
 });
 
 describe("the pipeline", () => {
+  it("hands fixture evidence to the browser without calling Tavily or a cloud model", async () => {
+    vi.stubEnv("SEARCH_FIXTURES_ENABLED", "true");
+    vi.stubEnv("TAVILY_API_KEY", "");
+    const started = await post(creator, `/groups/${groupId}/suggestion-sets`, startBody());
+    expect(started.status).toBe(202);
+    await runJob(started.body.data.id, fakeFetch(), false);
+    const input = await get(creator, `/suggestion-sets/${started.body.data.id}/model-input`);
+    expect(input.status).toBe(200);
+    expect(JSON.stringify(input.body.data)).toContain("DEMO");
+    expect(outbound).toHaveLength(0);
+  });
+  it("returns a useful monthly-budget reason without dispatching a search", async () => {
+    vi.stubEnv("TAVILY_MONTHLY_CREDIT_LIMIT", "0");
+    const started = await post(creator, `/groups/${groupId}/suggestion-sets`, startBody());
+    await runJob(started.body.data.id, fakeFetch(), false);
+    const result = await get(creator, `/suggestion-sets/${started.body.data.id}`);
+    expect(result.body.data.status).toBe("failed");
+    expect(result.body.data.failure_reason).toContain("monthly search budget");
+    expect(outbound).toHaveLength(0);
+  });
   it("searches, gates and stores only verified options, writing host_actions before each call", async () => {
     await post(creator, `/groups/${groupId}/messages`, { body: SECRET_CHAT });
     await post(friend, `/groups/${groupId}/messages`, { body: SECRET_CHAT });

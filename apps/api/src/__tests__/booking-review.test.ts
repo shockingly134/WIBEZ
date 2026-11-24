@@ -77,7 +77,8 @@ beforeAll(async () => {
   await patch(host, `/groups/${groupId}`, { host_enabled: true });
   for (const m of [friend, third]) await sql`INSERT INTO group_members (group_id, user_id, role) VALUES (${groupId}, ${m}, 'member')`;
 });
-beforeEach(() => { enable(); outbound = []; });
+beforeEach(() => {
+  vi.stubEnv("SEARCH_FIXTURES_ENABLED", "false"); enable(); outbound = []; });
 afterEach(async () => {
   await sql`DELETE FROM provider_monthly_usage WHERE key_hash=${createHash("sha256").update(tavilyTestKey).digest("hex")}`;
   tavilyTestKey = "";
@@ -149,6 +150,16 @@ describe("booking review", () => {
     const { setId, ids } = await sharedSet();
     expect((await post(friend, `/suggestion-sets/${setId}/booking-reviews`, { suggestion_id: ids[0], headcount: 3 })).body.error.code).toBe("suggestion_creator_only");
     expect((await post(stranger, `/suggestion-sets/${setId}/booking-reviews`, { suggestion_id: ids[0], headcount: 3 })).status).toBe(404);
+  });
+
+  it("reports exhausted search budget rather than claiming venue pages do not exist", async () => {
+    vi.stubEnv("TAVILY_MONTHLY_CREDIT_LIMIT", "0");
+    const { setId, ids } = await sharedSet();
+    const result = await post(host, `/suggestion-sets/${setId}/booking-reviews`, { suggestion_id: ids[0], headcount: 3 });
+    expect(result.status).toBe(429);
+    expect(result.body.error.code).toBe("tavily_monthly_limit");
+    expect(result.body.error.message).toContain("monthly search budget");
+    expect(outbound).toHaveLength(0);
   });
 
   it("fails plainly when the venue's pages can't be found", async () => {

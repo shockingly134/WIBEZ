@@ -120,16 +120,25 @@ export async function startBookingReview(actor: Actor, setId: string, body: unkn
   const extract = deps.extract ?? tavilyExtractProvider(key, deps.fetch);
   const search = deps.search ?? tavilyProvider(key, deps.fetch);
   const found: SourceResult[] = [];
+  let budgetError: HttpError | undefined;
+  const rememberBudgetError = (error: unknown) => {
+    if (error instanceof HttpError && ["tavily_monthly_limit", "tavily_budget_invalid"].includes(error.code)) budgetError = error;
+  };
   try {
     found.push(...await extract.extract([s.source_url as string], { timeoutMs: SEARCH_TIMEOUT_MS }));
-  } catch { /* the search below may still find the terms */ }
+  } catch (error) { rememberBudgetError(error); /* the search below may still find the terms */ }
   try {
     found.push(...await search.search(`${venueName} Singapore booking terms cancellation deposit`, { maxResults: 3, timeoutMs: SEARCH_TIMEOUT_MS }));
-  } catch { /* handled by the empty check */ }
+  } catch (error) { rememberBudgetError(error); /* handled by the empty check */ }
   const unique = new Map<string, SourceResult>();
   for (const r of found) { const u = normaliseUrl(r.url); if (u && !unique.has(u)) unique.set(u, { ...r, url: u }); }
   const pages = prepareBookingPages([...unique.values()]);
   if (pages.length === 0) {
+    if (budgetError) {
+      await sql`UPDATE host_actions SET host_state = 'failed', error = ${budgetError.code},
+        output = ${JSON.stringify({ terms: [], money: null, failure_reason: budgetError.message })} WHERE id = ${audit!.id}`;
+      throw budgetError;
+    }
     await sql`UPDATE host_actions SET host_state = 'failed', error = 'no_pages',
       output = ${JSON.stringify({ terms: [], money: null, failure_reason: "We couldn't find this venue's terms online. Check its own page before booking." })}
       WHERE id = ${audit!.id}`;
