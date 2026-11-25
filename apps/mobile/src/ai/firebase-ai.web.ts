@@ -87,6 +87,7 @@ export async function initHybrid(): Promise<AiConfig> {
       [REMOTE_KEYS.cloudModel]: DEFAULT_AI_CONFIG.cloudModel,
       [REMOTE_KEYS.reviewModel]: DEFAULT_AI_CONFIG.reviewModel,
       [REMOTE_KEYS.deviceCharBudget]: String(DEFAULT_AI_CONFIG.deviceCharBudget),
+      [REMOTE_KEYS.draftExamples]: String(DEFAULT_AI_CONFIG.draftExamples),
     };
     await Promise.race([fetchAndActivate(rc), new Promise<never>((_, reject) => { remoteTimer = setTimeout(() => reject(new Error("Remote Config timed out")), 5000); })]);
     const read = (key: string) => getValue(rc, key).asString();
@@ -96,6 +97,7 @@ export async function initHybrid(): Promise<AiConfig> {
       cloudModel: read(REMOTE_KEYS.cloudModel),
       reviewModel: read(REMOTE_KEYS.reviewModel),
       deviceCharBudget: read(REMOTE_KEYS.deviceCharBudget),
+      draftExamples: read(REMOTE_KEYS.draftExamples),
     });
   } catch {
     // Offline or Remote Config unreachable: keep the safe defaults.

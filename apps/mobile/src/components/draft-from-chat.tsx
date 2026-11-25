@@ -6,6 +6,7 @@ import { deviceModelStatus } from "@/ai/device-model";
 import { DRAFT_SYSTEM_PROMPT, chatTranscript, resolveBrief } from "@/ai/draft-from-chat";
 import { generate, hybridSupported, initHybrid, setUpDeviceModel } from "@/ai/firebase-ai";
 import { runTask } from "@/ai/run-task";
+import { EXAMPLES_RESERVE_CHARS, pickExamples, promptWithExamples } from "@/ai/singlish-examples";
 import { activityLabel } from "@/lib/plan-activities";
 import { money } from "@/lib/format";
 import { api } from "@/lib/session";
@@ -48,10 +49,12 @@ export function DraftFromChat({ groupId, onBrief }: { groupId: string; onBrief: 
       const [config, device] = await Promise.all([initHybrid(), deviceModelStatus()]);
       const messages = await api.messages(groupId, { limit: 50 });
       const now = Date.now();
-      const chat = chatTranscript(messages, now, config.deviceCharBudget);
+      // Room is held back for the Singlish examples only when they are switched on.
+      const chat = chatTranscript(messages, now, config.deviceCharBudget - (config.draftExamples ? EXAMPLES_RESERVE_CHARS : 0));
       if (!chat) { setState({ kind: "manual", reason: "No recent chat to read yet. Fill it in below." }); return; }
+      const prompt = promptWithExamples(chat, pickExamples(chat, config.draftExamples), config.deviceCharBudget);
       const result = await runTask({
-        task: "draft_from_chat", system: DRAFT_SYSTEM_PROMPT, prompt: chat,
+        task: "draft_from_chat", system: DRAFT_SYSTEM_PROMPT, prompt,
         schema: CHAT_BRIEF_RESPONSE_SCHEMA, parse: ChatBriefModelOutputSchema, fieldsSent: [],
       }, { generate, config, online: typeof navigator === "undefined" || navigator.onLine !== false, device });
       if (result.status === "ok") {

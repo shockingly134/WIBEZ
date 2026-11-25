@@ -8,11 +8,15 @@ import { DRAFT_SYSTEM_PROMPT, resolveBrief } from "@/ai/draft-from-chat";
 import { EVAL_NOW, FIXTURES, scoreBrief, toCsv, type EvalField } from "@/ai/eval/fixtures";
 import { generate, initHybrid } from "@/ai/firebase-ai";
 import { MODE, type Mode } from "@/ai/router";
+import { pickExamples, promptWithExamples } from "@/ai/singlish-examples";
 
 /**
  * Draft from chat eval (dev only, CLAUDE.md rule 11: needs a dev build AND
  * EXPO_PUBLIC_HYBRID_EVAL=true). Runs the 20 made-up Singlish fixtures on
- * Gemini Nano and then on cloud Gemini, scores each field, and prints a CSV.
+ * Gemini Nano, on Nano with 3 Singlish examples in front (what the app does
+ * by default), and on cloud Gemini; scores each field and prints a CSV. The
+ * examples are kept apart from the fixtures (singlish-examples.test.ts), so
+ * the second run is not shown the answers.
  * The fixtures are invented, so sending them to the cloud here is fine; real
  * chats never take this path.
  */
@@ -27,7 +31,7 @@ export default function HybridEval() {
   const [busy, setBusy] = useState<string | null>(null);
   if (!HYBRID_EVAL_ENABLED) return <Screen><Text style={s.copy}>Not available in this build.</Text></Screen>;
 
-  async function run(mode: Mode, label: string) {
+  async function run(mode: Mode, label: string, examples = 0) {
     setBusy(label);
     await initHybrid();
     const out: Row[] = [];
@@ -36,7 +40,8 @@ export default function HybridEval() {
       let valid = false;
       let actual = resolveBrief({ activity_phrase: "", day_phrases: [], headcount_phrase: "", budget_phrase: "", description: "" }, f.chat, EVAL_NOW);
       try {
-        const r = await generate({ mode, system: DRAFT_SYSTEM_PROMPT, prompt: f.chat, schema: CHAT_BRIEF_RESPONSE_SCHEMA });
+        const prompt = promptWithExamples(f.chat, pickExamples(f.chat, examples), 18_000);
+        const r = await generate({ mode, system: DRAFT_SYSTEM_PROMPT, prompt, schema: CHAT_BRIEF_RESPONSE_SCHEMA });
         const parsed = ChatBriefModelOutputSchema.safeParse(JSON.parse(r.text));
         valid = parsed.success;
         if (parsed.success) actual = resolveBrief(parsed.data, f.chat, EVAL_NOW);
@@ -59,9 +64,11 @@ export default function HybridEval() {
   return <Screen><ScrollView contentContainerStyle={s.content}>
     <Text style={s.heading}>Draft from chat eval (dev)</Text>
     <Button label={busy === "nano" ? "Running on device…" : "Run 20 on Gemini Nano"} disabled={!!busy} onPress={() => void run(MODE.ONLY_ON_DEVICE, "nano")} />
+    <Button label={busy === "nano+examples" ? "Running on device…" : "Run 20 on Nano + Singlish examples"} variant="secondary" disabled={!!busy} onPress={() => void run(MODE.ONLY_ON_DEVICE, "nano+examples", 3)} />
     <Button label={busy === "cloud" ? "Running in cloud…" : "Run 20 on cloud Gemini"} variant="secondary" disabled={!!busy} onPress={() => void run(MODE.ONLY_IN_CLOUD, "cloud")} />
     <Card style={{ gap: 6 }}>
       <Text style={s.copy}>Nano: {summary("nano")}</Text>
+      <Text style={s.copy}>Nano + examples: {summary("nano+examples")}</Text>
       <Text style={s.copy}>Cloud: {summary("cloud")}</Text>
     </Card>
     {rows.length > 0 && <Card><Text selectable style={[s.copy, { color: t.text, fontFamily: "monospace" }]}>{toCsv(rows)}</Text></Card>}

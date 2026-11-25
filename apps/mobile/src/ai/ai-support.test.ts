@@ -16,8 +16,8 @@ describe("Remote Config parsing", () => {
   });
 
   it("reads real values", () => {
-    expect(parseAiConfig({ aiEnabled: "false", cloudEnabled: "FALSE", cloudModel: "gemini-3.8-flash", reviewModel: "gemini-4-hydrogen", deviceCharBudget: "9000" }))
-      .toEqual({ aiEnabled: false, cloudEnabled: false, cloudModel: "gemini-3.8-flash", reviewModel: "gemini-4-hydrogen", deviceCharBudget: 9000 });
+    expect(parseAiConfig({ aiEnabled: "false", cloudEnabled: "FALSE", cloudModel: "gemini-3.8-flash", reviewModel: "gemini-4-hydrogen", deviceCharBudget: "9000", draftExamples: "1" }))
+      .toEqual({ aiEnabled: false, cloudEnabled: false, cloudModel: "gemini-3.8-flash", reviewModel: "gemini-4-hydrogen", deviceCharBudget: 9000, draftExamples: 1 });
   });
 
   it("ignores typos and clamps the budget", () => {
@@ -27,6 +27,13 @@ describe("Remote Config parsing", () => {
     expect(c.deviceCharBudget).toBe(DEVICE_CHAR_BUDGET_MAX);
     expect(parseAiConfig({ deviceCharBudget: "5" }).deviceCharBudget).toBe(DEVICE_CHAR_BUDGET_MIN);
     expect(parseAiConfig({ deviceCharBudget: "" }).deviceCharBudget).toBe(DEFAULT_AI_CONFIG.deviceCharBudget);
+  });
+
+  it("clamps the Singlish example count to 0-3", () => {
+    expect(parseAiConfig({ draftExamples: "0" }).draftExamples).toBe(0);
+    expect(parseAiConfig({ draftExamples: "9" }).draftExamples).toBe(3);
+    expect(parseAiConfig({ draftExamples: "-2" }).draftExamples).toBe(0);
+    expect(parseAiConfig({ draftExamples: "lots" }).draftExamples).toBe(DEFAULT_AI_CONFIG.draftExamples);
   });
 });
 
