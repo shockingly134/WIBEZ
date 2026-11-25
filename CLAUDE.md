@@ -53,8 +53,8 @@ packages/ai   AI host stub; prompts, tools, agent loop and evals remain to build
 11. **Dev-only tooling** (the account switcher and emulator shortcuts) is gated on `__DEV__` **and** an env flag, with a test proving it cannot ship.
 12. **Soft-delete users and posts.** Keep attendance and ledger records needed for other members' history and balances; enforce outstanding-debt policy server-side.
 13. **Expense shares sum to the total exactly.** Use the deferred constraint trigger and pure split calculations; correct expenses by superseding them.
-14. **Existing users sign in with email/password.** Firebase email links verify new registration and password recovery. Sessions live in Postgres so they can be revoked; avoid account enumeration.
-15. **New users register only after verified email.** Do not collect DOB for this beta. Confirm link handling on real devices.
+14. **Firebase API sign-in is additive during migration.** Bearer ID tokens are verified with revocation checks and require verified email. The API links only unlinked accounts or creates member accounts; roles and authorization stay in Postgres. Existing WIBEZ password/session sign-in remains until clients migrate. See `docs/FIREBASE-API-AUTH.md`.
+15. **New users require verified email.** Firebase Bearer sign-in may create an account on first use; legacy registration still requires its verification ticket. Never overwrite an existing Firebase uid when linking by email. Do not collect DOB for this beta. Confirm both client token and legacy link flows on real devices.
 16. **WIBEZ does not hold member-to-member money.** Claims stay pending until the payee confirms; cancelled settlements remain terminal.
 
 
