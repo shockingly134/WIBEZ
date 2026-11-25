@@ -1,3 +1,4 @@
+import { internalJobRoutes } from "./routes/internal-jobs";
 import { paymentMethodRoutes, stripeWebhookRoutes } from "./routes/payment-methods";
 import { providerCheckRoutes } from "./routes/provider-checks";
 import { Hono } from "hono";
@@ -66,6 +67,8 @@ export function createApp() {
   app.get("/health", (c) =>
     c.json({ data: { status: "ok", timestamp: new Date().toISOString() } }));
 
+  // Scheduler authenticates its own secret before any user-session router.
+  app.route("/", internalJobRoutes);
   app.route("/", socialImageRoutes);
   app.route("/", calendarCallbackRoutes);
   // Public. Must stay above every "/"-mounted router that uses `use("*", requireAuth)`.
