@@ -49,6 +49,7 @@ WIBEZ runs as a web app in desktop Chrome. The cloud path uses the Gemini API th
 |---|---|---|---|
 | **Draft from chat** | Your device | `only_on_device` | Reads the last 14 days of your group's raw chat and names. They never leave the device. |
 | **Would this work for me?** | Your device | `only_on_device` | Checks an option against your own limits, allergies and notes. Only you see the answer. |
+| **Fill limits from my words** | Your device | `only_on_device` | Turns a sentence like "under $25, halal only, 30 min max" into your private limits form. The sentence is never saved or sent; you check the form and press Save. |
 | **Share note** | Device first | `prefer_on_device` | One short public line inviting the group to vote. Free and fast on the device; numbers are always stripped. |
 | **Write options** | Cloud first | `prefer_in_cloud` | Public plan fields plus web search results make a long prompt where quality matters. |
 | **Refine options** | Cloud | `only_in_cloud` | Always longer than the on-device budget, so a device fallback would only fail more slowly. |
@@ -79,7 +80,7 @@ flowchart LR
 3. **After-call tripwire** (`apps/mobile/src/ai/run-task.ts`) throws away a device-only answer whose `inferenceSource` reports `in_cloud`. It should never fire; it catches an SDK that ignores the mode.
 4. **The model points, code decides.** Draft from chat returns phrases that code checks against the chat (`resolveBrief`). Cloud answers pass server-side truth gates (`packages/ai`) that keep only facts quoted from a fetched source. Every money figure is computed by code in integer cents; the model never writes a number that reaches the user unchecked.
 5. **Privacy ledger.** *You > What left your device* lists every AI action: where it ran, and the names of the fields sent with a character count, never their content. It is stored only in the browser.
-6. **Remote Config kill switch.** `ai_enabled`, `ai_cloud_enabled`, `ai_cloud_model`, `ai_review_model` and `ai_device_char_budget` change behaviour without a deploy (template in `remoteconfig.template.json`).
+6. **Remote Config kill switch.** `ai_enabled`, `ai_cloud_enabled`, `ai_cloud_model`, `ai_review_model`, `ai_device_char_budget` and `ai_draft_examples` change behaviour without a deploy (template in `remoteconfig.template.json`).
 
 ### When the model is not ready
 
@@ -100,7 +101,7 @@ Every AI feature has a manual path and says why it is using it, never a bare err
 2. Sign in, open a group, tap **Plan something**, then **Draft from chat**.
 3. Open **You > What left your device** to see where it ran.
 
-Accuracy numbers for Nano and cloud Gemini on 20 made-up Singlish chat fixtures with known answers come from the dev-only page `/dev/hybrid-eval` (enabled with `__DEV__` and `EXPO_PUBLIC_HYBRID_EVAL`).
+Accuracy numbers on 20 made-up Singlish chat fixtures with known answers come from the dev-only page `/dev/hybrid-eval` (enabled with `__DEV__` and `EXPO_PUBLIC_HYBRID_EVAL`). It runs Nano alone, Nano with 3 Singlish examples in front (the app's default, from a separate bank of 20 invented chats in `apps/mobile/src/ai/singlish-examples.ts`), and cloud Gemini. The full design, with what is built and what is only an idea, is in [docs/hackathon/HYBRID-INFERENCE.md](docs/hackathon/HYBRID-INFERENCE.md).
 
 ## Fair ranking and the attribution gate
 
