@@ -30,6 +30,7 @@ export const HybridTaskSchema = z.enum([
   "compose_options",
   "refine_options",
   "booking_review",
+  "limits_from_note",
 ]);
 export type HybridTask = z.infer<typeof HybridTaskSchema>;
 
@@ -41,6 +42,7 @@ export const TASK_DATA_CLASS: Record<HybridTask, DataClass> = {
   compose_options: "public",
   refine_options: "public",
   booking_review: "public",
+  limits_from_note: "private",
 };
 
 /** Classes whose data may never be sent to a cloud model. */
@@ -103,6 +105,25 @@ export const FitVerdictModelOutputSchema = z.object({
 }).strict();
 export type FitVerdictModelOutput = z.infer<typeof FitVerdictModelOutputSchema>;
 
+// ── Limits from a note ───────────────────────────────────────────────────────
+
+export const LIMITS_PHRASE_MAX = 80;
+export const LIMITS_NOTE_MAX = 300;
+
+/**
+ * What the on-device model returns for "Fill from my words": phrases copied
+ * from the member's own note, never values. Code checks each phrase is in the
+ * note and turns it into cents, minutes or a yes. The member then reviews the
+ * form and saves it themselves. "" means "not mentioned".
+ */
+export const LimitsNoteModelOutputSchema = z.object({
+  ceiling_phrase: z.string().max(LIMITS_PHRASE_MAX),
+  comfort_phrase: z.string().max(LIMITS_PHRASE_MAX),
+  halal_phrase: z.string().max(LIMITS_PHRASE_MAX),
+  travel_phrase: z.string().max(LIMITS_PHRASE_MAX),
+}).strict();
+export type LimitsNoteModelOutput = z.infer<typeof LimitsNoteModelOutputSchema>;
+
 // ── Schemas handed to the models ─────────────────────────────────────────────
 
 /**
@@ -122,6 +143,17 @@ export const CHAT_BRIEF_RESPONSE_SCHEMA = {
     description: { type: "string" },
   },
   required: ["activity_phrase", "day_phrases", "headcount_phrase", "budget_phrase", "description"],
+} as const;
+
+export const LIMITS_NOTE_RESPONSE_SCHEMA = {
+  type: "object",
+  properties: {
+    ceiling_phrase: { type: "string" },
+    comfort_phrase: { type: "string" },
+    halal_phrase: { type: "string" },
+    travel_phrase: { type: "string" },
+  },
+  required: ["ceiling_phrase", "comfort_phrase", "halal_phrase", "travel_phrase"],
 } as const;
 
 export const FIT_VERDICT_RESPONSE_SCHEMA = {

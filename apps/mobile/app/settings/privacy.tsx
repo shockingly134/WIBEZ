@@ -9,6 +9,7 @@ import { sgDate } from "@/lib/format";
 const TASK_LABEL: Record<string, string> = {
   draft_from_chat: "Draft from chat", fit_check: "Would this work for me?", share_note: "Share note",
   compose_options: "Write options", refine_options: "Refine options", booking_review: "Booking review",
+  limits_from_note: "Fill limits from my words",
 };
 
 /**

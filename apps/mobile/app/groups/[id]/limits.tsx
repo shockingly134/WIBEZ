@@ -9,6 +9,7 @@ import {
   type LimitsErrors, type LimitsForm,
 } from "@/lib/planning-limits";
 import { Button, Card, Empty, ErrorNotice, Loading, Screen, Touchable } from "@/components/ui";
+import { LimitsFromNote } from "@/components/limits-from-note";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 /**
@@ -174,6 +175,12 @@ export default function PrivateLimitsScreen() {
         {!exists && (
           <Text style={s.hint}>You haven&apos;t saved any limits for this group. These are the starting values.</Text>
         )}
+
+        <LimitsFromNote form={form} disabled={busy} onFill={(patch) => {
+          setForm((f) => ({ ...f, ...patch }));
+          setBanner(null);
+          setErrors((x) => ({ ...x, ceiling: undefined, comfort: undefined, travelMin: undefined }));
+        }} />
 
         <Card style={{ gap: space.lg }}>
           <SwitchRow label="Needs halal food" value={form.halal} disabled={busy}

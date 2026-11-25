@@ -7,6 +7,8 @@ import {
   FitVerdictModelOutputSchema,
   FitVerdictSchema,
   HybridTaskSchema,
+  LIMITS_NOTE_RESPONSE_SCHEMA,
+  LimitsNoteModelOutputSchema,
   TASK_DATA_CLASS,
   isDeviceOnly,
 } from "./hybrid";
@@ -30,8 +32,12 @@ describe("model output schemas", () => {
     expect(FIT_VERDICT_RESPONSE_SCHEMA.properties.verdict.enum).toEqual(FitVerdictSchema.options);
   });
 
+  it("limits from a note: the model schema and its Zod twin list the same required keys", () => {
+    expectParity(LIMITS_NOTE_RESPONSE_SCHEMA, LimitsNoteModelOutputSchema);
+  });
+
   it("uses no keyword the two model APIs disagree on", () => {
-    const text = JSON.stringify([CHAT_BRIEF_RESPONSE_SCHEMA, FIT_VERDICT_RESPONSE_SCHEMA]);
+    const text = JSON.stringify([CHAT_BRIEF_RESPONSE_SCHEMA, FIT_VERDICT_RESPONSE_SCHEMA, LIMITS_NOTE_RESPONSE_SCHEMA]);
     expect(text).not.toMatch(/nullable|anyOf|oneOf|"null"/);
   });
 
@@ -48,6 +54,7 @@ describe("data classes", () => {
   it("raw chat and private limits are device-only; the brief is public", () => {
     expect(isDeviceOnly("draft_from_chat")).toBe(true);
     expect(isDeviceOnly("fit_check")).toBe(true);
+    expect(isDeviceOnly("limits_from_note")).toBe(true);
     expect(isDeviceOnly("compose_options")).toBe(false);
   });
 
