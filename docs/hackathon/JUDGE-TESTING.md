@@ -42,7 +42,7 @@ Reset everything with `pnpm db:seed:demo` (add `--allow-remote` for the hosted d
 | # | Try this | Where it runs | What to look for |
 |---|---|---|---|
 | 1 | Open the demo group, tap **Plan something**, then **Draft from chat** | Device only | Date, budget, area and activity are filled in from the chat. |
-| 2 | Open **Profile > What left your device** | — | The draft is listed as **On this device · nothing sent**. |
+| 2 | Open **You > What left your device** | — | The draft is listed as **On this device · nothing sent**. |
 | 3 | On the shortlist, tap **Would this work for me?** on any option | Device only | A private verdict from your own budget, halal need and notes. Try a different budget: it rechecks and saves nothing. |
 | 4 | Tap **Write it** next to the note when sharing options | Device first | A one-line note. The badge says whether it was written on the device or by cloud Gemini; numbers are always stripped. |
 | 5 | Compare the options card in both groups | No AI | A planning engine ranks options from each member's sealed limits and Google Maps transit times. In the *Saturday crew*, karaoke is the only option all five can do (Wei Ming can't afford climbing), but naming it would hint at someone's budget, so the attribution gate shows no badge and keeps W's original order. In the *climbing crew* nothing private decides the result, so **Best fit for the group** appears on Climb Central. No count of who can go is ever shown. |

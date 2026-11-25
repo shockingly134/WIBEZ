@@ -43,11 +43,29 @@ How the split is enforced:
 - **Router** (`apps/mobile/src/ai/router.ts`) picks the mode per task; private and raw-chat tasks have no cloud branch at all. A test checks every combination.
 - **Pre-call check** (`guardCall`) forces any device-only task back to `only_on_device`, or stops it when no on-device model is ready. An after-call tripwire discards a device-only answer that reports `in_cloud`.
 - **The model points, code decides.** Draft from chat returns phrases that code checks against the chat (`resolveBrief`). Cloud answers pass server-side truth gates that keep only facts quoted in a source; every money figure is computed in integer cents.
-- **Ranking is maths, not AI.** A tested planning engine ranks options from members' sealed limits (budget, halal, travel by Google Maps, late finishes, travel fairness). An attribution gate then decides how much of the result the group may see, so a ranking can never reveal one person's limit. No count of who can attend is ever shown.
-- **Privacy ledger.** Profile > What left your device lists every AI action, where it ran and the field names sent, never content.
+- **Ranking is maths, not AI.** A tested planning engine (`packages/core/src/planning`) ranks options from members' sealed limits: budget (unknown prices are never treated as free; `++` adds service charge and GST in cents), halal (for meals only, so a climbing gym or karaoke room is never ruled out for it), opening hours, the last train home, transit time from each member's MRT station by Google Maps, and travel fairness (an option is marked down when the longest trip is over twice the typical one). Exact ties go to the order W listed the options in, so the same facts always give the same answer.
+- **Attribution gate.** Before the group sees a ranking, the gate replays the engine across plausible worlds and releases only a view that cannot shift the odds on anyone's private limit by more than 2×. When naming the best option would hint at one person's budget, the card shows W's original order with no badge. No count of who can attend is ever shown.
+- **Privacy ledger.** You > What left your device lists every AI action, where it ran and the field names sent, never content.
+- **Every fallback says why.** Model downloading, needs setup, no on-device model, offline, cloud switched off, or an unusable answer: each feature names the reason and offers the manual path, never a bare error.
 - **Kill switch.** Remote Config (`ai_enabled`, `ai_cloud_enabled`, `ai_cloud_model`, `ai_review_model`) can turn AI off during a demo.
 
-Try it: enable Chrome's built-in model (`chrome://flags/#prompt-api-for-gemini-nano-multimodal-input`), sign in, make a plan and press **Draft from chat**, then open **Profile > What left your device**. Eval numbers for Nano and cloud Gemini come from the dev-only page `/dev/hybrid-eval`.
+Try it: enable Chrome's built-in model (`chrome://flags/#prompt-api-for-gemini-nano-multimodal-input`), sign in, make a plan and press **Draft from chat**, then open **You > What left your device**. Eval numbers for Nano and cloud Gemini come from the dev-only page `/dev/hybrid-eval`.
+
+### Judge demo
+
+```sh
+pnpm db:seed:demo                  # local database
+pnpm db:seed:demo --allow-remote   # any other database, such as the hosted one
+```
+
+This creates five accounts and two groups planning in Kallang, with a week of chat, private planning profiles and four real venues (Climb Central, Teo Heng KTV, Seoul Garden, Asia Grand). Each venue is quoted from its own page with the date it was checked. Running it again replaces only the demo accounts, and dates move with the day you run it.
+
+- **Kallang Saturday crew.** Five friends. Karaoke is the only option everyone can do, but saying so would hint at one member's budget, so the gate shows no best fit.
+- **Kallang climbing crew.** The same venues without that member. Nothing private decides the result, so the card names Climb Central as **Best fit for the group**.
+
+Sign in as `priya@demo.wibez.test` (the judge account, which starts with the first-run questions). The other accounts are `aisha`, `weiming`, `arun` and `jiahui` on the same domain. All share `DEMO_PASSWORD` from `.env`; without one, a password is generated and printed once. Set `DEMO_EMAIL_DOMAIN` to change the domain.
+
+See [judge testing notes](docs/hackathon/JUDGE-TESTING.md) and the [demo video script](docs/hackathon/VIDEO-SCRIPT.md).
 
 ## License
 
