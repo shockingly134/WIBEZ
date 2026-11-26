@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Alert, Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
+import { notify } from "@/lib/dialog";
 import { router } from "expo-router";
 import * as Haptics from "expo-haptics";
 import { api } from "@/lib/session";
@@ -39,7 +40,7 @@ export default function QuizScreen() {
       await api.matching.saveQuiz(answers);
       router.replace("/matching/pool");
     } catch (e) {
-      Alert.alert("Couldn't save that", e instanceof Error ? e.message : "Try again");
+      notify("Couldn't save that", e instanceof Error ? e.message : "Try again");
     } finally {
       setBusy(false);
     }
