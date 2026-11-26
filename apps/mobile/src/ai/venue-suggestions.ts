@@ -1,4 +1,4 @@
-import { TASK_CLOUD_FIELDS, type FirebaseSuggestionGeneration, type SuggestionSet } from "@wibez/core";
+import { SUGGESTION_MAX_OPTIONS, TASK_CLOUD_FIELDS, type FirebaseSuggestionGeneration, type SuggestionSet } from "@wibez/core";
 import { runTask, type Parser, type RunDeps } from "./run-task";
 
 type SuggestionApi = {
@@ -36,7 +36,7 @@ export async function completeVenueSuggestions(
 }
 
 export const VENUE_SUGGESTIONS_SCHEMA = {
-  type: "OBJECT", properties: { suggestions: { type: "ARRAY", maxItems: 5, items: {
+  type: "OBJECT", properties: { suggestions: { type: "ARRAY", maxItems: SUGGESTION_MAX_OPTIONS, items: {
     type: "OBJECT", properties: {
       title: { type: "STRING" }, activity_type: { type: "STRING" }, venue_name: { type: "STRING" },
       source_url: { type: "STRING" }, why_it_fits: { type: "STRING" }, area: { type: "STRING", nullable: true },

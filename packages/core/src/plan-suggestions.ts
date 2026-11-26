@@ -12,7 +12,11 @@ import type { BookingModelInput, BookingReview } from "./hybrid";
 
 export const SUGGESTION_TEXT_MAX = 300;
 export const SUGGESTION_MAX_REFINEMENTS = 5;
-export const SUGGESTION_MAX_OPTIONS = 5;
+/**
+ * Over-fetch once: a run keeps up to eight checked options. The card shows
+ * three and holds the rest for "Show more", so follow-ups need no new search.
+ */
+export const SUGGESTION_MAX_OPTIONS = 8;
 export const SUGGESTION_TITLE_MAX = 80;
 export const SUGGESTION_WHY_MAX = 240;
 export const SUGGESTION_HOURS_SNIPPET_MAX = 200;
@@ -63,7 +67,7 @@ export const ChooseSuggestionSchema = z.object({
 
 /**
  * Exactly what the model may return. `.strict()` everywhere: an unknown key,
- * a wrong type or more than five options fails the whole run. Prices are in
+ * a wrong type or more than SUGGESTION_MAX_OPTIONS options fails the whole run. Prices are in
  * Singapore dollars as the model read them; the gate keeps them only when the
  * same figure appears in the cited source, and converts to integer cents.
  */

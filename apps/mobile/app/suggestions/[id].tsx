@@ -26,11 +26,12 @@ export default function SuggestionReviewScreen() {
   const s = useStyles();
   const { t } = useTheme();
   const insets = useSafeAreaInsets();
-  const { id, mode } = useLocalSearchParams<{ id: string; mode?: string }>();
+  const { id, mode, draft } = useLocalSearchParams<{ id: string; mode?: string; draft?: string }>();
   const poll = useSuggestionPolling(id);
   const { set } = poll;
 
-  const [prompt, setPrompt] = useState("");
+  // "Search again" from a used-up pool arrives with a code-drafted request the organiser can edit.
+  const [prompt, setPrompt] = useState(() => (typeof draft === "string" ? draft.slice(0, SUGGESTION_TEXT_MAX) : ""));
   const [note, setNote] = useState("");
   const [refining, setRefining] = useState(false);
   const [refineError, setRefineError] = useState<string | null>(null);

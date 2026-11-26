@@ -100,6 +100,11 @@ describe("suggestions", () => {
     expect(await codeOf(option(setId, { availability: "hours_listed", hours_snippet: "x".repeat(201) }))).toBe("22001");
     expect(await codeOf(option(setId, { position: 1, availability: "hours_listed", hours_snippet: "Open daily 10am to 1am" }))).toBe("ok");
   });
+  it("hold up to eight options per version (positions 0 to 7), the over-fetched pool", async () => {
+    expect(await codeOf(option(setId, { position: 7 }))).toBe("ok");
+    expect(await constraintOf(option(setId, { position: 8 }))).toBe("suggestions_position_bounded");
+    expect(await constraintOf(option(setId, { position: -1 }))).toBe("suggestions_position_bounded");
+  });
   it("never store booking or availability claims in copy", async () => {
     expect(await constraintOf(option(setId, { title: "Lanes booked" }))).toBe("suggestions_no_booking_claims");
     expect(await constraintOf(option(setId, { why_it_fits: "Slots Available" }))).toBe("suggestions_no_booking_claims");

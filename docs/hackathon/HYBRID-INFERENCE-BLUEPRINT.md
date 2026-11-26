@@ -54,11 +54,10 @@ flowchart LR
     words["Your own words about your limits"]
     note["Your private note"]
     nano["Gemini Nano (ONLY_ON_DEVICE)"]
-    pool["Held-back venue options (to build)"]
+    pool["Held-back options for Show more (up to 8 per run)"]
     chat --> nano
     words --> nano
     note --> nano
-    pool <--> nano
   end
 
   subgraph Code["Code checks every answer"]
@@ -85,6 +84,7 @@ flowchart LR
   nano --> points --> brief --> tavily --> compose --> gate --> rank
   points --> save --> rank
   rank -->|"Same options to every phone"| nano
+  rank -->|"Ranked pool"| pool
   review --> gate
   cal --> rank
 ```
@@ -110,9 +110,12 @@ flowchart LR
 - **Singlish few-shot examples for Nano** *(Built)*
   - 20 invented Singlish chats, each teaching one trap: a past outing, a rejected day, a taxi fare that is not the budget, a dropped option, or a chat with no plan. The device picks the 3 closest examples (rare words weigh more, speaker names ignored) and puts them before the chat. They are kept apart from the 20 eval chats by a test.
 
-- **Over-fetch once, re-rank locally** *(Two-stage retrieval and pseudo-relevance feedback; To build)*
-  - Today the server runs up to 3 Tavily queries of 5 results each and shows up to 5 checked options (`SUGGESTION_MAX_OPTIONS = 5`).
-  - Planned: return 7 to 10 checked options, show the top 3, keep the rest on the phone. "Show more" reveals the next ones with no cloud or Tavily call. Reactions like "too far" or "prefer indoor" are read by Nano on the device (they are chat), and **code** re-ranks using facts the options already carry. Only when every held option is used does code build one sharper search from the reactions. The attribution gate runs on every re-rank.
+- **Over-fetch once, re-rank, then one sharper search** *(Two-stage retrieval and pseudo-relevance feedback; Built)*
+  - One run makes up to 3 Tavily queries of 5 results each and keeps up to 8 checked options (`SUGGESTION_MAX_OPTIONS = 8`; migration `0039_suggestion_pool_eight` widened `suggestions.position` to 0–7).
+  - The card shows the top 3 in the server's ranked order and holds the rest on the phone. **Show more** reveals the next 3 from that pool with no cloud call and no Tavily credit (`apps/mobile/src/lib/option-pool.ts`, `poolView`).
+  - Re-ranking happens in code on the server: the planning engine orders options by budgets, travel and the group's Good idea / Not for me votes, and the attribution gate runs on every re-rank. No model ranks anything.
+  - When every option is on screen and the group turned each one down, the card offers **Search again**. Code drafts the sharper request from the public fields of the options passed on ("The group passed on karaoke in Bugis and omakase. Try something different."), and the organiser edits it before refining (`poolExhausted`, `refineDraft`).
+  - Not built: reading free-text reactions such as "too far" from the chat with Nano. Votes are the only re-rank signal today.
 
 ---
 
@@ -141,7 +144,7 @@ Splits **repeated, per-member and iterative work** (on the device or in code) fr
 |---|---|---|---|---|---|
 | **1-to-N Cloud Fan-Out** *(Options + fit check)* | Each member's Nano runs the fit check | Cloud writes options **once per group** | N private checks per one cloud call | Not measured | **Built** |
 | **Tavily budget guard** | — | Up to 3 queries × 5 results per run; monthly limit enforced on the server | Hard cap on search spend | Enforced, not estimated | **Built** |
-| **Local option pool, re-rank & exhaustion loop** | Hold the options not shown; "Show more" and re-rank in code on the device | One search per run; a second, sharper search only after every held option is used | Over-fetch once, re-rank many times | To measure once built | **To build** |
+| **Local option pool, re-rank & exhaustion loop** | Up to 8 checked options per run; 3 shown, the rest held on the phone for "Show more"; re-ranked in code by the server's planning engine on votes | One search per run; "Search again" with a code-drafted request only after every option was seen and turned down | Over-fetch once, re-rank many times | To measure | **Built** |
 | **Share note on the device** | Nano writes the one-line share note | Cloud only when the device cannot run it (option titles only) | Free and fast when Nano is ready | Not measured | **Built** |
 
 ---
@@ -154,7 +157,7 @@ Splits **work that can run without the cloud** from **work that needs a connecti
 | **Private tasks offline** | Draft from chat, fit check and Fill limits run on Nano with no network | None | Work offline once Nano is downloaded | Private help with no signal | **Built** |
 | **Booking review needs a connection** | — | Cloud reads live venue pages | Shows "Needs a connection" and makes no booking claim | No stale venue terms | **Built** |
 | **Share note template** | Fixed neutral line (`SHARE_NOTE_TEMPLATE`) when no model can run: offline with no Nano, AI off, or no usable answer; a note the sharer typed is kept | Cloud fallback when online | Never fails silently | Always something to share | **Built** |
-| **"Show more" from the held pool** | Reveals held options with no network | Sharper search when online | Works between searches | Instant follow-ups | **To build** |
+| **"Show more" from the held pool** | Reveals the next 3 held options with no network | Sharper search when online | Works between searches | Instant follow-ups | **Built** |
 
 ---
 
@@ -193,7 +196,7 @@ The router (`apps/mobile/src/ai/router.ts`) assigns one of the four Firebase AI 
 |---|---|---|---|---|
 | **`ONLY_ON_DEVICE`** | • Draft from chat<br>• Would this work for me?<br>• Fill limits from my words | Chrome **Gemini Nano**; no cloud branch exists; enforced by `guardCall` and the `inferenceSource` tripwire | **Never falls back to the cloud.**<br>• *Nano downloadable*: "Set up private AI" with progress.<br>• *Downloading / no Nano / too long*: manual form with the reason.<br>• *Unusable output*: one retry on the device, then the manual form. | **Built** |
 | **`PREFER_ON_DEVICE`** | • Share note | Gemini Nano first | • *No Nano, online*: Cloud Gemini (`ai_cloud_model`) with option titles only.<br>• *No Nano, offline* (or AI off, or no usable answer): the fixed line `SHARE_NOTE_TEMPLATE`, kept editable. | **Built** |
-| **`PREFER_IN_CLOUD`** | • Write options | Cloud Gemini first; `ONLY_IN_CLOUD` when the prompt is longer than `ai_device_char_budget` | • *Cloud switched off, device ready, prompt fits*: Nano writes the options on the device, and the server's truth gate still checks them.<br>• *Otherwise*: "Needs a connection" or "Cloud AI is switched off for now", and the run is reported failed.<br>• Held-pool "Show more" **to build** works offline. | **Built** |
+| **`PREFER_IN_CLOUD`** | • Write options | Cloud Gemini first; `ONLY_IN_CLOUD` when the prompt is longer than `ai_device_char_budget` | • *Cloud switched off, device ready, prompt fits*: Nano writes the options on the device, and the server's truth gate still checks them.<br>• *Otherwise*: "Needs a connection" or "Cloud AI is switched off for now", and the run is reported failed.<br>• Held-pool "Show more" works offline. | **Built** |
 | **`ONLY_IN_CLOUD`** | • Refine options<br>• Write options when the prompt is too long for the device<br>• Before we book | Cloud Gemini + App Check, then the server's truth gate | *Offline / cloud off / key missing*: "Needs a connection" and no booking claim. | **Built** |
 
 ---
@@ -233,7 +236,7 @@ The router (`apps/mobile/src/ai/router.ts`) assigns one of the four Firebase AI 
 - **Truth gate** *(Built)*: every option card links its source; a fact not quoted from the page never appears.
 - **Before we book** *(Built)*: terms shown only as word-for-word quotes from the venue page.
 - **Singlish examples + eval** *(Built, results pending)*: `/dev/hybrid-eval` compares Nano, Nano with examples, and Cloud Gemini.
-- **Option pool loop** *(To build)*: show 3, "Show more" from the phone with no cloud call, a sharper search only after the pool is used.
+- **Option pool loop** *(Built)*: a run keeps up to 8 options; the card shows 3, "Show more" reveals the next 3 from the phone with no cloud call, and "Search again" with a code-drafted request appears only after the group turned down every option.
 
 ---
 

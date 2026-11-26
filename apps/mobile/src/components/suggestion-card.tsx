@@ -6,6 +6,7 @@ import type { ChooseSuggestion, Suggestion, SuggestionCardMeta, SuggestionRankin
 import { BOOKING_COPY, rankedOrder } from "@/lib/booking-review";
 import { api } from "@/lib/session";
 import { useSuggestionCard } from "@/lib/use-suggestion-set";
+import { poolExhausted, poolView, refineDraft } from "@/lib/option-pool";
 import {
   SUGGESTION_COPY, chosenOption, copyFor, isDemoContent, isRunning, optionView, permissionsFor, visibleOptions,
   type ReactionEntry,
@@ -74,7 +75,9 @@ export const SuggestionCard = memo(function SuggestionCard({ meta, readOnlyReaso
   const { t } = useTheme();
   const card = useSuggestionCard(meta.set_id, meta.version);
   const [choosing, setChoosing] = useState<Suggestion | null>(null);
-  const [showAll, setShowAll] = useState(false);
+  // Show more presses. A refine (new meta.version) starts again at the top three.
+  const [pages, setPages] = useState(0);
+  useEffect(() => setPages(0), [meta.version]);
   const [ranking, setRanking] = useState<SuggestionRanking | null>(null);
   const { set } = card;
   const reactionKey = set ? JSON.stringify(card.reactions.entries) : "";
@@ -106,9 +109,12 @@ export const SuggestionCard = memo(function SuggestionCard({ meta, readOnlyReaso
 
   const can = permissionsFor(set);
   const options = rankedOrder(visibleOptions(set), ranking);
+  const pool = poolView(options, pages);
   const ranked = !!ranking && ranking.mode !== "too_few_members" && ranking.mode !== "insufficient_options";
   const chosen = chosenOption(set);
   const archived = !!readOnlyReason;
+  // Every option seen and turned down: a second, sharper search, drafted in code.
+  const usedUp = !chosen && !archived && poolExhausted(options, card.reactions.entries, pages);
   const reactDisabled = !can.canReact || archived;
   const now = Date.now();
 
@@ -133,7 +139,7 @@ export const SuggestionCard = memo(function SuggestionCard({ meta, readOnlyReaso
       {isRunning(set) && <Inline tone="info">{SUGGESTION_COPY.refiningCard}</Inline>}
       {archived && <Text style={s.muted}>{readOnlyReason}</Text>}
 
-      {(showAll ? options : options.slice(0, 3)).map((option, i) => {
+      {pool.shown.map((option, i) => {
         const view = optionView(option, now);
         const isChosen = chosen?.id === option.id;
         const entry = card.reactions.entries[option.id] ?? NONE;
@@ -170,7 +176,26 @@ export const SuggestionCard = memo(function SuggestionCard({ meta, readOnlyReaso
         );
       })}
 
-      {options.length > 3 && <Touchable accessibilityLabel={showAll ? "Show top three plans" : `Show all ${options.length} plans`} onPress={() => setShowAll(v => !v)} style={s.secondary}><Text style={s.secondaryLabel}>{showAll ? "Show top three" : `See all ${options.length} plans`}</Text></Touchable>}
+      {pool.nextPage > 0 ? (
+        <Touchable accessibilityLabel={`Show ${pool.nextPage} more plans, already on this phone`} onPress={() => setPages((p) => p + 1)} style={s.secondary}>
+          <Text style={s.secondaryLabel}>{`Show ${pool.nextPage} more`}</Text>
+        </Touchable>
+      ) : pages > 0 ? (
+        <Touchable accessibilityLabel="Show the top three plans" onPress={() => setPages(0)} style={s.secondary}>
+          <Text style={s.secondaryLabel}>Show top three</Text>
+        </Touchable>
+      ) : null}
+      {usedUp && (
+        <View accessibilityLiveRegion="polite" style={{ gap: 6 }}>
+          <Inline tone="info">The group passed on every option here.</Inline>
+          {can.canRefine ? (
+            <Touchable accessibilityLabel="Search again with a sharper request" haptic="light"
+              onPress={() => router.push(`/suggestions/${set.id}?mode=refine&draft=${encodeURIComponent(refineDraft(options))}`)} style={s.secondary}>
+              <Text style={s.secondaryLabel}>Search again</Text>
+            </Touchable>
+          ) : set.is_creator ? null : <Text style={s.muted}>The organiser can search again.</Text>}
+        </View>
+      )}
       <Text style={s.muted}>Covers are AI illustrations, not venue photos.</Text>
       {card.reactError && <Inline>{card.reactError}</Inline>}
       {ranked && <Text style={s.muted}>{BOOKING_COPY.rankedBy}</Text>}
