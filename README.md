@@ -51,7 +51,7 @@ WIBEZ runs as a web app in desktop Chrome. The cloud path uses the Gemini API th
 | **Would this work for me?** | Your device | `only_on_device` | Checks an option against your own limits, allergies and notes. Only you see the answer. |
 | **Fill limits from my words** | Your device | `only_on_device` | Turns a sentence like "under $25, halal only, 30 min max" into your private limits form. The sentence is never saved or sent; you check the form and press Save. |
 | **Share note** | Device first | `prefer_on_device` | One short public line inviting the group to vote. Free and fast on the device; numbers are always stripped. |
-| **Write options** | Cloud first | `prefer_in_cloud` | Public plan fields plus web search results make a long prompt where quality matters. |
+| **Write options** | Cloud | `only_in_cloud` | Public plan fields plus web search results make a long prompt where quality matters. The router lists `prefer_in_cloud`, but the options screen calls the cloud directly so every answer passes the server's truth gate. |
 | **Refine options** | Cloud | `only_in_cloud` | Always longer than the on-device budget, so a device fallback would only fail more slowly. |
 | **Booking review** | Cloud | `only_in_cloud` | Reads the venue's own public pages for terms and money, using the stronger review model. |
 

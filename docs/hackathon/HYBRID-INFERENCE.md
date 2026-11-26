@@ -79,13 +79,21 @@ The planning engine and the attribution gate run on the WIBEZ server, not in a m
 | Would this work for me? (fit check) | `private` | `only_on_device` | Nothing | Built |
 | Fill limits from my words | `private` | `only_on_device` | Nothing (the member saves the filled form) | **Added this week** |
 | Share note | `public` | `prefer_on_device` | Option titles, only if the device cannot run it | Built |
-| Write options | `public` | `prefer_in_cloud` (the options screen calls the cloud) | Plan fields and search results | Built |
+| Write options | `public` | `only_in_cloud` (the router lists `prefer_in_cloud`, but the options screen calls the cloud directly) | Plan fields and search results | Built |
 | Refine options | `public` | `only_in_cloud` | Plan fields and search results | Built |
 | Before we book (booking review) | `public` | `only_in_cloud` | Venue pages, date, headcount | Built |
 
 "Plan fields" are what the organiser confirmed in the composer, such as activity, dates, headcount and the group's budget cap if one was set. Members' private limits are never plan fields.
 
-Models come from Remote Config: `ai_cloud_model` (default `gemini-3.5-flash-lite`) for options, and `ai_review_model` (default `gemini-3.8-flash`) for the booking review.
+Cloud models:
+
+- Write and refine options: the server's `FIREBASE_SUGGESTION_MODEL` (default `gemini-3.5-flash-lite`), sent to the browser with the prompt.
+- Booking review: Remote Config `ai_review_model` (default `gemini-3.8-flash`).
+- Share note, when the device cannot run it: Remote Config `ai_cloud_model` (default `gemini-3.5-flash-lite`).
+
+Every option the cloud writes then passes the server's truth gate (`packages/ai/src/suggestions/gate.ts`): a price, hours or term survives only if it is quoted word for word from the fetched page, the model may never say "booked" or "available", and each option stores `checkedAt` with a sha256 of its source page. The booking review has its own gate (`packages/ai/src/booking/gate.ts`) with the same verbatim rule.
+
+The full status of every hybrid idea, built and planned, is in [HYBRID-INFERENCE-BLUEPRINT.md](HYBRID-INFERENCE-BLUEPRINT.md).
 
 ---
 
@@ -103,7 +111,7 @@ Remote Config switches, parsed and clamped in `ai-config.ts`, so a typo can neve
 |---|---|---|
 | `ai_enabled` | `true` | Kill switch for every AI feature |
 | `ai_cloud_enabled` | `true` | Off keeps public tasks on the device or shows "switched off" |
-| `ai_cloud_model` | `gemini-3.5-flash-lite` | Cloud model for options |
+| `ai_cloud_model` | `gemini-3.5-flash-lite` | Cloud model for share note when the device cannot run it (options use the server's `FIREBASE_SUGGESTION_MODEL`) |
 | `ai_review_model` | `gemini-3.8-flash` | Cloud model for the booking review |
 | `ai_device_char_budget` | `18000` | Longest prompt given to Nano (clamped 2,000 to 24,000; Nano's limit is 9,216 tokens) |
 | `ai_draft_examples` | `3` | Singlish examples in front of Draft from chat (0 to 3; 0 turns them off) |
@@ -188,7 +196,7 @@ These were in the earlier draft. They are listed with what would have to be true
 | "Not settled yet" check before paying for search | Viable and cheap (code only, from the Draft from chat output). Not scheduled. |
 | Small edits applied locally ("push 1 hour later") | Viable for time, day and headcount changes. Refine options is cloud-only today. |
 | Receipt reading on the device | Receipt photos currently go to the WIBEZ server for OCR (Tesseract, or Document AI with consent). Moving this to Nano needs image input verified in Chrome. Generated receipts must never let a model write a number (CLAUDE.md rule 8). |
-| Calendar free/busy matching | No calendar integration exists. |
+| Calendar matching on the device | Not needed. Google Calendar is already connected on the WIBEZ server (`apps/api/src/services/calendar.ts`): it reads busy blocks only, never event titles, to warn about clashes and add the plan to the calendar. No model sees it, so there is nothing for Nano to strip. |
 | Offline Explore cache | Would need a service worker; the router already handles offline for current tasks. |
 | Cross-group venue cache | New infrastructure; not needed at current scale. |
 
@@ -197,7 +205,7 @@ These were in the earlier draft. They are listed with what would have to be true
 ## 8. What we do not claim
 
 - No latency, token-saving or accuracy figures are claimed until they are measured. The earlier draft's "<150 ms", "85–95% fewer tokens", "~98% OCR savings" and "<5% escalation" were never measured, so they are gone.
-- Model names are whatever Remote Config says (section 3). Before naming a newer model in a demo, check it appears in the Firebase AI Logic model list and set it in Remote Config.
+- Model names are whatever the server setting and Remote Config say (sections 2 and 3). Before naming a newer model in a demo, check it appears in the Firebase AI Logic model list and set it in Remote Config.
 - Members' private limits never leave the device in an AI call. The group's budget cap, when the chat names one and the organiser confirms it, is a plan field and does reach the cloud.
 
 ---
