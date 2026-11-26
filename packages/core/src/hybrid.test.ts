@@ -9,7 +9,9 @@ import {
   HybridTaskSchema,
   LIMITS_NOTE_RESPONSE_SCHEMA,
   LimitsNoteModelOutputSchema,
+  TASK_CLOUD_FIELDS,
   TASK_DATA_CLASS,
+  disallowedCloudFields,
   isDeviceOnly,
 } from "./hybrid";
 
@@ -63,10 +65,33 @@ describe("data classes", () => {
   });
 });
 
-import { cleanShareNote } from "./plan-suggestions";
+describe("cloud field allow-list", () => {
+  it("lets device-only tasks send nothing to the cloud", () => {
+    for (const task of HybridTaskSchema.options) if (isDeviceOnly(task)) expect(TASK_CLOUD_FIELDS[task]).toEqual([]);
+  });
+
+  it("never lists chat, names, notes or limits for any task", () => {
+    const banned = /chat|name|note|limit|budget|allerg|calendar|receipt/i;
+    for (const task of HybridTaskSchema.options) for (const f of TASK_CLOUD_FIELDS[task]) expect(f, `${task}: ${f}`).not.toMatch(banned);
+  });
+
+  it("names any declared field that is not on the task's list", () => {
+    expect(disallowedCloudFields("compose_options", ["plan fields", "search results"])).toEqual([]);
+    expect(disallowedCloudFields("compose_options", ["plan fields", "chat"])).toEqual(["chat"]);
+    expect(disallowedCloudFields("draft_from_chat", ["chat"])).toEqual(["chat"]);
+    expect(disallowedCloudFields("share_note", [])).toEqual([]);
+  });
+});
+
+import { SHARE_NOTE_MAX, SHARE_NOTE_TEMPLATE, cleanShareNote } from "./plan-suggestions";
 describe("share note", () => {
   it("never carries a number, price or booking word", () => {
     expect(cleanShareNote("Karaoke at $28++ on Sat 7pm, booked for 5!")).toBe("Karaoke at ++ on Sat pm, for!");
     expect(cleanShareNote("Vote for your fave, see you there")).toBe("Vote for your fave, see you there");
+  });
+
+  it("has a fixed fallback line that already passes the same cleaning", () => {
+    expect(cleanShareNote(SHARE_NOTE_TEMPLATE)).toBe(SHARE_NOTE_TEMPLATE);
+    expect(SHARE_NOTE_TEMPLATE.length).toBeLessThanOrEqual(SHARE_NOTE_MAX);
   });
 });

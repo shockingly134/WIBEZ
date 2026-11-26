@@ -79,7 +79,7 @@ The planning engine and the attribution gate run on the WIBEZ server, not in a m
 | Would this work for me? (fit check) | `private` | `only_on_device` | Nothing | Built |
 | Fill limits from my words | `private` | `only_on_device` | Nothing (the member saves the filled form) | **Added this week** |
 | Share note | `public` | `prefer_on_device` | Option titles, only if the device cannot run it | Built |
-| Write options | `public` | `only_in_cloud` (the router lists `prefer_in_cloud`, but the options screen calls the cloud directly) | Plan fields and search results | Built |
+| Write options | `public` | `prefer_in_cloud` (`only_in_cloud` when the prompt is too long for the device) | Plan fields and search results | Built |
 | Refine options | `public` | `only_in_cloud` | Plan fields and search results | Built |
 | Before we book (booking review) | `public` | `only_in_cloud` | Venue pages, date, headcount | Built |
 
@@ -99,11 +99,12 @@ The full status of every hybrid idea, built and planned, is in [HYBRID-INFERENCE
 
 ## 3. How the split is enforced
 
-Three layers, each tested on its own (`apps/mobile/src/ai/`):
+Four layers, each tested on its own (`apps/mobile/src/ai/`). Every model call, options included, goes through `runTask`:
 
 1. **Router** (`router.ts`, `routeTask`). Device-only tasks have no cloud branch at all. A test walks every combination of task, connection, device state, prompt size and switch, and checks that no private task ever gets a cloud route. That is 3 × 2 × 4 × 4 × 2 × 2 cases.
 2. **Pre-call guard** (`guardCall`). Runs right before each call. A device-only task asked to run in any other mode is corrected to `only_on_device`; if the device model is not ready, the call does not happen.
-3. **After-call tripwire** (`run-task.ts`). Reads Firebase's own `response.inferenceSource`. A device-only answer that reports `in_cloud` is thrown away and logged.
+3. **Cloud field check** (`run-task.ts`, `TASK_CLOUD_FIELDS` in `packages/core/src/hybrid.ts`). Any call that may reach the cloud must declare only the fields on its task's allow-list, or it is refused and nothing is sent. Device-only tasks may send none.
+4. **After-call tripwire** (`run-task.ts`). Reads Firebase's own `response.inferenceSource`. A device-only answer that reports `in_cloud` is thrown away and logged.
 
 Remote Config switches, parsed and clamped in `ai-config.ts`, so a typo can never turn privacy off:
 
@@ -170,6 +171,8 @@ Every device task has a manual path. A private task never falls back to the clou
 | Offline (public task) | Runs on the device if it fits, else "Needs a connection" |
 | Cloud switched off in Remote Config | "Cloud AI is switched off for now" |
 | All AI switched off | "AI is switched off for now" |
+| Share note with no model | A fixed neutral line the sharer can edit; a note they already typed is kept |
+| Unusable answer | One retry in the same mode; then the cloud for public tasks, or the manual form for device-only tasks |
 
 ---
 

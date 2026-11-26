@@ -130,7 +130,7 @@ Splits **private human state** from **public world state**; raw personal inputs 
 | **3. Fill limits from my words** *(My private limits)* | The sentence the member types; it is never saved or sent | The filled form, only when the member presses Save, to the WIBEZ API (not to any model) | `ONLY_ON_DEVICE`; halal can only switch on and travel only snaps down, so a misread can tighten a limit but never loosen one | Type "under $25, halal only, 30 min max", press Fill the form | **Built** |
 | **4. Fair ranking with private limits** | — | Saved limits go to the WIBEZ planning engine, never to a model | Server-side 2×-odds **attribution gate** | No "Best fit" badge in the 5-member Kallang demo | **Built** |
 | **5. Calendar free/busy** | — | Google Calendar busy blocks only (no event titles), read by the WIBEZ server to warn about clashes and to add the plan to the calendar | No AI involved; refresh token encrypted per user | Connect a calendar; no model call appears in the ledger | **Built** |
-| **6. Field allow-list test** | — | Each cloud task may send only its listed fields | Test fails if a cloud call sends anything else | `pnpm test` | **To build** |
+| **6. Cloud field check** | — | Each task may send only the fields listed for it in `TASK_CLOUD_FIELDS` (`packages/core/src/hybrid.ts`); device-only tasks may send none | `runTask` refuses any call that may reach the cloud (`PREFER_ON_DEVICE`, `PREFER_IN_CLOUD`, `ONLY_IN_CLOUD`) with an unlisted field, and sends nothing | Tests in `run-task.test.ts` and `hybrid.test.ts` | **Built** |
 
 ---
 
@@ -153,7 +153,7 @@ Splits **work that can run without the cloud** from **work that needs a connecti
 |---|---|---|---|---|---|
 | **Private tasks offline** | Draft from chat, fit check and Fill limits run on Nano with no network | None | Work offline once Nano is downloaded | Private help with no signal | **Built** |
 | **Booking review needs a connection** | — | Cloud reads live venue pages | Shows "Needs a connection" and makes no booking claim | No stale venue terms | **Built** |
-| **Share note offline template** | Fixed neutral line when there is no Nano and no network | Cloud fallback when online | Never fails silently | Always something to share | **To build** |
+| **Share note template** | Fixed neutral line (`SHARE_NOTE_TEMPLATE`) when no model can run: offline with no Nano, AI off, or no usable answer; a note the sharer typed is kept | Cloud fallback when online | Never fails silently | Always something to share | **Built** |
 | **"Show more" from the held pool** | Reveals held options with no network | Sharper search when online | Works between searches | Instant follow-ups | **To build** |
 
 ---
@@ -167,7 +167,7 @@ Splits **reading and writing language** (models) from **checking facts and compu
 | **Truth gate for options** | Cloud Gemini writes options from search results | Server checks quotes word for word against the fetched page; stores `checkedAt` and page sha256 | Unsupported option dropped; "We couldn't find options we could back up with a source." | No unsourced venue fact reaches the group | **Built** |
 | **Before we book (red team)** | `gemini-3.8-flash` reads the venue's public terms: deposit, cancellation, minimum spend | Booking gate keeps only verbatim quotes; totals in integer cents | Malformed answer shows no terms and says to check the venue page | No booking promise before it is true | **Built** |
 | **Would this work for me? (blue team)** | Nano reads the same option against the member's own note | Verdict shown only to that member | — | Private second opinion at no cloud cost | **Built** |
-| **One local retry** | Nano tries once more when its answer cannot be parsed | Then the manual form | Second failure goes manual | Fewer dead ends | **To build** |
+| **One retry, then fallback** | An answer that fails its schema is retried once in the same mode (on the device for device-only tasks) | Public tasks get one more try in the cloud; device-only tasks go to the manual form | Never more than three calls | Fewer dead ends | **Built** |
 
 ---
 
@@ -187,14 +187,14 @@ These do not split data; they make the split trustworthy and measurable.
 
 ## 3. All Four Firebase AI Logic Modes & Complete Fallback Plan
 
-The router (`apps/mobile/src/ai/router.ts`) assigns one of the four Firebase AI Logic modes to every task. Three are exercised by live calls; `PREFER_IN_CLOUD` is assigned to Write options in the router, but the options screen calls `ONLY_IN_CLOUD` directly because the output must pass the server's truth gate and search results make the prompt too long for Nano.
+The router (`apps/mobile/src/ai/router.ts`) assigns one of the four Firebase AI Logic modes to every task. All four are exercised by live calls. Every call, options included, goes through `runTask`, so each one gets the router, the pre-call guard, the cloud field check, the retry and a ledger row.
 
 | Firebase AI Logic Mode | WIBEZ Features Using This Mode | Primary Execution Path | Complete Fallback Plan | Status |
 |---|---|---|---|---|
-| **`ONLY_ON_DEVICE`** | • Draft from chat<br>• Would this work for me?<br>• Fill limits from my words | Chrome **Gemini Nano**; no cloud branch exists; enforced by `guardCall` and the `inferenceSource` tripwire | **Never falls back to the cloud.**<br>• *Nano downloadable*: "Set up private AI" with progress.<br>• *Downloading / no Nano / too long*: manual form with the reason.<br>• *Unusable output*: manual form today; one local retry **to build**. | **Built** |
-| **`PREFER_ON_DEVICE`** | • Share note | Gemini Nano first | • *No Nano, online*: Cloud Gemini (`ai_cloud_model`) with option titles only.<br>• *No Nano, offline*: neutral template **to build**. | **Built** |
-| **`PREFER_IN_CLOUD`** | • Write options (router assignment) | Live call uses `ONLY_IN_CLOUD` (see above) | *Offline / cloud off*: "Needs a connection" or "Cloud AI is switched off for now". Held-pool "Show more" **to build** works offline. | **Built** in the router; not exercised live |
-| **`ONLY_IN_CLOUD`** | • Write and refine options<br>• Before we book | Cloud Gemini + App Check, then the server's truth gate | *Offline / cloud off / key missing*: "Needs a connection" and no booking claim. | **Built** |
+| **`ONLY_ON_DEVICE`** | • Draft from chat<br>• Would this work for me?<br>• Fill limits from my words | Chrome **Gemini Nano**; no cloud branch exists; enforced by `guardCall` and the `inferenceSource` tripwire | **Never falls back to the cloud.**<br>• *Nano downloadable*: "Set up private AI" with progress.<br>• *Downloading / no Nano / too long*: manual form with the reason.<br>• *Unusable output*: one retry on the device, then the manual form. | **Built** |
+| **`PREFER_ON_DEVICE`** | • Share note | Gemini Nano first | • *No Nano, online*: Cloud Gemini (`ai_cloud_model`) with option titles only.<br>• *No Nano, offline* (or AI off, or no usable answer): the fixed line `SHARE_NOTE_TEMPLATE`, kept editable. | **Built** |
+| **`PREFER_IN_CLOUD`** | • Write options | Cloud Gemini first; `ONLY_IN_CLOUD` when the prompt is longer than `ai_device_char_budget` | • *Cloud switched off, device ready, prompt fits*: Nano writes the options on the device, and the server's truth gate still checks them.<br>• *Otherwise*: "Needs a connection" or "Cloud AI is switched off for now", and the run is reported failed.<br>• Held-pool "Show more" **to build** works offline. | **Built** |
+| **`ONLY_IN_CLOUD`** | • Refine options<br>• Write options when the prompt is too long for the device<br>• Before we book | Cloud Gemini + App Check, then the server's truth gate | *Offline / cloud off / key missing*: "Needs a connection" and no booking claim. | **Built** |
 
 ---
 
@@ -221,10 +221,11 @@ The router (`apps/mobile/src/ai/router.ts`) assigns one of the four Firebase AI 
 
 ## 6. Engineering Enforcement & Judge Verification
 
-### 3-Layer Runtime Isolation *(Built)*
+### 4-Layer Runtime Isolation *(Built)*
 1. **Router mode lock** (`routeTask`): device-only tasks have no cloud branch. A test walks every combination of task, connection, device state, prompt size and switch (3 × 2 × 4 × 4 × 2 × 2 cases) and checks no private task gets a cloud route.
-2. **Pre-call guard** (`guardCall`): a device-only task asked to run in any other mode is corrected to `ONLY_ON_DEVICE`; if Nano is not ready, the call does not happen. Remote Config switches are checked before routing. The fields each task sends are fixed by that task's code; a test enforcing an allow-list per cloud task is **to build** (2.1, item 6).
-3. **Post-call tripwire** (`run-task.ts`): reads Firebase's `inferenceSource`; a device-only answer that reports `in_cloud` is discarded and logged.
+2. **Pre-call guard** (`guardCall`): a device-only task asked to run in any other mode is corrected to `ONLY_ON_DEVICE`; if Nano is not ready, the call does not happen. Remote Config switches are checked before routing.
+3. **Cloud field check** (`disallowedCloudFields`): any call that may reach the cloud must declare only fields on its task's allow-list (`TASK_CLOUD_FIELDS`), or it is refused and nothing is sent (2.1, item 6).
+4. **Post-call tripwire** (`run-task.ts`): reads Firebase's `inferenceSource`; a device-only answer that reports `in_cloud` is discarded and logged.
 
 ### Judge Demo Proof Points
 - **Attribution gate** *(Built)*: the Kallang Saturday crew (5 members) shows no "Best fit" badge; the Kallang climbing crew (4 members) names Climb Central. See `docs/hackathon/JUDGE-TESTING.md`.
@@ -247,7 +248,7 @@ The router (`apps/mobile/src/ai/router.ts`) assigns one of the four Firebase AI 
 | Blind Calendar Matcher on Nano | Already solved without AI: Google returns busy blocks only, with no titles, to the WIBEZ server. There is nothing for Nano to strip. |
 | Explore refresh every 2–3 days from local interests | Would send profile interests to a cloud model and spend Tavily credits. Explore already matches events to interests in code (`apps/mobile/src/lib/explore.ts`). |
 | "Quantized bounds + MRT station ID" sent to the cloud | Private limits never go to a cloud model; ranking runs on the WIBEZ server. |
-| Guard "strips non-whitelisted fields" | Not how the guard works; each task's code fixes its fields. The allow-list test (2.1, item 6) proves the same property. |
+| Guard "strips non-whitelisted fields" | The guard does not rewrite prompts. Instead the cloud field check (2.1, item 6) refuses any call that declares a field not on its allow-list. |
 | SHA-256 digest in each ledger row | On hold. The server already hashes prompts and source pages for audit. |
 | Cross-group venue cache | New infrastructure; not needed at current scale. |
 | On hold until approved | "Not settled yet" check before search; small edits applied on the device ("push 1 hour later"); plan skeleton while the cloud searches. |

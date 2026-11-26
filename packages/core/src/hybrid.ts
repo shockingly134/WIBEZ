@@ -50,6 +50,26 @@ export const DEVICE_ONLY_CLASSES: readonly DataClass[] = ["private", "group_raw"
 
 export const isDeviceOnly = (task: HybridTask) => DEVICE_ONLY_CLASSES.includes(TASK_DATA_CLASS[task]);
 
+/**
+ * The only fields each task may send to a cloud model, by name. The pre-call
+ * field check refuses a cloud call whose declared fields are not all on this
+ * list, and device-only tasks may send nothing at all. Adding a field here is
+ * a privacy decision: it changes what can leave the device.
+ */
+export const TASK_CLOUD_FIELDS: Record<HybridTask, readonly string[]> = {
+  draft_from_chat: [],
+  fit_check: [],
+  limits_from_note: [],
+  share_note: ["option titles"],
+  compose_options: ["plan fields", "search results"],
+  refine_options: ["plan fields", "search results"],
+  booking_review: ["venue pages", "date", "headcount"],
+};
+
+/** Declared fields that are not allowed to reach the cloud for this task. Empty means the call may go. */
+export const disallowedCloudFields = (task: HybridTask, fieldsSent: readonly string[]) =>
+  fieldsSent.filter((f) => !TASK_CLOUD_FIELDS[task].includes(f));
+
 // ── Draft from chat ──────────────────────────────────────────────────────────
 
 export const BRIEF_PHRASE_MAX = 60;

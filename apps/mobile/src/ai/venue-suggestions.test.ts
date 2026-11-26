@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SuggestionSet } from "@wibez/core";
-import { clearPendingVenueGenerations, completeVenueSuggestions, withVenueDeadline } from "./venue-suggestions";
+import { DEFAULT_AI_CONFIG } from "./ai-config";
+import type { LedgerEntry } from "./ledger";
+import { MODE } from "./router";
+import type { Generate, RunDeps } from "./run-task";
+import { clearPendingVenueGenerations, completeVenueSuggestions, runVenueModel, withVenueDeadline } from "./venue-suggestions";
 const set = { id: "set", generating_version: 1 } as SuggestionSet;
 const input = { version: 1, claim: "claim", model: "gemini-test", system: "system", prompt: "public source evidence" };
 beforeEach(clearPendingVenueGenerations);
@@ -47,4 +51,47 @@ it("bounds initialization plus inference, ignoring late successful output", asyn
     finish("late output");
     expect(vi.getTimerCount()).toBe(0);
   } finally { vi.useRealTimers(); }
+});
+
+describe("runVenueModel: options go through the same router, guard and ledger", () => {
+  const answer = { suggestions: [{ title: "Bowling night", activity_type: "bowling", venue_name: "Superbowl", source_url: "https://example.sg", why_it_fits: "Indoor" }] };
+  const setup = (over: Partial<RunDeps> = {}) => {
+    const ledger: LedgerEntry[] = [];
+    const generate = vi.fn<Generate>(async () => ({ text: JSON.stringify(answer), source: "in_cloud" }));
+    const deps: RunDeps = { generate, config: DEFAULT_AI_CONFIG, online: true, device: "unavailable", record: (e) => ledger.push(e), ...over };
+    return { ledger, generate, deps };
+  };
+
+  it("writes options with prefer_in_cloud and records only plan fields and search results", async () => {
+    const { ledger, generate, deps } = setup();
+    expect(JSON.parse(await runVenueModel(input, deps))).toEqual(answer);
+    expect(generate).toHaveBeenCalledWith(expect.objectContaining({ mode: MODE.PREFER_IN_CLOUD, cloudModel: "gemini-test" }));
+    expect(ledger).toEqual([expect.objectContaining({ task: "compose_options", mode: MODE.PREFER_IN_CLOUD, source: "in_cloud", fieldsSent: ["plan fields", "search results"] })]);
+  });
+
+  it("uses only_in_cloud when the prompt is too long for the device, and for every refine", async () => {
+    const long = setup();
+    await runVenueModel({ ...input, prompt: "x".repeat(DEFAULT_AI_CONFIG.deviceCharBudget + 1) }, long.deps);
+    expect(long.generate).toHaveBeenCalledWith(expect.objectContaining({ mode: MODE.ONLY_IN_CLOUD }));
+    const refine = setup();
+    await runVenueModel({ ...input, version: 2 }, refine.deps);
+    expect(refine.generate).toHaveBeenCalledWith(expect.objectContaining({ mode: MODE.ONLY_IN_CLOUD }));
+    expect(refine.ledger[0]).toMatchObject({ task: "refine_options" });
+  });
+
+  it("runs on the device when cloud AI is switched off and the device can, else makes no call", async () => {
+    const onDevice = setup({ config: { ...DEFAULT_AI_CONFIG, cloudEnabled: false }, device: "available" });
+    onDevice.generate.mockResolvedValue({ text: JSON.stringify(answer), source: "on_device" });
+    await runVenueModel(input, onDevice.deps);
+    expect(onDevice.generate).toHaveBeenCalledWith(expect.objectContaining({ mode: MODE.ONLY_ON_DEVICE }));
+    const none = setup({ config: { ...DEFAULT_AI_CONFIG, cloudEnabled: false } });
+    await expect(runVenueModel(input, none.deps)).rejects.toThrow("Cloud AI is switched off for now");
+    expect(none.generate).not.toHaveBeenCalled();
+  });
+
+  it("throws after unusable answers, so the server records a failed run", async () => {
+    const { generate, deps } = setup();
+    generate.mockResolvedValue({ text: "{\"nope\":1}", source: "in_cloud" });
+    await expect(runVenueModel(input, deps)).rejects.toThrow();
+  });
 });

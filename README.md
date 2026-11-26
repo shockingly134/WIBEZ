@@ -51,7 +51,7 @@ WIBEZ runs as a web app in desktop Chrome. The cloud path uses the Gemini API th
 | **Would this work for me?** | Your device | `only_on_device` | Checks an option against your own limits, allergies and notes. Only you see the answer. |
 | **Fill limits from my words** | Your device | `only_on_device` | Turns a sentence like "under $25, halal only, 30 min max" into your private limits form. The sentence is never saved or sent; you check the form and press Save. |
 | **Share note** | Device first | `prefer_on_device` | One short public line inviting the group to vote. Free and fast on the device; numbers are always stripped. |
-| **Write options** | Cloud | `only_in_cloud` | Public plan fields plus web search results make a long prompt where quality matters. The router lists `prefer_in_cloud`, but the options screen calls the cloud directly so every answer passes the server's truth gate. |
+| **Write options** | Cloud first | `prefer_in_cloud` | Public plan fields plus web search results make a long prompt where quality matters. `only_in_cloud` when the prompt is too long for the device; every answer still passes the server's truth gate. |
 | **Refine options** | Cloud | `only_in_cloud` | Always longer than the on-device budget, so a device fallback would only fail more slowly. |
 | **Booking review** | Cloud | `only_in_cloud` | Reads the venue's own public pages for terms and money, using the stronger review model. |
 
@@ -77,10 +77,11 @@ flowchart LR
 
 1. **Router** (`apps/mobile/src/ai/router.ts`) picks the mode for each task. Private and raw-chat tasks have no cloud branch at all. A test checks every combination of task, connection, device-model state and prompt size.
 2. **Pre-call check** (`guardCall`) runs right before every model call. It forces any device-only task back to `only_on_device`, or stops the call when no on-device model is ready.
-3. **After-call tripwire** (`apps/mobile/src/ai/run-task.ts`) throws away a device-only answer whose `inferenceSource` reports `in_cloud`. It should never fire; it catches an SDK that ignores the mode.
-4. **The model points, code decides.** Draft from chat returns phrases that code checks against the chat (`resolveBrief`). Cloud answers pass server-side truth gates (`packages/ai`) that keep only facts quoted from a fetched source. Every money figure is computed by code in integer cents; the model never writes a number that reaches the user unchecked.
-5. **Privacy ledger.** *You > What left your device* lists every AI action: where it ran, and the names of the fields sent with a character count, never their content. It is stored only in the browser.
-6. **Remote Config kill switch.** `ai_enabled`, `ai_cloud_enabled`, `ai_cloud_model`, `ai_review_model`, `ai_device_char_budget` and `ai_draft_examples` change behaviour without a deploy (template in `remoteconfig.template.json`).
+3. **Cloud field check** (`run-task.ts`). Any call that may reach the cloud must declare only the fields allowed for its task in `TASK_CLOUD_FIELDS` (`packages/core/src/hybrid.ts`), or it is refused and nothing is sent. Device-only tasks may send none.
+4. **After-call tripwire** (`apps/mobile/src/ai/run-task.ts`) throws away a device-only answer whose `inferenceSource` reports `in_cloud`. It should never fire; it catches an SDK that ignores the mode.
+5. **The model points, code decides.** Draft from chat returns phrases that code checks against the chat (`resolveBrief`). Cloud answers pass server-side truth gates (`packages/ai`) that keep only facts quoted from a fetched source. Every money figure is computed by code in integer cents; the model never writes a number that reaches the user unchecked.
+6. **Privacy ledger.** *You > What left your device* lists every AI action: where it ran, and the names of the fields sent with a character count, never their content. It is stored only in the browser.
+7. **Remote Config kill switch.** `ai_enabled`, `ai_cloud_enabled`, `ai_cloud_model`, `ai_review_model`, `ai_device_char_budget` and `ai_draft_examples` change behaviour without a deploy (template in `remoteconfig.template.json`).
 
 ### When the model is not ready
 

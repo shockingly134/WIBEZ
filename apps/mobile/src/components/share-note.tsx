@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { SHARE_NOTE_MAX, cleanShareNote } from "@wibez/core";
+import { SHARE_NOTE_MAX, SHARE_NOTE_TEMPLATE, TASK_CLOUD_FIELDS, cleanShareNote } from "@wibez/core";
 import { deviceModelStatus } from "@/ai/device-model";
 import { generate, hybridSupported, initHybrid } from "@/ai/firebase-ai";
 import { runTask } from "@/ai/run-task";
@@ -15,13 +15,15 @@ const parseNote = { safeParse: (v: unknown) => (typeof (v as { line?: unknown })
  * An optional one-line intro posted with the options. "Write it for me" runs
  * share_note (prefer_on_device: free and fast here; the options are public, so
  * the cloud is an allowed fallback). Code strips every number and currency
- * sign (rule 8), and the line stays editable.
+ * sign (rule 8), and the line stays editable. When no model can run
+ * (offline with no on-device model, AI off, no usable answer) an empty note
+ * gets SHARE_NOTE_TEMPLATE, a fixed line that needs no model.
  */
 export function ShareNote({ titles, value, onChange }: { titles: string[]; value: string; onChange: (v: string) => void }) {
   const s = useStyles();
   const { t } = useTheme();
   const [busy, setBusy] = useState(false);
-  const [where, setWhere] = useState<"on_device" | "in_cloud" | null>(null);
+  const [where, setWhere] = useState<"on_device" | "in_cloud" | "template" | null>(null);
   // Why no note was written (off, offline, unusable answer). Typing your own always works.
   const [why, setWhy] = useState<string | null>(null);
 
@@ -32,13 +34,19 @@ export function ShareNote({ titles, value, onChange }: { titles: string[]; value
       const r = await runTask({
         task: "share_note",
         system: "Write one short, friendly line inviting a Singapore friend group to vote on these outing options. No numbers, prices, times or names. Under 20 words.",
-        prompt: `Options: ${titles.join("; ")}`, schema: NOTE_SCHEMA, parse: parseNote, fieldsSent: ["option titles"],
+        prompt: `Options: ${titles.join("; ")}`, schema: NOTE_SCHEMA, parse: parseNote, fieldsSent: [...TASK_CLOUD_FIELDS.share_note],
       }, { generate, config, online: typeof navigator === "undefined" || navigator.onLine !== false, device });
       if (r.status === "ok") { onChange(cleanShareNote(String(r.value ?? ""))); setWhere(r.source); }
-      else { setWhere(null); setWhy(`${r.route.reason}. Type a note instead.`); }
+      else fallBack(`${r.route.reason}.`);
     } catch {
-      setWhere(null); setWhy("W couldn't write a note just now. Type one instead.");
+      fallBack("W couldn't write a note just now.");
     } finally { setBusy(false); }
+  }
+
+  /** No model answer: an empty note gets the fixed line; a note the sharer typed is kept. */
+  function fallBack(reason: string) {
+    if (value.trim()) { setWhere(null); setWhy(`${reason} Your note is kept.`); return; }
+    onChange(SHARE_NOTE_TEMPLATE); setWhere("template"); setWhy(reason);
   }
 
   return (
@@ -54,7 +62,7 @@ export function ShareNote({ titles, value, onChange }: { titles: string[]; value
         )}
       </View>
       {why && <Text accessibilityLiveRegion="polite" style={s.small}>{why}</Text>}
-      {where && <Text style={s.small}>{where === "on_device" ? "Written on this device" : "Written by cloud Gemini from the option titles"} · numbers removed</Text>}
+      {where && <Text style={s.small}>{where === "template" ? "A plain line, no AI · edit it as you like" : where === "on_device" ? "Written on this device · numbers removed" : "Written by cloud Gemini from the option titles · numbers removed"}</Text>}
     </View>
   );
 }

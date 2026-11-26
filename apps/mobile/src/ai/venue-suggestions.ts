@@ -1,4 +1,5 @@
-import type { FirebaseSuggestionGeneration, SuggestionSet } from "@wibez/core";
+import { TASK_CLOUD_FIELDS, type FirebaseSuggestionGeneration, type SuggestionSet } from "@wibez/core";
+import { runTask, type Parser, type RunDeps } from "./run-task";
 
 type SuggestionApi = {
   claimFirebaseGeneration: (id: string) => Promise<FirebaseSuggestionGeneration | null>;
@@ -43,6 +44,30 @@ export const VENUE_SUGGESTIONS_SCHEMA = {
     }, required: ["title", "activity_type", "venue_name", "source_url", "why_it_fits"],
   } } }, required: ["suggestions"],
 };
+
+/** Only the outer shape: the server's truth gate checks every option against its source. */
+const parseVenueOptions: Parser<{ suggestions: unknown[] }> = {
+  safeParse: (v) => (Array.isArray((v as { suggestions?: unknown } | null)?.suggestions)
+    ? { success: true, data: v as { suggestions: unknown[] } } : { success: false }),
+};
+
+/**
+ * Writes the options for one handoff through runTask, so the options get the
+ * same router, pre-call guard, field check, retry and ledger row as every other
+ * AI task. Write options uses the router's mode (prefer_in_cloud, or
+ * only_in_cloud when the prompt is too long for the device); refine options is
+ * only_in_cloud. Throws when no model gave a usable answer, which
+ * completeVenueSuggestions reports to the server as a failed run.
+ */
+export async function runVenueModel(input: FirebaseSuggestionGeneration, deps: RunDeps): Promise<string> {
+  const task = input.version > 1 ? "refine_options" : "compose_options";
+  const result = await runTask({
+    task, system: input.system, prompt: input.prompt, schema: VENUE_SUGGESTIONS_SCHEMA,
+    parse: parseVenueOptions, fieldsSent: [...TASK_CLOUD_FIELDS[task]], cloudModel: input.model,
+  }, deps);
+  if (result.status !== "ok") throw new Error(result.route.reason);
+  return JSON.stringify(result.value);
+}
 
 /** Covers initialization as well as inference; a late result cannot be submitted. */
 export async function withVenueDeadline<T>(task: () => Promise<T>, timeoutMs = 60_000): Promise<T> {

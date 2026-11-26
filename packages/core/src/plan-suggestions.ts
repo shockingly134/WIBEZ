@@ -321,6 +321,13 @@ export const SHARE_NOTE_MAX = 140;
 export const ShareSuggestionSetSchema = z.object({ note: z.string().max(SHARE_NOTE_MAX * 2).optional() }).strict();
 
 /**
+ * The line "Write it" puts in when no model can run (offline with no on-device
+ * model, AI switched off, or no usable answer). Fixed text, so it needs no
+ * model and carries no number, name or booking word. The sharer can edit it.
+ */
+export const SHARE_NOTE_TEMPLATE = "Here are a few options for us. Vote for the one you like!";
+
+/**
  * Rule 8: generated copy carries no numbers. Removes digits, currency signs and
  * booking words, so a share note can never state a price, time or booking.
  */
