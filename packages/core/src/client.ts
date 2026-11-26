@@ -1,3 +1,4 @@
+import { PlanClashQuerySchema, type PlanClashQuery, type PlanClashResult } from "./plan-clashes";
 /**
  * Typed API client — one place that knows the shape of every endpoint, so the
  * Expo app and the Next console cannot drift from each other or from the API.
@@ -230,6 +231,14 @@ export function createClient(opts: ClientOptions) {
     suggestions: createPlanSuggestionsClient(request),
     testTavily: () => request<{ status: "ok" | "empty"; provider: "tavily"; query: string; elapsed_ms: number; result_count: number; results: { title: string; url: string }[] }>("POST", "/dev/provider-checks/tavily"),
 
+    /** Private: always checks the signed-in member, never another user. */
+    planClashes: (input: PlanClashQuery) => {
+      const query = PlanClashQuerySchema.parse(input);
+      const params = new URLSearchParams({ start: query.start });
+      if (query.end) params.set("end", query.end);
+      if (query.exclude_request_id) params.set("exclude_request_id", query.exclude_request_id);
+      return request<PlanClashResult>("GET", `/me/plan-clashes?${params}`);
+    },
     health: () => request<{ status: string; timestamp: string }>("GET", "/health"),
 
     // ── identity ──────────────────────────────────────────────────────────
