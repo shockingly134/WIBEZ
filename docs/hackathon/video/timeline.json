@@ -1,0 +1,135 @@
+{
+  "title": "WIBEZ: Saturday?",
+  "version": 1,
+  "status": "recording_package_only",
+  "duration_seconds": 175,
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "language": "en",
+  "narration": "human",
+  "caption_status": "draft_timing_guide_not_audio_aligned",
+  "project_url": null,
+  "youtube_url": null,
+  "runtime_evidence_status": "pending_recording",
+  "constraints": [
+    "Preserve the approved narration; do not synthesize the founder or substitute generated app footage.",
+    "Do not include the best-fit badge storyline or change the app.",
+    "Verify actual local and cloud inference before recording their claims.",
+    "Receipt OCR is a separate consented Google Document AI service.",
+    "No measured savings, latency or accuracy claims.",
+    "English subtitles; public YouTube upload only after the actual film is checked."
+  ],
+  "scenes": [
+    {
+      "id": "01_problem",
+      "start": 0,
+      "end": 17,
+      "kind": "illustrated_scenario",
+      "narration": "Someone says, ‘Saturday?’ You paste the chat into AI, get a list, and paste it back. ‘Too expensive.’ ‘Too far.’ More prompts use more quota, and we still haven’t agreed on a plan.",
+      "footage": "Fictional conversation: Saturday? Illustrate chat to generic AI list to group objections and repeated prompts. No invented prices or usage metrics.",
+      "chapter": null,
+      "overlays": ["Illustrated scenario"],
+      "expected_asset": "01-problem.mp4"
+    },
+    {
+      "id": "02_founder_intro",
+      "start": 17,
+      "end": 30,
+      "kind": "founder_camera",
+      "narration": "What would you have to share to get a better suggestion? WIBEZ uses hybrid inference through Firebase AI Logic, splitting work between Gemini Nano on the device and Gemini in the cloud.",
+      "footage": "Founder on camera beside a simple Device to Cloud diagram. Use the real human recording.",
+      "chapter": null,
+      "overlays": ["Hybrid inference · Firebase AI Logic"],
+      "expected_asset": "02-founder-intro.mp4"
+    },
+    {
+      "id": "03_privacy",
+      "start": 30,
+      "end": 55,
+      "kind": "app_recording",
+      "narration": "At the privacy and data-ownership boundary, raw chat stays out of cloud AI prompts. Draft from chat runs device-only with Gemini Nano. I review the extracted public plan before it’s used for venue research. My private fit check runs on this device too.",
+      "footage": "Plan something to Draft; review the filled form, then briefly show Would this work for me? Use a synthetic device-local note. Capture successful model inference rather than a code-only budget verdict.",
+      "chapter": "Privacy and data ownership",
+      "overlays": ["only_on_device", "Device only"],
+      "expected_asset": "03-private-draft-fit.mp4"
+    },
+    {
+      "id": "04_public_research",
+      "start": 55,
+      "end": 75,
+      "kind": "app_recording",
+      "narration": "Public venue research uses source-grounded cloud Gemini. Small public share notes prefer the device. When public search prompts exceed our device budget, routing becomes cloud-only. The group compares options and votes in the same chat.",
+      "footage": "Find options with W; inspect retrieved venue evidence and resulting cards. Show the public share note. Match mode captions to their individual tasks and observed runtime result.",
+      "chapter": null,
+      "overlays": ["Source grounding", "Prompt-size routing", "Device first: prefer_on_device", "Cloud first: prefer_in_cloud", "Cloud only: only_in_cloud"],
+      "expected_asset": "04-public-research-share.mp4"
+    },
+    {
+      "id": "05_cost",
+      "start": 75,
+      "end": 97,
+      "kind": "app_recording",
+      "narration": "The token and cost boundary avoids repeated work. One option set serves the group. ‘Show more’ reveals already-fetched choices without another model or search call. Trying a different budget uses deterministic code.",
+      "footage": "Show three options, click Show more to reveal a held option, then Try a different budget. Keep technical network evidence in a separate recording; verify no new search or generation request for Show more.",
+      "chapter": "Token usage and cost",
+      "overlays": ["Reuse existing results", "Deterministic computation"],
+      "expected_asset": "05-pool-budget.mp4"
+    },
+    {
+      "id": "06_availability",
+      "start": 97,
+      "end": 115,
+      "kind": "app_recording_separate_setup",
+      "narration": "The latency and availability boundary checks whether the device and connection can do the job. If Nano isn’t ready for a private task, WIBEZ offers a manual form. It never escalates that task to cloud AI.",
+      "footage": "Separately record a real unsupported-device state and its usable manual form. Do not disable network access and claim the whole app works offline.",
+      "chapter": "Latency and network availability",
+      "overlays": ["When private AI is unavailable", "Private task → manual form"],
+      "expected_asset": "06-manual-fallback.mp4"
+    },
+    {
+      "id": "07_verification_finance",
+      "start": 115,
+      "end": 135,
+      "kind": "app_recording_montage",
+      "narration": "At the reasoning and verification boundary, models read public booking terms; code checks the totals. Bill scanning is a separate Google Document AI service, used with consent. We review its extraction, assign the split and track who owes what.",
+      "footage": "Booking terms 5s; receipt consent 3s; reviewed extraction 5s; assigned split 4s; wallet 3s. Use a sample receipt. Show request status accurately; no real booking or payment is needed.",
+      "chapter": "Reasoning and verification",
+      "overlays": ["Receipt OCR: separate Google Document AI service", "Sample receipt", "Totals calculated in cents"],
+      "expected_asset": "07-booking-receipt-wallet.mp4"
+    },
+    {
+      "id": "08_accuracy_transparency",
+      "start": 135,
+      "end": 160,
+      "kind": "app_recording_with_explanatory_overlay",
+      "narration": "At the accuracy and transparency boundary, few-shot prompting gives Nano examples of Singlish. Code validates structured answers before using them. The privacy ledger records the inference route and declared cloud fields, so we can inspect how these hybrid actions were handled.",
+      "footage": "Replay a short Singlish-to-draft moment. Label the example overlay as an explanation of prompting, not another user message. Reopen or reload What left your device after the actions; show individual rows rather than a savings percentage.",
+      "chapter": "Accuracy, control and transparency",
+      "overlays": ["Few-shot prompting", "Structured-output validation", "Inference route"],
+      "expected_asset": "08-examples-ledger.mp4"
+    },
+    {
+      "id": "09_founder_close",
+      "start": 160,
+      "end": 170,
+      "kind": "founder_camera",
+      "narration": "Privacy sets the rules. Cost, capacity and verification work within them. WIBEZ brings those decisions into a plan your group can use.",
+      "footage": "Founder returns over the same group’s plan. Keep the diagram simple. Do not imply that an actual venue booking or payment completed during the demonstration.",
+      "chapter": null,
+      "overlays": ["Privacy → allowed route → cost, capacity and verification"],
+      "expected_asset": "09-founder-close.mp4"
+    },
+    {
+      "id": "10_end_card",
+      "start": 170,
+      "end": 175,
+      "kind": "end_card",
+      "narration": "",
+      "footage": "WIBEZ logo, verified public project URL, and Built with Firebase AI Logic. Hold still for five seconds. The project URL is not yet supplied or verified.",
+      "chapter": null,
+      "overlays": ["WIBEZ", "Built with Firebase AI Logic"],
+      "expected_asset": null
+    }
+  ]
+}
