@@ -13,6 +13,10 @@ First sign-in uses a transaction with advisory locks for Firebase uid and normal
 
 The existing schema already has nullable unique Firebase uids and a unique active normalized email index, so no migration or backfill is needed for this slice. Accounts with synthetic or other existing uids are intentionally not automatically relinked; any migration tool for those needs explicit review.
 
+## Revocation scope during migration
+
+The SDK rejects Firebase tokens revoked in Firebase. WIBEZ's `/auth/logout-everywhere`, password reset, and `/auth/sessions` currently operate only on Postgres sessions: they do not revoke or enumerate Firebase refresh sessions. Do not describe these actions as signing out a linked Firebase account everywhere. Before the client migration relies on that guarantee, add and test a Firebase authentication cutoff or refresh-token revocation flow, including failure/retry behavior and reauthentication. Ordinary WIBEZ session logout uses the same explicit Session-header precedence as authenticated requests, falling back to its cookie only when no Session header is supplied.
+
 ## Configuration and verification
 
 The agreed project is `wibezhackathon`. Configure backend `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL` and `FIREBASE_PRIVATE_KEY` from that project's authorised service account using Secret Manager in deployment. Do not merely change the project id on credentials from another project. Align the client's Firebase Auth configuration with the same project. AI/App Check configuration is a separate integration concern; registering a debug token does not complete Auth setup.

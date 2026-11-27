@@ -2,6 +2,12 @@
 
 Group chat and activity planning for Singapore.
 
+For the **28 November Firebase hybrid-AI submission**, start with the
+[27 November release audit](docs/RELEASE-READINESS-2026-11-27.md) and
+[release deployment runbook](docs/RELEASE-DEPLOYMENT.md). They distinguish main,
+open PRs, mocked validation and remaining live checks. Older October/Nebius
+team plans are historical, including `TEAM-HACKATHON-PLAN-CURRENT.md`.
+
 For local development, install Node.js 20+ with Corepack and start PostgreSQL. Create the local database once if needed: `createdb wibez_dev`.
 
 ```sh
@@ -21,4 +27,11 @@ The mobile tabs are Chats, Explore, W Assistant, Wallet and You. Explore contain
 
 See the [implementation summary](docs/EXPLORE-ASSISTANT-WALLET.md), [assistant and Google Calendar setup](docs/ASSISTANT-AND-CALENDAR.md), [wallet tools](docs/WALLET-TOOLS.md), [notifications](docs/NOTIFICATIONS-AND-JOBS.md) and [Railway deployment guide](docs/RAILWAY-DEPLOYMENT.md).
 
-Nebius, Google Calendar and physical-device push require their own configured credentials and live acceptance checks. The local test admin cannot connect a Google account because its email is not verified.
+The browser suggestion flow uses server-side Tavily retrieval and Firebase AI
+Logic in the browser. The separate W assistant still uses Nebius. Google
+Calendar and physical-device push also require their own configuration and live
+acceptance checks. The local test admin cannot connect a Google account because
+its email is not verified. Firebase API Bearer support is implemented, while
+the current sign-in UI still uses WIBEZ password sessions. The CLI deployment
+target is `wibezhackathon`; shared Auth web identifiers still need migration
+from the older project using the actual target app configuration.

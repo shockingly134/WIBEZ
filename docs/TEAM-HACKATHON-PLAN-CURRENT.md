@@ -1,3 +1,10 @@
+# Historical plan
+
+This October/Nebius/four-person plan is superseded for the 28 November Firebase
+hybrid-AI submission. Use [the 27 November release audit](RELEASE-READINESS-2026-11-27.md)
+for current owners, implemented code, open PRs, validation and blockers. The
+original text below is retained as historical evidence.
+
 # WIBEZ hackathon team plan — current main app
 
 Updated 13 October 2026. This is the execution plan for Shan, Naresh, Goks, and Satwik. Work packages have dependency order and acceptance gates, not task dates. Only team meetings have proposed calendar dates.
