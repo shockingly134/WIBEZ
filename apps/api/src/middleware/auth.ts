@@ -18,7 +18,7 @@ export const SESSION_COOKIE = "wibez_session";
  * completely differently and silently trying one as the other is how an auth
  * bug hides.
  */
-function sessionToken(c: Context): string | null {
+export function sessionToken(c: Context): string | null {
   const header = c.req.header("authorization");
   if (header?.toLowerCase().startsWith("session ")) return header.slice(8).trim();
   return getCookie(c, SESSION_COOKIE) ?? null;

@@ -1,7 +1,7 @@
 import { CHAT_BRIEF_RESPONSE_SCHEMA, ChatBriefModelOutputSchema, FIT_VERDICT_RESPONSE_SCHEMA, FitVerdictModelOutputSchema } from "@wibez/core";
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_AI_CONFIG } from "./ai-config";
-import type { LedgerEntry } from "./ledger";
+import { ledgerTotals, type LedgerEntry } from "./ledger";
 import { MODE, TASK_MODE } from "./router";
 import { runTask, type Generate, type RunDeps, type TaskSpec } from "./run-task";
 
@@ -43,8 +43,9 @@ describe("runTask", () => {
 
   it("discards a private answer that reports it ran in the cloud", async () => {
     const gen = vi.fn<Generate>(async () => ({ text: JSON.stringify(verdict), source: "in_cloud" }));
-    const { deps: d } = deps(gen);
+    const { deps: d, ledger } = deps(gen);
     expect(await runTask(fitSpec, d)).toMatchObject({ status: "fallback", error: "boundary" });
+    expect(ledger).toEqual([expect.objectContaining({ source: "in_cloud", fieldsSent: ["note"], charsSent: fitSpec.system.length + fitSpec.prompt.length })]);
   });
 
   it("retries a malformed device answer once on the device, then goes manual", async () => {
@@ -64,7 +65,46 @@ describe("runTask", () => {
     const r = await runTask(composeSpec, d);
     expect(r).toMatchObject({ status: "ok", source: "in_cloud" });
     expect(gen.mock.calls[2]![0].mode).toBe(MODE.ONLY_IN_CLOUD);
-    expect(ledger.at(-1)).toMatchObject({ fieldsSent: ["activity", "dates"], charsSent: composeSpec.prompt.length });
+    expect(ledger.at(-1)).toMatchObject({ fieldsSent: ["activity", "dates"], charsSent: composeSpec.system.length + composeSpec.prompt.length });
+    expect(ledger).toHaveLength(3);
+  });
+
+  it("records both cloud attempts even when no answer is usable", async () => {
+    const gen = vi.fn<Generate>(async () => ({ text: "{not json", source: "in_cloud" }));
+    const { deps: d, ledger } = deps(gen);
+    const spec = { ...composeSpec, task: "refine_options" as const };
+    expect(await runTask(spec, d)).toMatchObject({ status: "fallback", error: "unusable_answer" });
+    expect(gen).toHaveBeenCalledTimes(2);
+    expect(ledger).toHaveLength(2);
+    expect(ledger.every(e => e.source === "in_cloud" && e.fieldsSent.join() === "activity,dates")).toBe(true);
+    expect(ledgerTotals(ledger)).toMatchObject({ inCloud: 2, manual: 0, unknown: 0, charsSent: 2 * (spec.system.length + spec.prompt.length) });
+  });
+
+  it("retains an earlier cloud exposure when a retry succeeds on device", async () => {
+    const gen = vi.fn<Generate>()
+      .mockResolvedValueOnce({ text: "{}", source: "in_cloud" })
+      .mockResolvedValueOnce({ text: JSON.stringify(brief), source: "on_device" });
+    const { deps: d, ledger } = deps(gen);
+    expect(await runTask(composeSpec, d)).toMatchObject({ status: "ok", source: "on_device" });
+    expect(ledger.map(e => e.source)).toEqual(["in_cloud", "on_device"]);
+    expect(ledgerTotals(ledger)).toMatchObject({ inCloud: 1, onDevice: 1, manual: 0 });
+  });
+
+  it("marks a thrown cloud-capable call as unknown instead of claiming nothing was sent", async () => {
+    const gen = vi.fn<Generate>(async () => { throw new Error("Response interrupted after request"); });
+    const { deps: d, ledger } = deps(gen);
+    expect(await runTask(composeSpec, d)).toMatchObject({ status: "fallback", error: "model_error" });
+    expect(ledger).toEqual([expect.objectContaining({ source: "unknown", route: "model", cloudAttempted: true, fieldsSent: ["activity", "dates"], charsSent: composeSpec.system.length + composeSpec.prompt.length })]);
+    expect(ledgerTotals(ledger)).toMatchObject({ unknown: 1, manual: 0, inCloud: 0 });
+    expect(JSON.stringify(ledger)).not.toContain(composeSpec.prompt);
+  });
+
+  it("records a failed device-only attempt without possible cloud exposure", async () => {
+    const gen = vi.fn<Generate>(async () => { throw new Error("Device stopped"); });
+    const { deps: d, ledger } = deps(gen);
+    expect(await runTask(fitSpec, d)).toMatchObject({ status: "fallback", error: "model_error" });
+    expect(ledger).toEqual([expect.objectContaining({ source: "unknown", fieldsSent: [], charsSent: 0 })]);
+    expect(ledger[0]?.cloudAttempted).not.toBe(true);
   });
 
   it("turns a model error into the manual path", async () => {

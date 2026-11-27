@@ -26,6 +26,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -78,5 +79,18 @@ describe("mail transport selection", () => {
 
     await expect(mailer().send(message)).rejects.toThrow("Could not send the email");
     expect(log).toHaveBeenCalledWith("[mail] gmail SMTP failed: EAUTH 535");
+  });
+  it("keeps Resend error response contents out of logs and thrown errors", async () => {
+    vi.stubEnv("MAIL_PROVIDER", "resend");
+    vi.stubEnv("RESEND_API_KEY", "test-only-resend-key");
+    vi.stubEnv("MAIL_FROM", "hello@example.test");
+    const providerBody = "recipient@example.test: synthetic verification code 123456";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(providerBody, { status: 422 })));
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await expect(mailer().send(message)).rejects.toThrow("Could not send the email");
+    expect(log).toHaveBeenCalledOnce();
+    expect(log).toHaveBeenCalledWith("[mail] resend rejected the send: 422");
+    expect(JSON.stringify(log.mock.calls)).not.toContain(providerBody);
   });
 });

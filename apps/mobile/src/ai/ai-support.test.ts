@@ -86,7 +86,7 @@ describe("the ledger", () => {
     const d = ledgerEntry({ at, task: "fit_check", route, source: "on_device", fieldsSent: [], promptChars: 10 });
     const c = ledgerEntry({ at, task: "compose_options", route, source: "in_cloud", fieldsSent: ["dates"], promptChars: 50 });
     const m = ledgerEntry({ at, task: "fit_check", route: { kind: "manual", reason: "" }, source: null, fieldsSent: [], promptChars: 0 });
-    expect(ledgerTotals([d, d, c, m])).toEqual({ total: 4, onDevice: 2, inCloud: 1, manual: 1, charsSent: 50 });
+    expect(ledgerTotals([d, d, c, m])).toEqual({ total: 4, onDevice: 2, inCloud: 1, unknown: 0, manual: 1, charsSent: 50 });
   });
 
   it("stores in the browser, caps its length, and survives broken storage", () => {

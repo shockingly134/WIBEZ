@@ -7,29 +7,40 @@ type SuggestionApi = {
 
 /** Evidence is supplied by the API; browser Gemini output is never published without its server gate. */
 const pending = new Map<string, { version: number; claim: string; raw?: string; failed?: boolean }>();
-export const clearPendingVenueGenerations = () => pending.clear();
+let sessionGeneration = 0;
+export const clearPendingVenueGenerations = () => { sessionGeneration += 1; pending.clear(); };
 
 export async function completeVenueSuggestions(
   api: SuggestionApi, set: SuggestionSet,
   generate: (input: FirebaseSuggestionGeneration) => Promise<string>,
 ): Promise<SuggestionSet> {
+  const generation = sessionGeneration;
+  const assertCurrentSession = () => {
+    if (generation !== sessionGeneration)
+      throw Object.assign(new Error("The signed-in account changed."), { code: "suggestion_session_changed" });
+  };
   if (!set.generating_version) return set;
   let body = pending.get(set.id);
   if (body && body.version !== set.generating_version) { pending.delete(set.id); body = undefined; }
   if (!body) {
     const input = await api.claimFirebaseGeneration(set.id);
+    assertCurrentSession();
     if (!input) return set;
     try { body = { version: input.version, claim: input.claim, raw: await generate(input) }; }
     catch { body = { version: input.version, claim: input.claim, failed: true }; }
+    // Clearing cached answers must also invalidate work already awaiting a
+    // claim/model. The client reads the current identity at submission time.
+    assertCurrentSession();
     if (pending.size >= 20) pending.delete(pending.keys().next().value!);
     pending.set(set.id, body);
   }
   try {
     const next = await api.submitFirebaseGeneration(set.id, body);
+    assertCurrentSession();
     pending.delete(set.id);
     return next;
   } catch (error) {
-    if ((error as { code?: string }).code === "suggestion_outdated") pending.delete(set.id);
+    if (generation === sessionGeneration && (error as { code?: string }).code === "suggestion_outdated") pending.delete(set.id);
     throw error;
   }
 }

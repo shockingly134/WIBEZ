@@ -1,5 +1,10 @@
 # Deploying WIBEZ
 
+This is the optional Railway topology, not proof of a hosted release. For the
+28 November Firebase/Cloud Run target and current blockers, use
+[the release runbook](RELEASE-DEPLOYMENT.md). The suggestion flow uses Tavily
+plus browser Firebase AI Logic; the separate W assistant still uses Nebius.
+
 Use the repository root as the build context for every service. The Dockerfiles install the pinned workspace dependencies, retain the shared TypeScript packages and run as an unprivileged user. `.dockerignore` excludes local secrets and development data.
 
 ## Services
@@ -30,9 +35,9 @@ Missing AI or calendar credentials leave those connections unavailable with an e
 
 ## Build variables for the clients
 
-For mobile web, set `EXPO_PUBLIC_API_URL=https://your-api-domain` and `EXPO_PUBLIC_ALLOW_DEV_AUTH=false`. The Dockerfile declares the public Firebase API key, auth domain, project ID and app ID as build arguments. Those are public Firebase web identifiers; never pass Firebase Admin private keys to a client build.
+For mobile web, set `EXPO_PUBLIC_API_URL=https://your-api-domain`. The Dockerfile forces development auth and App Check debugging off. It declares the three `EXPO_PUBLIC_AI_FIREBASE_*` variables and App Check site-key/provider settings actually consumed by the browser; see the [release build-variable table](RELEASE-DEPLOYMENT.md). These select an optional AI-only app and do not migrate the shared Auth configuration. Never pass Admin private keys or debug tokens to a client build.
 
-For Next.js, set `NEXT_PUBLIC_API_URL=https://your-api-domain`. Public API URLs are bundled at build time: rebuild after changing them. Registration and recovery currently use the existing public project configuration in `packages/core/src/firebase-config.ts`; the reserved Firebase environment variables do not override it. Add your client domains to that Firebase project's Authentication authorised domains and ensure email link continuation URLs match the deployed app.
+For Next.js, set `NEXT_PUBLIC_API_URL=https://your-api-domain`. Public API URLs are bundled at build time: rebuild after changing them. Registration and recovery currently use `packages/core/src/firebase-config.ts`, still identifying the older project; generic Firebase environment variables do not override it. Align its complete actual app configuration with `wibezhackathon` before release, then verify authorized domains and email-link continuation URLs. Remote configuration remains an owner-authorized step.
 
 ## Migrations and launch
 
@@ -42,7 +47,7 @@ Apply migrations once per release through the API service's pre-deploy command:
 pnpm --filter @wibez/db db:migrate
 ```
 
-Do not run `db:reset` or development seeds against the deployed database. Deploy the API, then the worker and clients. API health is `/health`; the worker is a persistent background process and needs no public route. Do not configure the worker as a cron process: it continuously leases queued work.
+Do not run `db:reset` or development seeds against the deployed database. Deploy the API, then the worker and clients. API liveness is `/health`; `/ready` checks DB connectivity with a three-second response deadline (not schema or provider readiness). Run `pnpm db:verify` after migrations. The Railway worker is a persistent process; the Cloud Run alternative uses the protected [scheduled tick](SCHEDULED-JOBS.md).
 
 Check sign-in, group access, a test expense, pending versus confirmed settlement, inbox settings and an assistant request after deployment. Connect a test Google account with the same verified WIBEZ email, review calendar conflicts and confirm that unrelated calendar entries remain untouched. Native push must be tested on a configured device build.
 

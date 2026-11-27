@@ -8,12 +8,13 @@ import {
   priorityInputFor as inputFor,
   recomputePriority as recompute,
   recomputeOpenRequests as recomputeOpen,
+  type DatabaseSql,
 } from "@wibez/db";
 import { sql } from "../db";
 
 export const bookableActivityTypes = () => bookableFor(sql);
 export const priorityInputFor = (requestId: string, now?: Date) =>
   inputFor(sql, requestId, now);
-export const recomputePriority = (requestId: string, now?: Date) =>
-  recompute(sql, requestId, now);
+export const recomputePriority = (requestId: string, now?: Date, connection: DatabaseSql = sql) =>
+  recompute(connection, requestId, now);
 export const recomputeOpenRequests = (now?: Date) => recomputeOpen(sql, now);

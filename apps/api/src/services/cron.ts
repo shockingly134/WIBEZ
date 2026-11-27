@@ -121,11 +121,11 @@ export async function cronTick(now = new Date()): Promise<CronTickResult> {
  */
 export function startCron(intervalMs = CRON_INTERVAL_MS) {
   const run = () => {
-    cronTick().catch((err) => {
+    cronTick().catch(() => {
       // A failed tick must not take the API down with it. The next one is
       // fifteen minutes away and recomputes from scratch, so a transient
       // failure heals itself.
-      console.error("[cron] tick failed", err);
+      console.error("[cron] tick failed; retrying next interval");
     });
   };
 
