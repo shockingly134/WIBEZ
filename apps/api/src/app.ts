@@ -1,3 +1,4 @@
+import { planClashRoutes } from "./routes/plan-clashes";
 import { internalJobRoutes } from "./routes/internal-jobs";
 import { paymentMethodRoutes, stripeWebhookRoutes } from "./routes/payment-methods";
 import { providerCheckRoutes } from "./routes/provider-checks";
@@ -90,6 +91,7 @@ export function createApp() {
   app.route("/", paymentRoutes);
   app.route("/", expenseRoutes);
   app.route("/", assistantRoutes);
+  app.route("/", planClashRoutes);
   app.route("/", planSuggestionRoutes);
   app.route("/", bookingReviewRoutes);
   app.route("/", notificationRoutes);
