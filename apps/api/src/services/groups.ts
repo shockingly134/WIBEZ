@@ -2,12 +2,13 @@ import { randomBytes } from "node:crypto";
 import { sql } from "../db";
 import { forbidden, notFound } from "../http";
 import type { Actor } from "../middleware/auth";
+import type { DatabaseSql } from "@wibez/db";
 
 export type GroupRole = "owner" | "admin" | "member";
 
 /** Active membership row, or null. A platform admin is not implicitly a member. */
-export async function membershipOf(groupId: string, userId: string) {
-  const [row] = await sql`
+export async function membershipOf(groupId: string, userId: string, connection: DatabaseSql = sql) {
+  const [row] = await connection`
     SELECT role FROM group_members
     WHERE group_id = ${groupId}::uuid AND user_id = ${userId}::uuid AND left_at IS NULL`;
   return (row?.role as GroupRole | undefined) ?? null;
@@ -16,11 +17,11 @@ export async function membershipOf(groupId: string, userId: string) {
 /**
  * Authorisation for member routes. Platform roles never impersonate group members.
  */
-export async function requireMember(groupId: string, actor: Actor): Promise<GroupRole> {
-  const [group] = await sql`SELECT id FROM groups WHERE id = ${groupId}::uuid`;
+export async function requireMember(groupId: string, actor: Actor, connection: DatabaseSql = sql): Promise<GroupRole> {
+  const [group] = await connection`SELECT id FROM groups WHERE id = ${groupId}::uuid`;
   if (!group) throw notFound("group_not_found", "No such group");
 
-  const role = await membershipOf(groupId, actor.id);
+  const role = await membershipOf(groupId, actor.id, connection);
   if (role) return role;
 
   throw forbidden("not_a_member", "You are not a member of this group");

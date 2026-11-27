@@ -5,19 +5,25 @@
 **/dist
 **/.turbo
 .git
-.env
-.env.*
-!.env.example
-.local
+**/.env
+**/.env.*
+!**/.env.example
+**/.idea
+**/*.iml
+**/*.ipr
+**/*.iws
+**/.local
 **/coverage
 **/*.log
-.codex
-.agents
-docs/audit-main-app
+**/.codex
+**/.agents
+**/.claude
+docs
+artifacts
 
 # Local provider credentials must never enter the build context.
-.aws
-.ssh
+**/.aws
+**/.ssh
 **/*service-account*.json
 **/*serviceAccount*.json
 **/*firebase-adminsdk*.json

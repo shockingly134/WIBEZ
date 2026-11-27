@@ -4,6 +4,8 @@
 
 > Cloud knows the world. Your phone knows you. Neither knows both.
 
+For the **28 November Firebase hybrid-AI submission**, start with the [27 November release audit](docs/RELEASE-READINESS-2026-11-27.md) and the [release deployment runbook](docs/RELEASE-DEPLOYMENT.md). They separate what is on main, mocked validation and the live checks still to do. Older October and Nebius team plans are historical, including `TEAM-HACKATHON-PLAN-CURRENT.md`.
+
 WIBEZ is our entry for **#BuildHybridAI**. Every model call goes through **Firebase AI Logic**: **Gemini Nano** runs on your device through Chrome's built-in model, and **Gemini** runs in the cloud. Where a task runs depends on whose data it reads, never on which model is better.
 
 **Status:** invite-based beta, built in a pnpm monorepo. Groups, chat, plan options from W, ranking, the booking review, and wallet tools work locally. The AI planning host, multiple-plan chat cards and generated receipts are still unfinished. See [Status and known limits](#status-and-known-limits).
@@ -274,6 +276,8 @@ Production must run with `ALLOW_DEV_AUTH=false` and without a local admin passwo
 - **Not built on purpose:** stranger matchmaking (planned for v0.2, after the full safety layer), automatic booking, and anything outside Singapore. See [PRODUCT.md](docs/PRODUCT.md) §9.
 - **The ranking weights** are designer-set and not yet calibrated on real groups.
 - **External services** (Gemini, Google Maps Routes, Tavily, Nebius, Google Calendar, native push) need their own keys and a live check before any demo claim. With a key missing, each feature falls back and says so.
+- **Sign-in:** the API accepts Firebase ID tokens as Bearer credentials ([FIREBASE-API-AUTH.md](docs/FIREBASE-API-AUTH.md)), but the sign-in screens still use WIBEZ password sessions. Shared Auth web identifiers, the API token check and the deploy target all use the `wibezhackathon` project; the backend's Firebase service account must come from it too.
+- **The local test admin** cannot connect a Google account, because its email is not verified.
 - **Venue facts** in the judge demo were checked on 24 Nov 2026. Prices change; the booking review re-reads the live page before anyone books.
 
 ## License

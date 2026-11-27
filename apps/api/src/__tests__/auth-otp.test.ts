@@ -234,6 +234,24 @@ describe("password sign-in and recovery", () => {
     expect((await anon("/auth/logout", {}, account.token)).status).toBe(200);
     expect((await anon("/auth/me", undefined, account.token)).status).toBe(401);
   });
+  it("logout revokes the explicit Session header when another session cookie is present", async () => {
+    const id = await makeUser(); created.push(id);
+    const explicit = await createSession(id, "explicit-session");
+    const cookie = await createSession(id, "other-browser-session");
+    const headers = { authorization: `sEsSiOn ${explicit.token}`, cookie: `wibez_session=${cookie.token}` };
+    expect((await app.request("/auth/me", { headers })).status).toBe(200);
+    expect((await app.request("/auth/logout", { method: "POST", headers })).status).toBe(200);
+    expect((await anon("/auth/me", undefined, explicit.token)).status).toBe(401);
+    expect((await anon("/auth/me", undefined, cookie.token)).status).toBe(200);
+  });
+  it("logout still revokes a cookie-only session", async () => {
+    const id = await makeUser(); created.push(id);
+    const session = await createSession(id, "cookie-only");
+    const res = await app.request("/auth/logout", { method: "POST", headers: { cookie: `wibez_session=${session.token}` } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("set-cookie")).toContain("Max-Age=0");
+    expect((await anon("/auth/me", undefined, session.token)).status).toBe(401);
+  });
 });
 
 describe("password and ticket primitives", () => {

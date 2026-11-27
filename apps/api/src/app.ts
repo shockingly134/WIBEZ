@@ -1,8 +1,12 @@
+import { planClashRoutes } from "./routes/plan-clashes";
+import { internalJobRoutes } from "./routes/internal-jobs";
 import { paymentMethodRoutes, stripeWebhookRoutes } from "./routes/payment-methods";
 import { providerCheckRoutes } from "./routes/provider-checks";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
+import { routePath } from "hono/route";
+import { healthRoutes } from "./routes/health";
 import { HttpError, fail } from "./http";
 import { isProduction } from "./env";
 import { authRoutes } from "./routes/auth";
@@ -34,8 +38,8 @@ export function createApp() {
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Referrer-Policy", "no-referrer");
     await next();
-    // OAuth codes, search terms and all other query parameters stay out of logs.
-    console.info(`${c.req.method} ${c.req.path} ${c.res.status} ${Date.now() - start}ms`);
+    // Templates omit invitation capabilities and other path values as well as queries.
+    console.info(`${c.req.method} ${routePath(c) || "<unmatched>"} ${c.res.status} ${Date.now() - start}ms`);
   });
   app.use("*", bodyLimit({ maxSize: 7_100_000, onError: c => c.json({ error: { code: "body_too_large", message: "That upload is too large" } }, 413) }));
 
@@ -63,9 +67,10 @@ export function createApp() {
     credentials: true,
   }));
 
-  app.get("/health", (c) =>
-    c.json({ data: { status: "ok", timestamp: new Date().toISOString() } }));
+  app.route("/", healthRoutes);
 
+  // Scheduler authenticates its own secret before any user-session router.
+  app.route("/", internalJobRoutes);
   app.route("/", socialImageRoutes);
   app.route("/", calendarCallbackRoutes);
   // Public. Must stay above every "/"-mounted router that uses `use("*", requireAuth)`.
@@ -87,6 +92,7 @@ export function createApp() {
   app.route("/", paymentRoutes);
   app.route("/", expenseRoutes);
   app.route("/", assistantRoutes);
+  app.route("/", planClashRoutes);
   app.route("/", planSuggestionRoutes);
   app.route("/", bookingReviewRoutes);
   app.route("/", notificationRoutes);
@@ -121,7 +127,7 @@ export function createApp() {
       return fail(c, new HttpError(400, "invalid_id", "That is not a valid id"));
     }
 
-    console.error("API request failed", { path: c.req.path, code: code ?? "unhandled" });
+    console.error("API request failed", { path: routePath(c) || "<unmatched>", code: code ?? "unhandled" });
     return fail(c, new HttpError(500, "internal_error", "Something went wrong"));
   });
 

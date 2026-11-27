@@ -13,12 +13,12 @@
     "lint": "corepack pnpm@9.14.4 -r --if-present run lint",
     "typecheck": "corepack pnpm@9.14.4 -r --if-present run typecheck",
     "test": "node scripts/test.mjs",
-    "db:generate": "turbo db:generate --filter=@wibez/db",
-    "db:migrate": "turbo db:migrate --filter=@wibez/db",
-    "db:seed": "turbo db:seed --filter=@wibez/db --",
-    "db:seed:demo": "pnpm --filter @wibez/db db:seed:demo --",
-    "db:verify": "turbo db:verify --filter=@wibez/db",
-    "db:reset": "turbo db:reset --filter=@wibez/db"
+    "db:generate": "corepack pnpm@9.14.4 --filter @wibez/db db:generate",
+    "db:migrate": "corepack pnpm@9.14.4 --filter @wibez/db db:migrate",
+    "db:seed": "corepack pnpm@9.14.4 --filter @wibez/db db:seed",
+    "db:seed:demo": "corepack pnpm@9.14.4 --filter @wibez/db db:seed:demo",
+    "db:verify": "corepack pnpm@9.14.4 --filter @wibez/db db:verify",
+    "db:reset": "corepack pnpm@9.14.4 --filter @wibez/db db:reset"
   },
   "devDependencies": {
     "turbo": "^2.3.3",

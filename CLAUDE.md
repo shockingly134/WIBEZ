@@ -2,7 +2,7 @@
 
 **Group chat and activity planning for Singapore.** The beta includes groups/chat plus visible booking, payment and expense tools. AI planning, multiple-plan chat cards and generated receipts remain unfinished; preserve that distinction in UI copy and documentation.
 
-Read `docs/TEAM-HACKATHON-PLAN-CURRENT.md` for the current four-person execution plan, `docs/TEAM-DECISION-TREES.md` for proposed policies, `docs/PRODUCT.md` for product scope, and `docs/ARCHITECTURE.md` for the broader data model. `docs/PLAN-HACKATHON-NEBIUS.md` supplies provider/credit discovery; its dated build schedule is superseded. `docs/PLAN-GROUPS-INVITES-CHAT.md` supplies detailed group/auth/chat patterns.
+For the 28 November Firebase hybrid-AI submission, read `docs/RELEASE-READINESS-2026-11-27.md` and `docs/RELEASE-DEPLOYMENT.md`. Chetan owns API/backend, Tavily/cost controls, Firebase API auth, private clashes and deployment; Shan owns hybrid/frontend integration. `TEAM-HACKATHON-PLAN-CURRENT.md`, the older team plans and the October/Nebius schedule are historical evidence, not current execution instructions. Read `docs/PRODUCT.md` and `docs/ARCHITECTURE.md` for broader design, verifying claims against code.
 
 ## Stack
 
@@ -16,7 +16,7 @@ Read `docs/TEAM-HACKATHON-PLAN-CURRENT.md` for the current four-person execution
 - **Chat:** authenticated Postgres API with polling (current implementation)
 - **Push:** FCM via expo-notifications
 - **Payments:** Stripe — card pre-auth for deposits, PayNow for activity payments
-- **AI target:** NVIDIA Nemotron through Nebius Token Factory for requested plan drafts. Tavily and LangSmith are planned integrations; verify live calls before demo claims.
+- **AI:** suggestion retrieval uses Tavily with conservative Postgres credit reservations, then browser Firebase AI Logic produces a gated answer. A separate server W assistant uses Nebius. Open PR #22 adds hybrid frontend tasks; do not describe unmerged work as main. Verify live calls before demo claims.
 
 ## Layout
 
@@ -27,7 +27,7 @@ apps/api      Hono — the ONLY thing that talks to Postgres
 packages/core Zod schemas, domain types, API client, priority.ts
 packages/db   Drizzle schema, migrations, seeds
 packages/ui   Design tokens and shared primitives
-packages/ai   AI host stub; prompts, tools, agent loop and evals remain to build
+packages/ai   Suggestion prompts, evidence/output gates and tests
 ```
 
 ## The five surfaces
@@ -53,8 +53,8 @@ packages/ai   AI host stub; prompts, tools, agent loop and evals remain to build
 11. **Dev-only tooling** (the account switcher and emulator shortcuts) is gated on `__DEV__` **and** an env flag, with a test proving it cannot ship.
 12. **Soft-delete users and posts.** Keep attendance and ledger records needed for other members' history and balances; enforce outstanding-debt policy server-side.
 13. **Expense shares sum to the total exactly.** Use the deferred constraint trigger and pure split calculations; correct expenses by superseding them.
-14. **Existing users sign in with email/password.** Firebase email links verify new registration and password recovery. Sessions live in Postgres so they can be revoked; avoid account enumeration.
-15. **New users register only after verified email.** Do not collect DOB for this beta. Confirm link handling on real devices.
+14. **Firebase API sign-in is additive during migration.** Bearer ID tokens are verified with revocation checks and require verified email. The API links only unlinked accounts or creates member accounts; roles and authorization stay in Postgres. Existing WIBEZ password/session sign-in remains until clients migrate. See `docs/FIREBASE-API-AUTH.md`.
+15. **New users require verified email.** Firebase Bearer sign-in may create an account on first use; legacy registration still requires its verification ticket. Never overwrite an existing Firebase uid when linking by email. Do not collect DOB for this beta. Confirm both client token and legacy link flows on real devices.
 16. **WIBEZ does not hold member-to-member money.** Claims stay pending until the payee confirms; cancelled settlements remain terminal.
 
 

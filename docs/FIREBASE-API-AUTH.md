@@ -1,0 +1,26 @@
+# Firebase identity on the API
+
+Backend support for the Firebase sign-in migration is additive. Clients send `Authorization: Bearer <Firebase ID token>`. Existing WIBEZ sessions continue to work until the client sign-in migration is complete; this change does not remove the password/session or email-link verification routes.
+
+The Admin SDK verifies the token with `verifyIdToken(token, true)`, including revocation and disabled-user checks. Signature, project/issuer and expiry validation remain owned by the SDK. Only identities with a verified, valid email are accepted. Invalid tokens return 401; unverified/missing emails return 403. An explicit Bearer token is validated even if the browser carries an older session cookie. Dev account switching retains its existing development flag gate.
+
+First sign-in uses a transaction with advisory locks for Firebase uid and normalized email:
+
+- Existing linked users retain their account, name and server-side role. Deleted linked accounts are refused.
+- A verified email may link an active account whose `firebase_uid` is null. The existing id, memberships and role stay intact. An existing non-null uid is never replaced.
+- A new identity receives a member account and a `wibez_scores` row atomically. Firebase custom role/admin claims never grant WIBEZ roles.
+- Unique constraints remain authoritative if legacy registration races this path. Such conflicts return 409 and require another sign-in.
+
+The existing schema already has nullable unique Firebase uids and a unique active normalized email index, so no migration or backfill is needed for this slice. Accounts with synthetic or other existing uids are intentionally not automatically relinked; any migration tool for those needs explicit review.
+
+## Revocation scope during migration
+
+The SDK rejects Firebase tokens revoked in Firebase. WIBEZ's `/auth/logout-everywhere`, password reset, and `/auth/sessions` currently operate only on Postgres sessions: they do not revoke or enumerate Firebase refresh sessions. Do not describe these actions as signing out a linked Firebase account everywhere. Before the client migration relies on that guarantee, add and test a Firebase authentication cutoff or refresh-token revocation flow, including failure/retry behavior and reauthentication. Ordinary WIBEZ session logout uses the same explicit Session-header precedence as authenticated requests, falling back to its cookie only when no Session header is supplied.
+
+## Configuration and verification
+
+The agreed project is `wibezhackathon`. Configure backend `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL` and `FIREBASE_PRIVATE_KEY` from that project's authorised service account using Secret Manager in deployment. Do not merely change the project id on credentials from another project. Align the client's Firebase Auth configuration with the same project. AI/App Check configuration is a separate integration concern; registering a debug token does not complete Auth setup.
+
+No remote Firebase settings or local credentials are modified by this change. Tests mock the Admin SDK boundary and use the separate test database. Live token validation and first-sign-in remain to be checked after project access and client integration are ready.
+
+References: https://firebase.google.com/docs/auth/admin/verify-id-tokens and https://firebase.google.com/docs/auth/admin/manage-sessions

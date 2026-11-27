@@ -1,10 +1,9 @@
 import type { Context, MiddlewareHandler } from "hono";
-import { cert, getApps, initializeApp } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
 import { getCookie } from "hono/cookie";
 import { LOCAL_ADMIN_UID } from "@wibez/core";
 import { sql } from "../db";
-import { env, devAuthAllowed, firebaseConfigured } from "../env";
+import { devAuthAllowed } from "../env";
+import { verifyFirebaseIdentity, userForFirebaseIdentity } from "../services/firebase-identity";
 import { forbidden, unauthorized } from "../http";
 import { userForSession } from "../services/auth-session";
 
@@ -19,7 +18,7 @@ export const SESSION_COOKIE = "wibez_session";
  * completely differently and silently trying one as the other is how an auth
  * bug hides.
  */
-function sessionToken(c: Context): string | null {
+export function sessionToken(c: Context): string | null {
   const header = c.req.header("authorization");
   if (header?.toLowerCase().startsWith("session ")) return header.slice(8).trim();
   return getCookie(c, SESSION_COOKIE) ?? null;
@@ -38,29 +37,11 @@ declare module "hono" {
   }
 }
 
-function firebaseAuth() {
-  if (getApps().length === 0) {
-    initializeApp({
-      credential: cert({
-        projectId: env.FIREBASE_PROJECT_ID,
-        clientEmail: env.FIREBASE_CLIENT_EMAIL,
-        privateKey: env.FIREBASE_PRIVATE_KEY,
-      }),
-    });
-  }
-  return getAuth();
-}
-
-/** Resolves the caller's Firebase uid, or null when unauthenticated. */
+/** Resolves only fully verified Firebase identities; no email-less/anonymous sign-in. */
 export async function resolveFirebaseUid(c: Context): Promise<string | null> {
   const header = c.req.header("authorization");
-  if (header?.startsWith("Bearer ")) {
-    if (!firebaseConfigured()) throw unauthorized("Firebase is not configured on this server");
-    const decoded = await firebaseAuth().verifyIdToken(header.slice(7)).catch(() => null);
-    if (!decoded) throw unauthorized("Invalid or expired token");
-    return decoded.uid;
-  }
-  return null;
+  if (!header?.toLowerCase().startsWith("bearer ")) return null;
+  return (await verifyFirebaseIdentity(header.slice(7).trim())).uid;
 }
 
 /**
@@ -79,6 +60,8 @@ export const requireAuth: MiddlewareHandler = async (c, next) => {
   if (c.get("actor")) return next();
 
   const devUserId = c.req.header("x-dev-user-id");
+  const authorization = c.req.header("authorization");
+  const bearer = authorization?.toLowerCase().startsWith("bearer ");
   const token = sessionToken(c);
   let row: Record<string, unknown> | undefined;
 
@@ -87,17 +70,16 @@ export const requireAuth: MiddlewareHandler = async (c, next) => {
     [row] = await sql`
       SELECT id, firebase_uid, role, display_name FROM users
       WHERE id = ${devUserId}::uuid AND deleted_at IS NULL`;
+  } else if (bearer) {
+    const identity = await verifyFirebaseIdentity(authorization!.slice(7).trim());
+    row = await userForFirebaseIdentity(identity);
   } else if (token) {
-    // The ordinary path: an email-OTP session. The role always comes from the
+    // Legacy WIBEZ session compatibility. The role always comes from the
     // row, never from anything the client sent.
     row = (await userForSession(token)) ?? undefined;
     if (!row) throw unauthorized("Your session has expired. Sign in again.");
   } else {
-    const uid = await resolveFirebaseUid(c);
-    if (!uid) throw unauthorized();
-    [row] = await sql`
-      SELECT id, firebase_uid, role, display_name FROM users
-      WHERE firebase_uid = ${uid} AND deleted_at IS NULL`;
+    throw unauthorized();
   }
 
   if (!row) throw unauthorized("No account for this identity");

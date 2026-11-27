@@ -12,6 +12,7 @@ import { requireAuth, type Actor } from "../middleware/auth";
 import { membershipOf, requireMember, requireGroupWritable } from "../services/groups";
 import { recomputePriority } from "../services/priority";
 import { transitionRequest, toQueueError } from "../services/request-queue";
+import type { DatabaseSql } from "@wibez/db";
 
 export const requestRoutes = new Hono();
 
@@ -42,8 +43,8 @@ for (const path of REQUEST_PATHS) requestRoutes.use(path, async (c, next) => {
   await next();
 });
 
-async function loadRequest(id: string) {
-  const [row] = await sql`SELECT * FROM activity_requests WHERE id = ${id}::uuid`;
+async function loadRequest(id: string, connection: DatabaseSql = sql) {
+  const [row] = await connection`SELECT * FROM activity_requests WHERE id = ${id}::uuid`;
   if (!row) throw notFound("request_not_found", "No such request");
   return row;
 }
@@ -100,8 +101,8 @@ async function assertFirstMeetIsSafe(groupId: string, request: Record<string, un
 }
 
 /** Confirmed headcount is derived from the votes, never sent by the client. */
-async function syncHeadcount(requestId: string) {
-  await sql`
+async function syncHeadcount(requestId: string, connection: DatabaseSql = sql) {
+  await connection`
     UPDATE activity_requests SET headcount_confirmed = (
       SELECT count(*)::int FROM request_votes
       WHERE request_id = ${requestId}::uuid AND vote = 'in'
@@ -152,10 +153,10 @@ function tally(
  * (services/plan-suggestions.ts) both call it, so every invariant — membership,
  * archive, schema, intent-id idempotency, priority — holds for both.
  */
-export async function createPlanForGroup(actor: Actor, groupId: string, body: unknown, source: "manual" | "host" = "manual") {
-  await requireMember(groupId, actor);
+export async function createPlanForGroup(actor: Actor, groupId: string, body: unknown, source: "manual" | "host" = "manual", connection: DatabaseSql = sql) {
+  await requireMember(groupId, actor, connection);
 
-  const [group] = await sql`
+  const [group] = await connection`
     SELECT archived_at FROM groups WHERE id = ${groupId}::uuid`;
   if (group?.archived_at) {
     throw forbidden("group_archived", "That group has been archived");
@@ -169,7 +170,7 @@ export async function createPlanForGroup(actor: Actor, groupId: string, body: un
 
   // A retried intent lands on activity_requests_intent_key and returns the plan
   // the first attempt made. A request without an intent id always creates.
-  const [req] = await sql`
+  const [req] = await connection`
     INSERT INTO activity_requests
       (group_id, created_by, source, activity_type, title, description,
        preferred_windows, headcount_requested, budget_per_head_cents,
@@ -184,15 +185,15 @@ export async function createPlanForGroup(actor: Actor, groupId: string, body: un
     RETURNING *`;
 
   if (!req) {
-    const [existing] = await sql`
+    const [existing] = await connection`
       SELECT id FROM activity_requests
       WHERE group_id = ${groupId}::uuid AND created_by = ${actor.id}
         AND client_intent_id = ${b.client_intent_id!}::uuid`;
-    return { created: false, request: await loadRequest(existing!.id as string) };
+    return { created: false, request: await loadRequest(existing!.id as string, connection) };
   }
 
-  await recomputePriority(req.id as string);
-  return { created: true, request: await loadRequest(req.id as string) };
+  await recomputePriority(req.id as string, undefined, connection);
+  return { created: true, request: await loadRequest(req.id as string, connection) };
 }
 
 requestRoutes.post("/groups/:groupId/requests", async (c) => {
@@ -404,13 +405,13 @@ requestRoutes.patch("/requests/:id", async (c) => {
 });
 
 /** One vote per member per request; re-voting upserts over the previous one. */
-export async function castPlanVote(actor: Actor, requestId: string, body: unknown) {
-  const req = await loadRequest(requestId);
+export async function castPlanVote(actor: Actor, requestId: string, body: unknown, connection: DatabaseSql = sql) {
+  const req = await loadRequest(requestId, connection);
 
   // Membership, not `requireMember` — a platform admin may read any group, but
   // a vote is a statement about who is turning up. An admin's vote used to
   // inflate the confirmed headcount, and commitment feeds the queue ranking.
-  const role = await membershipOf(req.group_id as string, actor.id);
+  const role = await membershipOf(req.group_id as string, actor.id, connection);
   if (!role) throw forbidden("not_a_member", "Only members of the group can vote");
 
   const parsed = z.object({
@@ -437,7 +438,7 @@ export async function castPlanVote(actor: Actor, requestId: string, body: unknow
 
   // plan_version is stamped by the database when omitted, and checked when
   // sent; EXCLUDED carries whichever it was into the re-vote.
-  await sql`
+  await connection`
     INSERT INTO request_votes (request_id, user_id, vote, window_prefs, plan_version)
     VALUES (${req.id}, ${actor.id}, ${parsed.data.vote},
             ${JSON.stringify(parsed.data.window_prefs)}, ${parsed.data.plan_version ?? null})
@@ -445,9 +446,9 @@ export async function castPlanVote(actor: Actor, requestId: string, body: unknow
     DO UPDATE SET vote = EXCLUDED.vote, window_prefs = EXCLUDED.window_prefs,
                   plan_version = EXCLUDED.plan_version, voted_at = NOW()`;
 
-  await syncHeadcount(req.id as string);
-  const priority = await recomputePriority(req.id as string);
-  return { request: await loadRequest(req.id as string), priority };
+  await syncHeadcount(req.id as string, connection);
+  const priority = await recomputePriority(req.id as string, undefined, connection);
+  return { request: await loadRequest(req.id as string, connection), priority };
 }
 
 async function castVote(c: Context) {
