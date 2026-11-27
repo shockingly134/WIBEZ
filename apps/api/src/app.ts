@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { routePath } from "hono/route";
+import { healthRoutes } from "./routes/health";
 import { HttpError, fail } from "./http";
 import { isProduction } from "./env";
 import { authRoutes } from "./routes/auth";
@@ -65,8 +66,7 @@ export function createApp() {
     credentials: true,
   }));
 
-  app.get("/health", (c) =>
-    c.json({ data: { status: "ok", timestamp: new Date().toISOString() } }));
+  app.route("/", healthRoutes);
 
   // Scheduler authenticates its own secret before any user-session router.
   app.route("/", internalJobRoutes);
