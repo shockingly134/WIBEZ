@@ -1,4 +1,5 @@
 import type { RequestStatus } from "@wibez/core";
+import type { DatabaseSql } from "@wibez/db";
 import { sql } from "../db";
 import { HttpError, badRequest, forbidden, notFound } from "../http";
 
@@ -49,13 +50,19 @@ export type TransitionOptions = {
   reason?: string | null;
 };
 
+/**
+ * Pass the caller's transaction as `connection` when the status move must
+ * stand or fall with the caller's other writes (votes, headcount, priority,
+ * audit). Without one it commits on its own, as before.
+ */
 export async function transitionRequest(
   requestId: string,
   to: RequestStatus,
   { actorId, reason = null }: TransitionOptions,
+  connection: DatabaseSql = sql,
 ) {
   try {
-    const [row] = await sql`
+    const [row] = await connection`
       SELECT * FROM transition_request(
         ${requestId}::uuid, ${to}::request_status, ${actorId}::uuid, ${reason})`;
     return row!;
