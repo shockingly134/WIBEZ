@@ -3,7 +3,7 @@ import { verifiedFirebaseEmail } from "./firebase-email";
 
 const now = Date.parse("2026-10-09T12:00:00Z");
 function token(changes: Record<string, unknown> = {}) {
-  const payload = { aud: "wibez-515310", iss: "https://securetoken.google.com/wibez-515310",
+  const payload = { aud: "wibezhackathon", iss: "https://securetoken.google.com/wibezhackathon",
     auth_time: Math.floor(now / 1000), ...changes };
   return `header.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.signature`;
 }

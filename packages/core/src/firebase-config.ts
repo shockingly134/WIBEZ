@@ -1,15 +1,17 @@
 /**
  * Firebase web identifiers are public. Keep service account credentials server-side.
- * Project wibez-515310 holds Hosting, Auth, AI Logic, App Check and Remote Config.
- * (The earlier project, wibez-8e13b, is retired.)
+ * Project wibezhackathon holds Auth (email-link verification), AI Logic, App
+ * Check, Remote Config and Hosting. The backend's FIREBASE_PROJECT_ID and
+ * service account must come from the same project, or ID tokens will not verify.
+ * (The earlier projects, wibez-515310 and wibez-8e13b, are retired.)
  */
 export const firebasePublicConfig = {
-  apiKey: "AIzaSyAJ2C5_9HB9iFLBKAPngV4Fnqgdu7-i74M",
-  authDomain: "wibez-515310.firebaseapp.com",
-  projectId: "wibez-515310",
-  storageBucket: "wibez-515310.firebasestorage.app",
-  messagingSenderId: "1074505873539",
-  appId: "1:1074505873539:web:8de60b5d4ab5597c6f83b6",
+  apiKey: "AIzaSyCRfTWa5joTHFoDPvjziT71u209wf2A_SQ",
+  authDomain: "wibezhackathon.firebaseapp.com",
+  projectId: "wibezhackathon",
+  storageBucket: "wibezhackathon.firebasestorage.app",
+  messagingSenderId: "289607347225",
+  appId: "1:289607347225:web:e60109cec3e3dcf81a0e88",
 } as const;
 
 /** Explain deployment setup failures without treating them as account failures. */
