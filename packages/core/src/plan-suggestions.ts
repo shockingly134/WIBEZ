@@ -12,7 +12,11 @@ import type { BookingModelInput, BookingReview } from "./hybrid";
 
 export const SUGGESTION_TEXT_MAX = 300;
 export const SUGGESTION_MAX_REFINEMENTS = 5;
-export const SUGGESTION_MAX_OPTIONS = 5;
+/**
+ * Over-fetch once: a run keeps up to eight checked options. The card shows
+ * three and holds the rest for "Show more", so follow-ups need no new search.
+ */
+export const SUGGESTION_MAX_OPTIONS = 8;
 export const SUGGESTION_TITLE_MAX = 80;
 export const SUGGESTION_WHY_MAX = 240;
 export const SUGGESTION_HOURS_SNIPPET_MAX = 200;
@@ -63,7 +67,7 @@ export const ChooseSuggestionSchema = z.object({
 
 /**
  * Exactly what the model may return. `.strict()` everywhere: an unknown key,
- * a wrong type or more than five options fails the whole run. Prices are in
+ * a wrong type or more than SUGGESTION_MAX_OPTIONS options fails the whole run. Prices are in
  * Singapore dollars as the model read them; the gate keeps them only when the
  * same figure appears in the cited source, and converts to integer cents.
  */
@@ -228,8 +232,8 @@ export function createPlanSuggestionsClient(request: SuggestionRequest) {
       request<SuggestionSet>("POST", `/suggestion-sets/${id}/model-failed`, body),
     removeSuggestion: (setId: string, suggestionId: string) =>
       request<SuggestionSet>("DELETE", `/suggestion-sets/${setId}/suggestions/${suggestionId}`),
-    shareSuggestionSet: (id: string) =>
-      request<SuggestionSet>("POST", `/suggestion-sets/${id}/share`),
+    shareSuggestionSet: (id: string, note?: string) =>
+      request<SuggestionSet>("POST", `/suggestion-sets/${id}/share`, note ? { note } : {}),
     reactToSuggestion: (suggestionId: string, reaction: SuggestionReaction | null) =>
       request<{ suggestion_id: string; reaction: SuggestionReaction | null; reactions: { up: number; down: number } }>(
         "PUT", `/suggestions/${suggestionId}/reaction`, { reaction }),
@@ -261,7 +265,8 @@ export function createPlanSuggestionsClient(request: SuggestionRequest) {
 /** GET /suggestion-sets/:id/ranking. The engine trace never leaves the server. */
 export const SuggestionRankingSchema = z.object({
   set_id: z.string().uuid(),
-  mode: z.enum(["include", "majority", "insufficient_options", "too_few_members"]),
+  /** Released only in the "full" view; null whenever the gate holds it back. */
+  mode: z.enum(["include", "majority", "insufficient_options", "too_few_members"]).nullable(),
   /** Option ids, best first. */
   order: z.array(z.string().uuid()),
   top: z.string().uuid().nullable(),
@@ -269,6 +274,8 @@ export const SuggestionRankingSchema = z.object({
   member_count: z.number().int(),
   travel_checked: z.boolean(),
   params_version: z.number().int(),
+  /** What the attribution gate released. "none" keeps the original order and no top pick. */
+  release_view: z.enum(["full", "chosen_and_shortlist", "chosen_only", "shortlist_set", "none"]),
 });
 export type SuggestionRanking = z.infer<typeof SuggestionRankingSchema>;
 
@@ -312,3 +319,27 @@ export type BookingReviewCardMeta = z.infer<typeof BookingReviewCardMetaSchema>;
 export type ConfirmBookingReview = z.input<typeof ConfirmBookingReviewSchema>;
 
 export type FirebaseSuggestionGeneration = { version: number; claim: string; model: string; system: string; prompt: string };
+
+/** POST /suggestion-sets/:id/share — an optional one-line note from the sharer (written on their device). */
+export const SHARE_NOTE_MAX = 140;
+export const ShareSuggestionSetSchema = z.object({ note: z.string().max(SHARE_NOTE_MAX * 2).optional() }).strict();
+
+/**
+ * The line "Write it" puts in when no model can run (offline with no on-device
+ * model, AI switched off, or no usable answer). Fixed text, so it needs no
+ * model and carries no number, name or booking word. The sharer can edit it.
+ */
+export const SHARE_NOTE_TEMPLATE = "Here are a few options for us. Vote for the one you like!";
+
+/**
+ * Rule 8: generated copy carries no numbers. Removes digits, currency signs and
+ * booking words, so a share note can never state a price, time or booking.
+ */
+export function cleanShareNote(text: string): string {
+  return text
+    .replace(/(s\$|sgd|\$|usd)/gi, "")
+    .replace(/[0-9]+/g, "")
+    .replace(/\b(booked|reserved|confirmed|available|availability)\b/gi, "")
+    .replace(/\s+([,.!?])/g, "$1").replace(/\s+/g, " ").trim()
+    .slice(0, SHARE_NOTE_MAX);
+}

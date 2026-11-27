@@ -26,7 +26,7 @@ All responses use `{ data }` or `{ error: { code, message } }`. Every endpoint r
 
 All three handoff endpoints return 404 to non-creators (including other members of a shared set and platform admins). Wrong version, wrong stage, expired lease and duplicate completion return 409 `suggestion_model_not_pending`. Archived groups and group AI-off return 403; global feature-off returns 503. An otherwise valid model answer that fails the schema or evidence gate completes the version as failed and returns the resulting set with HTTP 200.
 
-`schema` is standard JSON Schema (`SUGGESTIONS_RESPONSE_SCHEMA`), with all option fields required strings, no null values and at most five options. Use it as Chrome's response constraint; the Firebase client integration must configure the equivalent structured-output schema supported by its SDK. Do not send the JSON Schema blindly as a Firebase-specific Schema object if the SDK expects its own schema types.
+`schema` is standard JSON Schema (`SUGGESTIONS_RESPONSE_SCHEMA`), with all option fields required strings, no null values and at most eight options (`SUGGESTION_MAX_OPTIONS`; the card shows three and holds the rest for Show more). Use it as Chrome's response constraint; the Firebase client integration must configure the equivalent structured-output schema supported by its SDK. Do not send the JSON Schema blindly as a Firebase-specific Schema object if the SDK expects its own schema types.
 
 ```json
 {

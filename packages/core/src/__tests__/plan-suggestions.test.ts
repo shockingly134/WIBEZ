@@ -34,11 +34,13 @@ describe("plan suggestion schemas", () => {
     expect(ChooseSuggestionSchema.safeParse({ suggestion_id: id, windows: [window], headcount: 4, needs_booking: false }).success).toBe(true);
     expect(ChooseSuggestionSchema.safeParse({ suggestion_id: id, windows: [window], headcount: 0, needs_booking: false }).success).toBe(false);
   });
-  it("rejects model output with extra keys or more than five options", () => {
+  it("rejects model output with extra keys or more than eight options", () => {
     const one = { title: "t", activity_type: "bowling", venue_name: "v", source_url: "https://a.sg", why_it_fits: "w" };
     expect(ModelSuggestionsOutputSchema.safeParse({ suggestions: [one] }).success).toBe(true);
     expect(ModelSuggestionsOutputSchema.safeParse({ suggestions: [{ ...one, availability: "available" }] }).success).toBe(false);
-    expect(ModelSuggestionsOutputSchema.safeParse({ suggestions: Array(6).fill(one) }).success).toBe(false);
+    // Over-fetch once: up to eight checked options, three shown, the rest held for "Show more".
+    expect(ModelSuggestionsOutputSchema.safeParse({ suggestions: Array(8).fill(one) }).success).toBe(true);
+    expect(ModelSuggestionsOutputSchema.safeParse({ suggestions: Array(9).fill(one) }).success).toBe(false);
     expect(ModelSuggestionsOutputSchema.safeParse({ suggestions: [one], note: "hi" }).success).toBe(false);
   });
   it("describes the chat card meta", () => {
@@ -78,7 +80,8 @@ describe("browser inference contract", () => {
     expect(BrowserModelSuggestionsSchema.safeParse({suggestions:[option]}).success).toBe(true);
     for (const bad of [{...option,price_min_sgd:5.5},{...option,area:null},{...option,member_names:["A"]}])
       expect(BrowserModelSuggestionsSchema.safeParse({suggestions:[bad]}).success).toBe(false);
-    expect(BrowserModelSuggestionsSchema.safeParse({suggestions:Array(6).fill(option)}).success).toBe(false);
+    expect(BrowserModelSuggestionsSchema.safeParse({suggestions:Array(8).fill(option)}).success).toBe(true);
+    expect(BrowserModelSuggestionsSchema.safeParse({suggestions:Array(9).fill(option)}).success).toBe(false);
     expect(BrowserModelSuggestionsSchema.safeParse({suggestions:[{...option,price_min_sgd:'x'.repeat(13)}]}).success).toBe(false);
   });
   it("exports a JSON schema without nullable fields and bounds submitted raw output", () => {

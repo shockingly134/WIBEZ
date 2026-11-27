@@ -130,6 +130,7 @@ function Navigation({ ready }: { ready: boolean }) {
         <Stack.Screen name="stories/[id]" options={{title:"Story"}} />
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false }} />
+        <Stack.Screen name="settings/privacy" options={{ title: "What left your device" }} />
         {/* No header and no back: there is nowhere to go until you are in. */}
         <Stack.Screen name="sign-in" options={{ headerShown: false, gestureEnabled: false }} />
         <Stack.Screen name="auth/complete" options={{ title: "Verify your email", gestureEnabled: false }} />

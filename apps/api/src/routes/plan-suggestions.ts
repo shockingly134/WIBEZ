@@ -28,7 +28,7 @@ planSuggestionRoutes.post("/suggestion-sets/:id/refine", async (c) =>
 planSuggestionRoutes.delete("/suggestion-sets/:id/suggestions/:suggestionId", async (c) =>
   ok(c, await removeSuggestion(c.get("actor"), c.req.param("id"), c.req.param("suggestionId"))));
 planSuggestionRoutes.post("/suggestion-sets/:id/share", async (c) =>
-  ok(c, await shareSuggestionSet(c.get("actor"), c.req.param("id"))));
+  ok(c, await shareSuggestionSet(c.get("actor"), c.req.param("id"), await json(c))));
 planSuggestionRoutes.post("/suggestion-sets/:id/choose", async (c) =>
   ok(c, await chooseSuggestion(c.get("actor"), c.req.param("id"), await json(c)), 201));
 planSuggestionRoutes.put("/suggestions/:id/reaction", async (c) =>

@@ -9,7 +9,7 @@ import { chooseActivity, initialState, type ComposerState } from "./plan-compose
 import {
   CARD_REFRESH_MS, FORBIDDEN_COPY, POLL_FAST_COUNT, POLL_FAST_MS, POLL_GIVE_UP_MS, POLL_MAX_ERRORS, POLL_SLOW_MS,
   SUGGESTION_COPY, allCopyStrings, askedDates, availabilityView, checkRefine, checkedAgo, chooseBody, chosenOption, copyFor,
-  errorCode, failureText, initialChooseDraft, initialReactions, isFeatureUnavailable, lastRefineError, nextReaction, nonceFor,
+  errorCode, failureText, initialChooseDraft, initialReactions, isDemoContent, isFeatureUnavailable, lastRefineError, nextReaction, nonceFor,
   optionView, permissionsFor, phaseAnnouncement, phaseOf, pollDecision, priceText, probeOutcome,
   reactionsReducer, safeSourceUrl, showEntry, sourceDomain, startBody, suggestionCardMeta, suggestionErrorText,
   validateChoose, validateStart, visibleOptions, withReaction, type ReactionState,
@@ -91,6 +91,14 @@ describe("price text from integer cents", () => {
 });
 
 describe("source domain, link and age", () => {
+  it("marks explicit synthetic data without relabeling real or lookalike domains", () => {
+    expect(isDemoContent("Dinner (demo)")).toBe(true);
+    expect(isDemoContent("Dinner", ["https://www.example.com/menu"])).toBe(true);
+    expect(isDemoContent("Dinner", ["https://menu.example.com/"])).toBe(true);
+    expect(isDemoContent("Dinner", ["https://example.com.sg/menu"])).toBe(false);
+    expect(isDemoContent("Dinner", ["https://example.com.evil.test/menu"])).toBe(false);
+    expect(isDemoContent("Demonstration kitchen", ["https://venue.sg/menu"])).toBe(false);
+  });
   it("reads the host of an http(s) link", () => {
     expect(sourceDomain("https://www.Strikelane.com.sg/bowling?x=1#top")).toBe("strikelane.com.sg");
     expect(sourceDomain("http://example.com")).toBe("example.com");

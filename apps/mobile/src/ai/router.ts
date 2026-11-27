@@ -51,6 +51,7 @@ export const TASK_MODE: Record<HybridTask, { mode: Mode; reason: string }> = {
   share_note: { mode: MODE.PREFER_ON_DEVICE, reason: "Short public text: free and fast on this device" },
   compose_options: { mode: MODE.PREFER_IN_CLOUD, reason: "Quality matters and search results make a long prompt" },
   refine_options: { mode: MODE.ONLY_IN_CLOUD, reason: "Always over the on-device limit, so falling back would only fail more slowly" },
+  limits_from_note: { mode: MODE.ONLY_ON_DEVICE, reason: "Your note never leaves this device; you check the numbers before saving" },
   booking_review: { mode: MODE.ONLY_IN_CLOUD, reason: "Long venue pages and money: the stronger cloud model reads public terms only" },
 };
 

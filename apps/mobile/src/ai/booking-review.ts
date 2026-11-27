@@ -1,4 +1,4 @@
-import { BookingReviewModelOutputSchema, type BookingModelInput, type BookingReview } from "@wibez/core";
+import { BookingReviewModelOutputSchema, TASK_CLOUD_FIELDS, type BookingModelInput, type BookingReview } from "@wibez/core";
 import { runTask, type RunDeps } from "./run-task";
 
 /**
@@ -14,7 +14,7 @@ export type BookingReviewApi = {
 };
 
 /** What left the device for this task, for the Privacy ledger: field names, never values. */
-export const BOOKING_REVIEW_FIELDS_SENT = ["venue pages", "date", "headcount"];
+export const BOOKING_REVIEW_FIELDS_SENT = [...TASK_CLOUD_FIELDS.booking_review];
 
 export async function runBookingReview(
   api: BookingReviewApi,

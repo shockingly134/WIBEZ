@@ -24,6 +24,11 @@
       "defaultValue": { "value": "18000" },
       "valueType": "NUMBER",
       "description": "Longest prompt (characters) given to Gemini Nano. Limit is 9216 tokens; clamped to 2000-24000 in the app."
+    },
+    "ai_draft_examples": {
+      "defaultValue": { "value": "3" },
+      "valueType": "NUMBER",
+      "description": "Singlish examples (0-3) put in front of Draft from chat on Gemini Nano. 0 turns them off. Runs on the device only."
     }
   }
 }

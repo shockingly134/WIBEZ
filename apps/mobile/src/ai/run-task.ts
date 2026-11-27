@@ -1,4 +1,4 @@
-import { isDeviceOnly, type HybridTask } from "@wibez/core";
+import { disallowedCloudFields, isDeviceOnly, type HybridTask } from "@wibez/core";
 import type { AiConfig } from "./ai-config";
 import { appendLedger, ledgerEntry, type InferenceSourceValue, type LedgerEntry, type LedgerSourceValue } from "./ledger";
 import { MODE, guardCall, routeTask, type DeviceModel, type Mode, type Route } from "./router";
@@ -7,6 +7,10 @@ import { MODE, guardCall, routeTask, type DeviceModel, type Mode, type Route } f
  * Runs one AI task end to end: route it, call the model, check the answer,
  * record it in the ledger. Platform-neutral: the model call is passed in, so
  * tests use a fake and the web build passes Firebase's.
+ *
+ * Before any call that may reach the cloud, the task's declared fields must
+ * all be on its allow-list (TASK_CLOUD_FIELDS in @wibez/core), or the call is
+ * refused and nothing is sent.
  *
  * Model answers are untrusted wherever they run. An answer that fails its
  * schema is retried once on the device; after that, device-only tasks fall
@@ -67,6 +71,9 @@ export async function runTask<T>(spec: TaskSpec<T>, deps: RunDeps): Promise<RunR
     const decision = guardCall({ task: spec.task, mode: requested, device: deps.device });
     if (decision.action === "stop") throw new NotReadyError(decision.reason);
     if (decision.corrected) deps.onCorrection?.({ task: spec.task, requested, used: decision.mode });
+    // Field check: a call that may reach the cloud sends only the task's allowed fields.
+    // A refused call never reaches the model, so it is not an attempt.
+    if (decision.mode !== MODE.ONLY_ON_DEVICE && disallowedCloudFields(spec.task, spec.fieldsSent).length) throw new FieldError();
     const attemptedRoute: Route = { kind: "model", mode: decision.mode, reason: route.reason };
     attempts += 1;
     let out: Awaited<ReturnType<Generate>>;
@@ -104,13 +111,15 @@ export async function runTask<T>(spec: TaskSpec<T>, deps: RunDeps): Promise<RunR
     return { status: "fallback", route: manual, error: "unusable_answer" };
   } catch (e) {
     const reason = e instanceof BoundaryError ? "Blocked: private data must stay on this device"
+      : e instanceof FieldError ? "Blocked: this would send a field that is not allowed to leave the device"
       : e instanceof NotReadyError ? e.message
       : "W is unavailable right now; fill it in yourself";
     const manual: Route = { kind: "manual", reason };
     if (attempts === 0) log(null, manual);
-    return { status: "fallback", route: manual, error: e instanceof BoundaryError ? "boundary" : e instanceof NotReadyError ? "not_ready" : "model_error" };
+    return { status: "fallback", route: manual, error: e instanceof BoundaryError ? "boundary" : e instanceof FieldError ? "field_blocked" : e instanceof NotReadyError ? "not_ready" : "model_error" };
   }
 }
 
 class BoundaryError extends Error {}
+class FieldError extends Error {}
 class NotReadyError extends Error {}

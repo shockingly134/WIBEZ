@@ -10,6 +10,7 @@ vi.mock("expo-router", () => ({ router: { back: state.back, dismissTo: state.dis
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 vi.mock("@/lib/session", () => ({ api: {} }));
 vi.mock("@/lib/dialog", () => ({ confirmAction: vi.fn() }));
+vi.mock("@/components/share-note", () => ({ ShareNote: () => null }));
 vi.mock("@/lib/use-suggestion-set", () => ({ useSuggestionPolling: () => ({ set: { id: "test", group_id: "group", status: "generating", generating_version: 1, current_version: 0, suggestions: [], is_creator: true, refinements_left: 5 }, stop: null }) }));
 vi.mock("@/lib/plan-suggestions", async importOriginal => ({ ...await importOriginal<object>(), phaseOf: () => state.phase, permissionsFor: () => ({}), visibleOptions: () => [], lastRefineError: () => null }));
 vi.mock("@/components/theme", () => ({ useTheme: () => ({ t: {} }), makeStyles: () => () => ({}), type: {}, radius: {}, space: {} }));

@@ -1,0 +1,177 @@
+1
+00:00:00,300 --> 00:00:03,873
+Someone says, ‘Saturday?’ You paste the
+chat
+
+2
+00:00:03,953 --> 00:00:08,233
+into AI, get a list, and paste it back.
+
+3
+00:00:08,313 --> 00:00:11,887
+‘Too expensive.’ ‘Too far.’ More prompts
+use
+
+4
+00:00:11,967 --> 00:00:16,600
+more quota, and we still haven’t agreed on
+a plan.
+
+5
+00:00:17,300 --> 00:00:21,439
+What would you have to share to get a
+better suggestion?
+
+6
+00:00:21,519 --> 00:00:25,381
+WIBEZ uses hybrid inference through
+Firebase AI Logic, splitting work
+
+7
+00:00:25,461 --> 00:00:29,600
+between Gemini Nano on the device and
+Gemini in the cloud.
+
+8
+00:00:30,300 --> 00:00:33,979
+At the privacy and data-ownership
+boundary,
+
+9
+00:00:34,059 --> 00:00:38,597
+raw chat stays out of cloud AI prompts.
+
+10
+00:00:38,677 --> 00:00:43,215
+Draft from chat runs device-only with
+Gemini Nano.
+
+11
+00:00:43,295 --> 00:00:49,552
+I review the extracted public plan before
+it’s used for venue research.
+
+12
+00:00:49,632 --> 00:00:54,600
+My private fit check runs on this device
+too.
+
+13
+00:00:55,300 --> 00:00:59,332
+Public venue research uses source-grounded
+cloud Gemini.
+
+14
+00:00:59,412 --> 00:01:03,444
+Small public share notes prefer the
+device.
+
+15
+00:01:03,524 --> 00:01:09,231
+When public search prompts exceed our
+device budget, routing becomes cloud-only.
+
+16
+00:01:09,311 --> 00:01:14,600
+The group compares options and votes in
+the same chat.
+
+17
+00:01:15,300 --> 00:01:20,270
+The token and cost boundary avoids
+repeated work.
+
+18
+00:01:20,350 --> 00:01:24,352
+One option set serves the group.
+
+19
+00:01:24,432 --> 00:01:27,951
+‘Show more’ reveals already-fetched
+choices
+
+20
+00:01:28,031 --> 00:01:32,034
+without another model or search call.
+
+21
+00:01:32,114 --> 00:01:36,600
+Trying a different budget uses
+deterministic code.
+
+22
+00:01:37,300 --> 00:01:40,510
+The latency and availability boundary
+checks
+
+23
+00:01:40,590 --> 00:01:44,855
+whether the device and connection can do
+the job.
+
+24
+00:01:44,935 --> 00:01:50,607
+If Nano isn’t ready for a private task,
+WIBEZ offers a manual form.
+
+25
+00:01:50,687 --> 00:01:54,600
+It never escalates that task to cloud AI.
+
+26
+00:01:55,300 --> 00:01:58,655
+At the reasoning and verification
+boundary,
+
+27
+00:01:58,735 --> 00:02:03,218
+models read public booking terms; code
+checks the totals.
+
+28
+00:02:03,298 --> 00:02:08,909
+Bill scanning is a separate Google
+Document AI service, used with consent.
+
+29
+00:02:08,989 --> 00:02:14,600
+We review its extraction, assign the split
+and track who owes what.
+
+30
+00:02:15,300 --> 00:02:19,104
+At the accuracy and transparency boundary,
+
+31
+00:02:19,184 --> 00:02:23,440
+few-shot prompting gives Nano examples of
+Singlish.
+
+32
+00:02:23,520 --> 00:02:27,775
+Code validates structured answers before
+using them.
+
+33
+00:02:27,855 --> 00:02:33,462
+The privacy ledger records the inference
+route and declared cloud
+
+34
+00:02:33,542 --> 00:02:39,600
+fields, so we can inspect how these hybrid
+actions were handled.
+
+35
+00:02:40,300 --> 00:02:42,462
+Privacy sets the rules.
+
+36
+00:02:42,542 --> 00:02:45,500
+Cost, capacity and verification work
+within them.
+
+37
+00:02:45,580 --> 00:02:49,600
+WIBEZ brings those decisions into a plan
+your group can use.

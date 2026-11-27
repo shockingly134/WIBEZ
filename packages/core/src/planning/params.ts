@@ -50,6 +50,8 @@ export interface PlanningParams {
   readonly unknownHoursFactor: number;
   /** Multiplies the travel factor when the option ends after the last train and the member relies on transit. */
   readonly lastTrainTravelFactor: number;
+  /** Multiplies W(o) when the option's travel is uneven (`travelSpreadUneven`). 1 = off. */
+  readonly travelSpreadPenalty: number;
 }
 
 /**
@@ -87,6 +89,8 @@ export const PLANNING_PARAMS: PlanningParams = Object.freeze({
   unknownPriceBudgetFactor: 0.6,
   unknownHoursFactor: 0.8,
   lastTrainTravelFactor: 0.5,
+  // Version 1 never penalised travel spread; kept at 1 so stored traces replay unchanged.
+  travelSpreadPenalty: 1,
 });
 
 /**
@@ -100,6 +104,8 @@ export const PLANNING_PARAMS_V2: PlanningParams = Object.freeze({
   ...PLANNING_PARAMS,
   version: 2,
   travelK: 12,
+  // Travel fairness (addition 5). Read only when a round sets travelSpreadUneven.
+  travelSpreadPenalty: 0.8,
 });
 
 /**

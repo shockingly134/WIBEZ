@@ -8,6 +8,7 @@
  */
 
 import { decidePlan } from "./decide";
+import { chooseRelease, defaultRoundPriors, EMPTY_LEDGER, type ReleaseViewName } from "./attribution";
 import { PLANNING_PARAMS_V2, type PlanningParams } from "./params";
 import type { CandidateOption, MemberInput, PlanDecision, PlanRoundInput, SoftFactor, Vote } from "./types";
 import { SOFT_FACTORS } from "./types";
@@ -88,6 +89,17 @@ export function reactionsToVotes(rows: readonly SuggestionReactionRow[]): Record
 
 // ── the round ────────────────────────────────────────────────────────────────
 
+/**
+ * Activities where nobody needs the venue to be halal-certified, because the
+ * activity itself is not a meal (climbing, karaoke, bowling…). Anything not on
+ * this list, including an unknown type, keeps the strict halal gate.
+ */
+const NOT_A_MEAL = /\b(climb|climbing|boulder|bouldering|karaoke|ktv|bowling|escape|badminton|futsal|cycling|kayak|kayaking|board games?|museum|cinema|movie|arcade|hike|hiking|trampoline|ice skating|laser tag)\b/i;
+
+export function isNotAMeal(activityType: string | null | undefined): boolean {
+  return typeof activityType === "string" && NOT_A_MEAL.test(activityType);
+}
+
 /** A verified option as the suggestions table stores it, plus the source text the gate checked. */
 export type RankableSuggestion = {
   id: string;
@@ -97,6 +109,8 @@ export type RankableSuggestion = {
   source_text: string;
   /** From the gate: "hours_listed" when opening hours were quoted from the source. */
   availability: string;
+  /** The option's activity type. A non-meal activity passes the halal gate; absent = strict. */
+  activity_type?: string | null;
 };
 
 /** A member's sealed limits, as member_planning_constraints stores them. null = the member set none. */
@@ -145,7 +159,7 @@ export function candidateOption(s: RankableSuggestion, windowEndIso: string | nu
   return {
     id: s.id,
     pricePerHeadCents: listed === null ? 0 : allInCents(listed, mentionsPlusPlus(s.source_text)),
-    halalOk: mentionsHalal(s.source_text),
+    halalOk: mentionsHalal(s.source_text) || isNotAMeal(s.activity_type),
     endsLateOnWeekday: timing.endsLateOnWeekday,
     ...(listed === null ? { priceKnown: false } : {}),
     ...(s.availability !== "hours_listed" ? { hoursKnown: false } : {}),
@@ -183,38 +197,112 @@ export function buildSuggestionRound(input: SuggestionRoundInput): PlanRoundInpu
       travelMin[o.id]![m.id] = t === null ? 0 : Math.max(0, Math.round(t));
     }
   }
-  return { members, options, votes, travelMin };
+  // Travel fairness reads only checked trips, so an unchecked route never makes an option look uneven.
+  const flagged = options.map((o) => {
+    const checked = members.map((m) => input.travelMin?.(o.id, m.id) ?? null).filter((t): t is number => t !== null);
+    return travelSpreadUneven(checked) ? { ...o, travelSpreadUneven: true } : o;
+  });
+  return { members, options: flagged, votes, travelMin };
+}
+
+/**
+ * Travel fairness: true when the longest trip is more than twice the median.
+ * Needs at least three checked trips and a median of at least 5 minutes, so a
+ * pair, or a venue next door to most of the group, never trips it by itself.
+ */
+export function travelSpreadUneven(minutes: readonly number[]): boolean {
+  if (minutes.length < 3) return false;
+  const sorted = [...minutes].map((m) => Math.max(0, m)).sort((a, b) => a - b);
+  const mid = sorted.length / 2;
+  const median = sorted.length % 2 === 1 ? sorted[Math.floor(mid)]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+  return median >= 5 && sorted[sorted.length - 1]! > 2 * median;
 }
 
 /**
  * What the group may see of a ranking. The trace (every member's gates and
- * factors) never leaves the server. Until the attribution gate is wired, the
- * group sees the order and, for the top option only, how many can attend.
+ * factors) never leaves the server, and the attribution gate decides how much
+ * of the decision is released so no member can learn much about another's
+ * halal need or budget limit. Options are always listed in their original
+ * position; only what the gate releases is lifted to the top.
  */
 export type PublicRanking = {
-  mode: PlanDecision["mode"];
+  mode: PlanDecision["mode"] | null;
   order: string[];
   top: string | null;
+  /** How many can attend the top option. Never released: a count can reveal a limit. */
   top_attend_count: number | null;
   member_count: number;
   params_version: number;
+  /** Which view the attribution gate released ("none" shows the options in their original order). */
+  release_view: ReleaseViewName;
 };
 
+/**
+ * The engine breaks an exact tie in W by option id. Suggestion ids are random
+ * uuids, so two options with identical cells (say two with no listed price and
+ * no votes) used to be ordered by chance, and that chance changed what the
+ * attribution gate would release for the very same group. Ranking runs on
+ * position aliases instead ("p0", "p1"…, sorting in W's own listing order), so
+ * a tie goes to the option W listed first, and the same facts always give the
+ * same answer. Ids are mapped back before anything is returned.
+ */
+const positionAlias = (i: number) => `p${String(i).padStart(2, "0")}`;
+
+function relabelDecision(d: PlanDecision, back: (id: string) => string): PlanDecision {
+  const opt = (id: string | null) => (id === null ? null : back(id));
+  return {
+    ...d,
+    chosen: opt(d.chosen),
+    shortlist: d.shortlist.map(back),
+    trace: {
+      ...d.trace,
+      cells: d.trace.cells.map((c) => ({ ...c, optionId: back(c.optionId) })),
+      options: d.trace.options.map((o) => ({ ...o, optionId: back(o.optionId) })),
+      inclusiveBest: opt(d.trace.inclusiveBest),
+      majorityBest: opt(d.trace.majorityBest),
+      drySpell: { ...d.trace.drySpell, candidate: opt(d.trace.drySpell.candidate) },
+    },
+  };
+}
+
 export function rankSuggestions(input: SuggestionRoundInput, params: PlanningParams = PLANNING_PARAMS_V2): { decision: PlanDecision; public: PublicRanking } {
-  const decision = decidePlan(buildSuggestionRound(input), params);
-  const byScore = [...decision.trace.options].sort((a, b) => b.score - a.score || (a.optionId < b.optionId ? -1 : 1));
-  const order = [...decision.shortlist, ...byScore.map((o) => o.optionId).filter((id) => !decision.shortlist.includes(id))];
-  const top = decision.chosen;
-  const topTrace = top ? decision.trace.options.find((o) => o.optionId === top) : undefined;
+  const original = input.suggestions.map((s) => s.id);
+  const toAlias = new Map(original.map((id, i) => [id, positionAlias(i)] as const));
+  const fromAlias = new Map(original.map((id, i) => [positionAlias(i), id] as const));
+  const back = (alias: string) => fromAlias.get(alias) ?? alias;
+  const aliased: SuggestionRoundInput = {
+    ...input,
+    suggestions: input.suggestions.map((s) => ({ ...s, id: toAlias.get(s.id)! })),
+    reactions: input.reactions.flatMap((r) => toAlias.has(r.suggestion_id) ? [{ ...r, suggestion_id: toAlias.get(r.suggestion_id)! }] : []),
+    ...(input.travelMin ? { travelMin: (alias: string, userId: string) => input.travelMin!(back(alias), userId) } : {}),
+  };
+  const round = buildSuggestionRound(aliased);
+  const aliasDecision = decidePlan(round, params);
+  const decision = relabelDecision(aliasDecision, back);
+  let release: ReturnType<typeof chooseRelease>["release"];
+  try {
+    release = chooseRelease(round, aliasDecision, defaultRoundPriors(round), EMPTY_LEDGER, { planning: params }).release;
+  } catch {
+    release = { view: "none", payload: { view: "none" }, maxLift: 0, method: "over_limit" };
+  }
+  const p = release.payload;
+  const lifted = (p.view === "full" || p.view === "chosen_and_shortlist" ? [p.chosen, ...p.shortlist]
+    : p.view === "chosen_only" ? [p.chosen]
+    : p.view === "shortlist_set" ? original.filter((id) => p.options.includes(toAlias.get(id)!)).map((id) => toAlias.get(id)!)
+    : []).filter((id): id is string => !!id).map(back);
+  const first = [...new Set(lifted)];
+  const order = [...first, ...original.filter((id) => !first.includes(id))];
+  const top = p.view === "full" || p.view === "chosen_and_shortlist" || p.view === "chosen_only" ? (p.chosen === null ? null : back(p.chosen)) : null;
   return {
     decision,
     public: {
-      mode: decision.mode,
+      mode: p.view === "full" ? p.mode : null,
       order,
       top,
-      top_attend_count: topTrace ? topTrace.attendable.length : null,
+      top_attend_count: null,
       member_count: decision.trace.memberCount,
       params_version: decision.trace.paramsVersion,
+      release_view: release.view,
     },
   };
 }

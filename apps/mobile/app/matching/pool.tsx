@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Alert, Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
+import { notify } from "@/lib/dialog";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { api } from "@/lib/session";
@@ -78,7 +79,7 @@ export default function PoolScreen() {
       await api.matching.join({ activity_types: activities, availability: slots });
       await pool.reload();
     } catch (e) {
-      Alert.alert("Couldn't join", e instanceof Error ? e.message : "Try again");
+      notify("Couldn't join", e instanceof Error ? e.message : "Try again");
     } finally {
       setBusy(false);
     }

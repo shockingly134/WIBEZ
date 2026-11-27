@@ -4,7 +4,7 @@ import { decidePlan } from "../decide";
 import { PLANNING_PARAMS, PLANNING_PARAMS_V2 } from "../params";
 import {
   allInCents, buildSuggestionRound, candidateOption, mentionsHalal, mentionsPlusPlus, rankSuggestions,
-  reactionsToVotes, windowTiming, type MemberLimitsRow, type RankableSuggestion,
+  reactionsToVotes, travelSpreadUneven, windowTiming, type MemberLimitsRow, type RankableSuggestion,
 } from "../from-suggestions";
 import type { CellInput, PlanningConstraints } from "../types";
 
@@ -123,9 +123,13 @@ describe("rankSuggestions", () => {
       reactions: [],
       windowEndIso: null,
     });
-    expect(r.public.top).toBe("cheap");
-    expect(r.public.order[0]).toBe("cheap");
-    expect(r.public.top_attend_count).toBe(3);
+    // The solver picks the affordable option; the attribution gate decides how much of that the group sees.
+    expect(r.decision.chosen).toBe("cheap");
+    expect(["full", "chosen_and_shortlist", "chosen_only", "shortlist_set", "none"]).toContain(r.public.release_view);
+    if (r.public.top !== null) { expect(r.public.top).toBe("cheap"); expect(r.public.order[0]).toBe("cheap"); }
+    expect([...r.public.order].sort()).toEqual(["cheap", "pricey", "unknown"]);
+    // A count of who can attend can reveal a limit, so it is never released.
+    expect(r.public.top_attend_count).toBeNull();
     expect(r.public.params_version).toBe(2);
     expect(JSON.stringify(r.public)).not.toContain("budget");
   });
@@ -193,5 +197,122 @@ describe("planning profile", () => {
     expect(reliesOnTransit(["transit", "ride_hail"])).toBe(true);
     expect(reliesOnTransit(["transit", "drive"])).toBe(false);
     expect(reliesOnTransit([])).toBe(true);
+  });
+});
+
+describe("attribution gate on the ranking", () => {
+  it("releases nothing about a member when only their private limit decides, and keeps the original order then", () => {
+    const limits = (over: Partial<NonNullable<MemberLimitsRow>> = {}): MemberLimitsRow => ({
+      user_id: "x", halal_required: false, budget_limit_cents: null, budget_comfort_cents: null, has_car: false,
+      travel_comfort_min: 30, weekday_late_ok: true, priority_factor: null, ...over,
+    });
+    const r = rankSuggestions({
+      suggestions: [
+        { id: "a", price_min_cents: 9000, price_max_cents: null, source_text: "Fine dining $90", availability: "hours_listed" },
+        { id: "b", price_min_cents: 1500, price_max_cents: null, source_text: "Hawker $15", availability: "hours_listed" },
+      ],
+      members: [{ user_id: "u1", limits: limits({ budget_limit_cents: 2000 }) }, { user_id: "u2", limits: null }],
+      reactions: [], windowEndIso: null,
+    });
+    if (r.public.release_view === "none") expect(r.public.order).toEqual(["a", "b"]);
+    expect(JSON.stringify(r.public)).not.toMatch(/2000|u1|u2|budget/);
+  });
+});
+
+describe("travel fairness (addition 5)", () => {
+  it("flags a trip more than twice the median, and only with enough checked trips", () => {
+    expect(travelSpreadUneven([15, 15, 15, 15, 70])).toBe(true);
+    expect(travelSpreadUneven([20, 25, 30, 40])).toBe(false);
+    expect(travelSpreadUneven([10, 70])).toBe(false); // a pair never trips it
+    expect(travelSpreadUneven([0, 0, 2, 30])).toBe(false); // median under 5 minutes
+    expect(travelSpreadUneven([15, 15, 30])).toBe(false); // exactly 2× is not over
+  });
+
+  it("drops an uneven option below an even one with the same cells otherwise", () => {
+    const limits = (): MemberLimitsRow => ({
+      user_id: "x", halal_required: false, budget_limit_cents: null, budget_comfort_cents: null, has_car: false,
+      travel_comfort_min: 120, weekday_late_ok: true, priority_factor: null,
+    });
+    const users = ["m1", "m2", "m3", "m4", "m5"];
+    const trips: Record<string, number[]> = { even: [25, 25, 25, 25, 25], uneven: [15, 15, 15, 15, 70] };
+    const input = {
+      suggestions: [
+        { id: "even", price_min_cents: 2000, price_max_cents: null, source_text: "$20", availability: "hours_listed" as const },
+        { id: "uneven", price_min_cents: 2000, price_max_cents: null, source_text: "$20", availability: "hours_listed" as const },
+      ],
+      members: users.map((u) => ({ user_id: u, limits: limits() })),
+      reactions: [], windowEndIso: null,
+      travelMin: (s: string, u: string) => trips[s]![users.indexOf(u)]!,
+    };
+    const round = buildSuggestionRound(input);
+    expect(round.options.find((o) => o.id === "uneven")?.travelSpreadUneven).toBe(true);
+    expect(round.options.find((o) => o.id === "even")?.travelSpreadUneven).toBeUndefined();
+    const { decision } = rankSuggestions(input);
+    const w = (id: string) => decision.trace.options.find((o) => o.optionId === id)!.score;
+    expect(w("uneven")).toBeLessThan(w("even"));
+    expect(decision.chosen).toBe("even");
+  });
+
+  it("leaves version 1 scoring untouched", () => {
+    expect(PLANNING_PARAMS.travelSpreadPenalty).toBe(1);
+    expect(PLANNING_PARAMS_V2.travelSpreadPenalty).toBe(0.8);
+  });
+});
+
+describe("halal gate applies to meals only", () => {
+  const base = { id: "x", price_min_cents: 3140, price_max_cents: 3140, source_text: "Climb Central entry", availability: "hours_listed" };
+  it("lets a halal member attend a climbing gym or karaoke room that never mentions halal", () => {
+    expect(candidateOption({ ...base, activity_type: "bouldering" }, null).halalOk).toBe(true);
+    expect(candidateOption({ ...base, activity_type: "Karaoke" }, null).halalOk).toBe(true);
+  });
+  it("keeps the strict gate for food and for an unknown type", () => {
+    expect(candidateOption({ ...base, activity_type: "dinner" }, null).halalOk).toBe(false);
+    expect(candidateOption({ ...base, activity_type: null }, null).halalOk).toBe(false);
+    expect(candidateOption(base, null).halalOk).toBe(false);
+    expect(candidateOption({ ...base, activity_type: "buffet", source_text: "Halal grill & hotpot buffet" }, null).halalOk).toBe(true);
+  });
+});
+
+describe("ranking does not depend on how random ids sort", () => {
+  // Two options with no listed price and no votes tie exactly on W. The engine
+  // breaks ties by id, so ranking runs on position aliases: W's own order wins.
+  const limits = (over: Partial<NonNullable<MemberLimitsRow>> = {}): MemberLimitsRow => ({
+    user_id: "x", halal_required: false, budget_limit_cents: null, budget_comfort_cents: null, has_car: false,
+    travel_comfort_min: 45, weekday_late_ok: true, priority_factor: null, ...over,
+  });
+  const run = (ids: string[], users: string[]) => rankSuggestions({
+    suggestions: [
+      { id: ids[0]!, price_min_cents: 3140, price_max_cents: 4040, source_text: "Climb entry 31.40", availability: "hours_listed", activity_type: "bouldering" },
+      { id: ids[1]!, price_min_cents: null, price_max_cents: null, source_text: "Karaoke room per hour", availability: "hours_listed", activity_type: "karaoke" },
+      { id: ids[2]!, price_min_cents: null, price_max_cents: null, source_text: "Dinner, 10% service charge", availability: "hours_listed", activity_type: "dinner" },
+    ],
+    members: [
+      { user_id: users[0]!, limits: null },
+      { user_id: users[1]!, limits: limits({ halal_required: true, budget_limit_cents: 5000, budget_comfort_cents: 3500 }) },
+      { user_id: users[2]!, limits: limits({ budget_limit_cents: 6000, budget_comfort_cents: 4000 }) },
+      { user_id: users[3]!, limits: limits({ budget_limit_cents: 7000, budget_comfort_cents: 4000 }) },
+    ],
+    reactions: [{ suggestion_id: ids[0]!, user_id: users[3]!, reaction: "up" }, { suggestion_id: ids[0]!, user_id: users[2]!, reaction: "up" }],
+    windowEndIso: null,
+  });
+  const shape = (r: ReturnType<typeof run>, ids: string[]) => ({
+    view: r.public.release_view,
+    top: r.public.top === null ? null : ids.indexOf(r.public.top),
+    order: r.public.order.map((id) => ids.indexOf(id)),
+    chosen: r.decision.chosen === null ? null : ids.indexOf(r.decision.chosen),
+    shortlist: r.decision.shortlist.map((id) => ids.indexOf(id)),
+  });
+
+  it("gives the same answer whichever way the ids sort, and returns the real ids", () => {
+    const users = ["u-a", "u-b", "u-c", "u-d"];
+    const orders = [["a", "b", "c"], ["c", "b", "a"], ["b", "c", "a"], ["zz-1", "aa-2", "mm-3"]];
+    const shapes = orders.map((ids) => {
+      const r = run(ids, users);
+      for (const id of [...r.public.order, ...r.decision.shortlist, ...r.decision.trace.options.map((o) => o.optionId)]) expect(ids).toContain(id);
+      return shape(r, ids);
+    });
+    for (const s of shapes) expect(s).toEqual(shapes[0]);
+    // And the same for any order of member ids.
+    expect(shape(run(orders[0]!, ["z", "y", "x", "w"]), orders[0]!)).toEqual(shapes[0]);
   });
 });

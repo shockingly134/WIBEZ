@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_AI_CONFIG, DEVICE_CHAR_BUDGET_MAX, DEVICE_CHAR_BUDGET_MIN, parseAiConfig } from "./ai-config";
 import { appCheckDebugToken, appCheckDebugEnabled, devOnlyFlag } from "./dev-flags";
 import { deviceModelStatus, normalizeAvailability } from "./device-model";
@@ -16,8 +16,8 @@ describe("Remote Config parsing", () => {
   });
 
   it("reads real values", () => {
-    expect(parseAiConfig({ aiEnabled: "false", cloudEnabled: "FALSE", cloudModel: "gemini-3.8-flash", reviewModel: "gemini-4-hydrogen", deviceCharBudget: "9000" }))
-      .toEqual({ aiEnabled: false, cloudEnabled: false, cloudModel: "gemini-3.8-flash", reviewModel: "gemini-4-hydrogen", deviceCharBudget: 9000 });
+    expect(parseAiConfig({ aiEnabled: "false", cloudEnabled: "FALSE", cloudModel: "gemini-3.8-flash", reviewModel: "gemini-4-hydrogen", deviceCharBudget: "9000", draftExamples: "1" }))
+      .toEqual({ aiEnabled: false, cloudEnabled: false, cloudModel: "gemini-3.8-flash", reviewModel: "gemini-4-hydrogen", deviceCharBudget: 9000, draftExamples: 1 });
   });
 
   it("ignores typos and clamps the budget", () => {
@@ -27,6 +27,13 @@ describe("Remote Config parsing", () => {
     expect(c.deviceCharBudget).toBe(DEVICE_CHAR_BUDGET_MAX);
     expect(parseAiConfig({ deviceCharBudget: "5" }).deviceCharBudget).toBe(DEVICE_CHAR_BUDGET_MIN);
     expect(parseAiConfig({ deviceCharBudget: "" }).deviceCharBudget).toBe(DEFAULT_AI_CONFIG.deviceCharBudget);
+  });
+
+  it("clamps the Singlish example count to 0-3", () => {
+    expect(parseAiConfig({ draftExamples: "0" }).draftExamples).toBe(0);
+    expect(parseAiConfig({ draftExamples: "9" }).draftExamples).toBe(3);
+    expect(parseAiConfig({ draftExamples: "-2" }).draftExamples).toBe(0);
+    expect(parseAiConfig({ draftExamples: "lots" }).draftExamples).toBe(DEFAULT_AI_CONFIG.draftExamples);
   });
 });
 
@@ -43,9 +50,12 @@ describe("dev-only flags (CLAUDE.md rule 11)", () => {
   });
 
   it("needs a dev build AND the exact flag", () => {
+    // `undefined` falls back to the real env var; blank it so a developer's own .env cannot flip this test.
+    vi.stubEnv("EXPO_PUBLIC_APPCHECK_DEBUG", "");
     expect(appCheckDebugEnabled(true, "true")).toBe(true);
     expect(appCheckDebugEnabled(true, "1")).toBe(false);
     expect(appCheckDebugEnabled(true, undefined)).toBe(false);
+    vi.unstubAllEnvs();
   });
 });
 
@@ -101,5 +111,13 @@ describe("the ledger", () => {
     const broken = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } };
     expect(() => appendLedger(e, broken)).not.toThrow();
     expect(readLedger(broken)).toEqual([]);
+  });
+});
+
+describe("dev-only eval screen (CLAUDE.md rule 11)", () => {
+  it("cannot ship: off in a production build even with the flag", () => {
+    expect(devOnlyFlag(false, "true")).toBe(false);
+    expect(devOnlyFlag(true, undefined)).toBe(false);
+    expect(devOnlyFlag(true, "true")).toBe(true);
   });
 });
