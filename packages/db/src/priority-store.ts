@@ -1,4 +1,4 @@
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 import { priorityScore, type PriorityInput, type PriorityResult } from "@wibez/core";
 
 /**
@@ -12,14 +12,16 @@ import { priorityScore, type PriorityInput, type PriorityResult } from "@wibez/c
  * Takes the `sql` instance as an argument so the caller owns the connection.
  */
 
-export async function bookableActivityTypes(sql: Sql): Promise<string[]> {
+export type DatabaseSql = Sql | TransactionSql;
+
+export async function bookableActivityTypes(sql: DatabaseSql): Promise<string[]> {
   const rows = await sql`
     SELECT DISTINCT activity_type FROM venues WHERE bookable = TRUE ORDER BY 1`;
   return rows.map((r) => r.activity_type as string);
 }
 
 export async function priorityInputFor(
-  sql: Sql,
+  sql: DatabaseSql,
   requestId: string,
   now = new Date(),
   bookable?: string[],
@@ -69,7 +71,7 @@ export async function priorityInputFor(
  * through `transition_request()`.
  */
 export async function recomputePriority(
-  sql: Sql,
+  sql: DatabaseSql,
   requestId: string,
   now = new Date(),
   bookable?: string[],

@@ -290,6 +290,29 @@ describe("limits", () => {
 });
 
 describe("review, share, react, refine and choose", () => {
+  it("serializes competing choices so the saved selection, plan and vote agree", async () => {
+    // Either racing option can win. Isolate its resulting plan from the
+    // shared group's separate idempotency assertions below.
+    const raceGroup = await groupOf(creator, friend); extraGroups.push(raceGroup);
+    const set = await readySet(creator, raceGroup);
+    const alternatives = set.suggestions.slice(0, 2);
+    const responses = await Promise.all(alternatives.map((suggestion: { id: string }, index: number) =>
+      post(creator, `/suggestion-sets/${set.id}/choose`, {
+        suggestion_id: suggestion.id, windows: [windows[index]], headcount: 4, needs_booking: false,
+      })));
+    expect(responses.map(r => r.status).sort()).toEqual([201, 409]);
+    const winnerIndex = responses.findIndex(r => r.status === 201);
+    const winner = alternatives[winnerIndex];
+    const state = (await get(creator, `/suggestion-sets/${set.id}`)).body.data;
+    const [plan] = await sql`SELECT * FROM activity_requests WHERE id = ${state.request_id}`;
+    expect(state.chosen_suggestion_id).toBe(winner.id);
+    expect(plan!.venue_preference).toBe(winner.venue_name);
+    expect(plan!.preferred_windows).toEqual([windows[winnerIndex]]);
+    const [votes] = await sql`SELECT count(*)::int AS n FROM request_votes WHERE request_id = ${state.request_id} AND user_id = ${creator}`;
+    expect(votes!.n).toBe(1);
+    expect((await del(creator, `/suggestion-sets/${set.id}/suggestions/${winner.id}`)).body.error.code).toBe("suggestion_already_chosen");
+  });
+
   let set: { id: string; suggestions: { id: string }[] };
   beforeAll(async () => { enable(); set = await readySet(); });
 

@@ -254,12 +254,17 @@ export async function removeSuggestion(actor: Actor, setId: string, suggestionId
   const set = await visibleSet(actor, setId);
   requireCreator(set, actor);
   await requireGroupWritable(set.group_id as string, actor);
-  if (set.generating_version) throw conflict("suggestions_not_ready", "Wait for this version to finish before removing options.");
-  if (set.shared_at) throw conflict("suggestions_already_shared", "Options can only be removed before you share them.");
   if (!z.string().uuid().safeParse(suggestionId).success) throw notFound("suggestion_not_found", "No such option.");
-  const [row] = await sql`UPDATE suggestions SET removed_at = coalesce(removed_at, now())
-    WHERE id = ${suggestionId}::uuid AND set_id = ${setId}::uuid AND version = ${set.current_version} RETURNING id`;
-  if (!row) throw notFound("suggestion_not_found", "No such option.");
+  await sql.begin(async tx => {
+    const [cur] = await tx`SELECT * FROM suggestion_sets WHERE id = ${setId}::uuid FOR UPDATE`;
+    if (!cur) throw NOT_FOUND();
+    if (cur.status === "chosen") throw conflict("suggestion_already_chosen", "An option has already been turned into a plan.");
+    if (cur.generating_version) throw conflict("suggestions_not_ready", "Wait for this version to finish before removing options.");
+    if (cur.shared_at) throw conflict("suggestions_already_shared", "Options can only be removed before you share them.");
+    const [row] = await tx`UPDATE suggestions SET removed_at = coalesce(removed_at, now())
+      WHERE id = ${suggestionId}::uuid AND set_id = ${setId}::uuid AND version = ${cur.current_version} RETURNING id`;
+    if (!row) throw notFound("suggestion_not_found", "No such option.");
+  });
   return getSuggestionSet(actor, setId);
 }
 
@@ -328,36 +333,47 @@ export async function reactToSuggestion(actor: Actor, suggestionId: string, body
 export async function chooseSuggestion(actor: Actor, setId: string, body: unknown) {
   assertFeatureEnabled();
   const b = parse(ChooseSuggestionSchema, body);
-  const set = await visibleSet(actor, setId);
-  requireCreator(set, actor);
-  await requireGroupWritable(set.group_id as string, actor);
-  if (set.status === "chosen") {
-    if (set.chosen_suggestion_id === b.suggestion_id && set.request_id) {
-      const [plan] = await sql`SELECT * FROM activity_requests WHERE id = ${set.request_id}`;
-      return { set: await getSuggestionSet(actor, setId), request: plan! };
+  const initial = await visibleSet(actor, setId);
+  requireCreator(initial, actor);
+  const request = await sql.begin(async tx => {
+    // Follow the same identity -> membership -> group -> set lock order as
+    // model completion. No plan/vote may survive a failed choice transaction.
+    const [live] = await tx`SELECT id FROM users WHERE id = ${actor.id} AND deleted_at IS NULL FOR SHARE`;
+    const [member] = await tx`SELECT user_id FROM group_members WHERE group_id = ${initial.group_id} AND user_id = ${actor.id} AND left_at IS NULL FOR SHARE`;
+    if (!live || !member) throw NOT_FOUND();
+    const [group] = await tx`SELECT archived_at FROM groups WHERE id = ${initial.group_id} FOR SHARE`;
+    if (group?.archived_at) throw forbidden("group_archived", "This group is archived and read-only");
+    const [set] = await tx`SELECT * FROM suggestion_sets WHERE id = ${setId}::uuid FOR UPDATE`;
+    if (!set) throw NOT_FOUND();
+    if (set.status === "chosen") {
+      if (set.chosen_suggestion_id === b.suggestion_id && set.request_id) {
+        const [plan] = await tx`SELECT * FROM activity_requests WHERE id = ${set.request_id}`;
+        return plan!;
+      }
+      throw conflict("suggestion_already_chosen", "An option has already been turned into a plan.");
     }
-    throw conflict("suggestion_already_chosen", "An option has already been turned into a plan.");
-  }
-  if (!["ready", "shared"].includes(set.status as string) || set.generating_version)
-    throw conflict("suggestions_not_ready", "These options aren't ready yet.");
-  const [s] = await sql`SELECT * FROM suggestions WHERE id = ${b.suggestion_id}::uuid AND set_id = ${setId}::uuid
-    AND version = ${set.current_version} AND removed_at IS NULL`;
-  if (!s) throw notFound("suggestion_not_found", "No such option.");
-  const [audit] = await sql`INSERT INTO host_actions (group_id, tool, input, host_state)
-    VALUES (${set.group_id}, 'plan_from_suggestion', ${JSON.stringify({ actor_id: actor.id, set_id: setId, suggestion_id: s.id })}, 'approved') RETURNING id`;
-  const { request } = await createPlanForGroup(actor, set.group_id as string, {
-    activity_type: s.activity_type, title: s.title,
-    description: `Suggested by W, the AI assistant. Source: ${s.source_url}`,
-    preferred_windows: b.windows, headcount_requested: b.headcount,
-    ...(set.budget_cap_cents !== null ? { budget_per_head_cents: set.budget_cap_cents } : {}),
-    venue_preference: s.venue_name, needs_booking: b.needs_booking,
-    client_intent_id: seededUuid(`suggestion-choice:${setId}`),
-  }, "host");
-  await castPlanVote(actor, request.id as string, { vote: "in", window_prefs: b.windows.map((_, i) => i), plan_version: request.version });
-  await sql`UPDATE suggestion_sets SET status = 'chosen', request_id = ${request.id as string}, chosen_suggestion_id = ${s.id}, updated_at = now() WHERE id = ${setId}::uuid`;
-  await sql`UPDATE host_actions SET request_id = ${request.id as string}, output = ${JSON.stringify({ request_id: request.id as string })}, host_state = 'completed', dispatched_at = now() WHERE id = ${audit!.id}`;
-  const [plan] = await sql`SELECT * FROM activity_requests WHERE id = ${request.id as string}`;
-  return { set: await getSuggestionSet(actor, setId), request: plan! };
+    if (!["ready", "shared"].includes(set.status as string) || set.generating_version)
+      throw conflict("suggestions_not_ready", "These options aren't ready yet.");
+    const [s] = await tx`SELECT * FROM suggestions WHERE id = ${b.suggestion_id}::uuid AND set_id = ${setId}::uuid
+      AND version = ${set.current_version} AND removed_at IS NULL`;
+    if (!s) throw notFound("suggestion_not_found", "No such option.");
+    const [audit] = await tx`INSERT INTO host_actions (group_id, tool, input, host_state)
+      VALUES (${set.group_id}, 'plan_from_suggestion', ${JSON.stringify({ actor_id: actor.id, set_id: setId, suggestion_id: s.id })}, 'approved') RETURNING id`;
+    const { request: plan } = await createPlanForGroup(actor, set.group_id as string, {
+      activity_type: s.activity_type, title: s.title,
+      description: `Suggested by W, the AI assistant. Source: ${s.source_url}`,
+      preferred_windows: b.windows, headcount_requested: b.headcount,
+      ...(set.budget_cap_cents !== null ? { budget_per_head_cents: set.budget_cap_cents } : {}),
+      venue_preference: s.venue_name, needs_booking: b.needs_booking,
+      client_intent_id: seededUuid(`suggestion-choice:${setId}`),
+    }, "host", tx);
+    await castPlanVote(actor, plan.id as string, { vote: "in", window_prefs: b.windows.map((_, i) => i), plan_version: plan.version }, tx);
+    await tx`UPDATE suggestion_sets SET status = 'chosen', request_id = ${plan.id as string}, chosen_suggestion_id = ${s.id}, updated_at = now() WHERE id = ${setId}::uuid`;
+    await tx`UPDATE host_actions SET request_id = ${plan.id as string}, output = ${JSON.stringify({ request_id: plan.id as string })}, host_state = 'completed', dispatched_at = now() WHERE id = ${audit!.id}`;
+    const [saved] = await tx`SELECT * FROM activity_requests WHERE id = ${plan.id as string}`;
+    return saved!;
+  });
+  return { set: await getSuggestionSet(actor, setId), request };
 }
 
 // ── the worker ───────────────────────────────────────────────────────────────
