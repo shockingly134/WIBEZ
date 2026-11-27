@@ -59,4 +59,7 @@ jobs:
         # transition table fails here even if no test covers that exact move.
         run: pnpm db:seed --users=10
 
+      - name: Verify migrated database invariants
+        run: pnpm db:verify
+
       - run: pnpm build
