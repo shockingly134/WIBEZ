@@ -34,6 +34,32 @@ describe("Firebase venue generation", () => {
     expect(secondGenerate).not.toHaveBeenCalled();
     expect(api.claimFirebaseGeneration).toHaveBeenCalledTimes(1);
   });
+  it("does not run a late claim after the identity changes", async () => {
+    let claim!: (value: typeof input) => void;
+    const api = { claimFirebaseGeneration: vi.fn(() => new Promise<typeof input>(resolve => { claim = resolve; })), submitFirebaseGeneration: vi.fn() };
+    const generate = vi.fn();
+    const completion = completeVenueSuggestions(api, set, generate);
+    clearPendingVenueGenerations();
+    claim(input);
+    await expect(completion).rejects.toMatchObject({ code: "suggestion_session_changed" });
+    expect(generate).not.toHaveBeenCalled();
+    expect(api.submitFirebaseGeneration).not.toHaveBeenCalled();
+  });
+  it("discards an in-flight model answer without submitting or caching it for the next identity", async () => {
+    let finish!: (value: string) => void;
+    const api = { claimFirebaseGeneration: vi.fn().mockResolvedValue(input), submitFirebaseGeneration: vi.fn().mockResolvedValue(set) };
+    const generate = vi.fn(() => new Promise<string>(resolve => { finish = resolve; }));
+    const completion = completeVenueSuggestions(api, set, generate);
+    await vi.waitFor(() => expect(generate).toHaveBeenCalledOnce());
+    clearPendingVenueGenerations();
+    finish("previous member's answer");
+    await expect(completion).rejects.toMatchObject({ code: "suggestion_session_changed" });
+    expect(api.submitFirebaseGeneration).not.toHaveBeenCalled();
+    api.claimFirebaseGeneration.mockResolvedValueOnce(null);
+    await completeVenueSuggestions(api, set, vi.fn());
+    expect(api.claimFirebaseGeneration).toHaveBeenCalledTimes(2);
+    expect(api.submitFirebaseGeneration).not.toHaveBeenCalled();
+  });
 });
 
 it("bounds initialization plus inference, ignoring late successful output", async () => {

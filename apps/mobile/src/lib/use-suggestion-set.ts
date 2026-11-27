@@ -26,39 +26,43 @@ export function useSuggestionPolling(setId: string | undefined) {
   const [restarts, setRestarts] = useState(0);
   const latest = useRef<SuggestionSet | null>(null);
   const run = useRef({ startedAt: Date.now(), polls: 0, errors: 0 });
+  const sessionGeneration = useRef(0);
 
-  useEffect(() => onSessionChange(() => { clearPendingVenueGenerations(); latest.current = null; setSet(null); setGone(false); setError(null); }), []);
+  useEffect(() => onSessionChange(() => { sessionGeneration.current += 1; clearPendingVenueGenerations(); latest.current = null; setSet(null); setGone(false); setError(null); }), []);
 
   useEffect(() => {
     if (!active || !setId) return;
     let stopped = false;
+    const generation = sessionGeneration.current;
+    const isCurrent = () => !stopped && generation === sessionGeneration.current;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
       let notFound = false;
       try {
         let next = await api.suggestions.getSuggestionSet(setId);
-        if (stopped) return;
+        if (!isCurrent()) return;
         latest.current = next;
         setSet(next);
         if (next.generating_version) {
           next = await completeVenueSuggestions(api.suggestions, next, input => {
-            if (!stopped) setStage("generating");
+            if (isCurrent()) setStage("generating");
             return withVenueDeadline(async () => {
               const firebase = await import("../ai/firebase-ai");
               const config = await firebase.initHybrid();
+              if (!isCurrent()) throw new Error("The suggestion screen or signed-in account changed.");
               if (!config.aiEnabled || !config.cloudEnabled || !firebase.hybridSupported) throw new Error("Cloud Gemini cannot run here.");
               const output = await firebase.generate({ mode: MODE.ONLY_IN_CLOUD, system: input.system, prompt: input.prompt, schema: VENUE_SUGGESTIONS_SCHEMA, cloudModel: input.model });
               return output.text;
             });
           });
-          if (stopped) return;
+          if (!isCurrent()) return;
         }
         run.current.errors = 0;
         latest.current = next;
         setSet(next);
         setError(null);
       } catch (e) {
-        if (stopped) return;
+        if (!isCurrent()) return;
         run.current.errors += 1;
         notFound = errorCode(e) === "suggestion_set_not_found";
         if (notFound) setGone(true);
@@ -70,7 +74,7 @@ export function useSuggestionPolling(setId: string | undefined) {
         polls: run.current.polls, consecutiveErrors: run.current.errors,
       });
       setStop(notFound ? "errors" : decision.stop);
-      if (!stopped && !notFound && decision.poll) timer = setTimeout(() => void tick(), decision.delayMs);
+      if (isCurrent() && !notFound && decision.poll) timer = setTimeout(() => void tick(), decision.delayMs);
     };
     void tick();
     return () => { stopped = true; if (timer) clearTimeout(timer); };
