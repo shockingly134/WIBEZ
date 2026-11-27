@@ -1,12 +1,12 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { setCookie, deleteCookie, getCookie } from "hono/cookie";
+import { setCookie, deleteCookie } from "hono/cookie";
 import { callerIp } from "../services/client-ip";
 import { CODE_SENT_MESSAGE, CODE_TTL_MINUTES, LOCAL_ADMIN_UID, PasswordSchema, RegisterUserSchema,
   looksLikeCode, looksLikeEmail, normaliseEmail } from "@wibez/core";
 import { sql } from "../db";
 import { HttpError, badRequest, conflict, notFound, ok, unauthorized } from "../http";
-import { requireAuth } from "../middleware/auth";
+import { requireAuth, sessionToken } from "../middleware/auth";
 import { devAuthAllowed, isProduction } from "../env";
 import { mailer, signInMail } from "../services/mailer";
 import { verifiedFirebaseEmail } from "../services/firebase-email";
@@ -94,8 +94,8 @@ authRoutes.post("/login", async c => {
 });
 
 authRoutes.post("/logout", async (c) => {
-  const token = getCookie(c, SESSION_COOKIE)
-    ?? c.req.header("authorization")?.replace(/^Session /i, "");
+  // Revoke the same explicit session that authenticated requests would use.
+  const token = sessionToken(c);
   if (token) await revokeSession(token);
   deleteCookie(c, SESSION_COOKIE, { path: "/" });
   return ok(c, { signed_out: true });

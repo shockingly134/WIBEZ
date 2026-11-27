@@ -58,8 +58,8 @@ function resendMailer(apiKey: string, from: string): Mailer {
         body: JSON.stringify({ from, to: [mail.to], subject: mail.subject, text: mail.text }),
       });
       if (!res.ok) {
-        // The body can quote the recipient back, so it is logged, not returned.
-        console.error(`[mail] resend rejected the send: ${res.status} ${await res.text()}`);
+        // Provider bodies can echo recipient addresses or message contents.
+        console.error(`[mail] resend rejected the send: ${res.status}`);
         throw new Error("Could not send the email");
       }
     },
