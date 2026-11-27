@@ -1,6 +1,6 @@
 import { isDeviceOnly, type HybridTask } from "@wibez/core";
 import type { AiConfig } from "./ai-config";
-import { appendLedger, ledgerEntry, type InferenceSourceValue, type LedgerEntry } from "./ledger";
+import { appendLedger, ledgerEntry, type InferenceSourceValue, type LedgerEntry, type LedgerSourceValue } from "./ledger";
 import { MODE, guardCall, routeTask, type DeviceModel, type Mode, type Route } from "./router";
 
 /**
@@ -53,8 +53,9 @@ export async function runTask<T>(spec: TaskSpec<T>, deps: RunDeps): Promise<RunR
   const now = deps.now ?? (() => new Date());
   const record = deps.record ?? ((e) => appendLedger(e));
   const route = routeTask({ task: spec.task, online: deps.online, device: deps.device, promptChars: spec.prompt.length, config: deps.config });
-  const log = (source: InferenceSourceValue | null, r: Route = route) =>
-    record(ledgerEntry({ at: now(), task: spec.task, route: r, source, fieldsSent: spec.fieldsSent, promptChars: spec.prompt.length }));
+  let attempts = 0;
+  const log = (source: LedgerSourceValue, r: Route = route, cloudAttempted = false) =>
+    record(ledgerEntry({ at: now(), task: spec.task, route: r, source, cloudAttempted, fieldsSent: spec.fieldsSent, promptChars: spec.system.length + spec.prompt.length }));
 
   if (route.kind !== "model") {
     log(null);
@@ -66,7 +67,18 @@ export async function runTask<T>(spec: TaskSpec<T>, deps: RunDeps): Promise<RunR
     const decision = guardCall({ task: spec.task, mode: requested, device: deps.device });
     if (decision.action === "stop") throw new NotReadyError(decision.reason);
     if (decision.corrected) deps.onCorrection?.({ task: spec.task, requested, used: decision.mode });
-    const out = await deps.generate({ mode: decision.mode, system: spec.system, prompt: spec.prompt, schema: spec.schema, ...(spec.cloudModel ? { cloudModel: spec.cloudModel } : {}) });
+    const attemptedRoute: Route = { kind: "model", mode: decision.mode, reason: route.reason };
+    attempts += 1;
+    let out: Awaited<ReturnType<Generate>>;
+    try {
+      out = await deps.generate({ mode: decision.mode, system: spec.system, prompt: spec.prompt, schema: spec.schema, ...(spec.cloudModel ? { cloudModel: spec.cloudModel } : {}) });
+    } catch (error) {
+      // The SDK cannot tell us whether a failed cloud-capable call sent its input.
+      log("unknown", attemptedRoute, decision.mode !== MODE.ONLY_ON_DEVICE);
+      throw error;
+    }
+    // Exposure happened independently of whether we accept the model's answer.
+    log(out.source, attemptedRoute);
     // After the call: tripwire. A device-only answer that reports in_cloud is discarded, not used.
     if (isDeviceOnly(spec.task) && out.source !== "on_device") throw new BoundaryError();
     let json: unknown;
@@ -77,26 +89,25 @@ export async function runTask<T>(spec: TaskSpec<T>, deps: RunDeps): Promise<RunR
 
   try {
     const first = await attempt(route.mode);
-    if (first.ok) { log(first.source); return { status: "ok", value: first.value, source: first.source, route }; }
+    if (first.ok) return { status: "ok", value: first.value, source: first.source, route };
 
     const retryMode = isDeviceOnly(spec.task) ? MODE.ONLY_ON_DEVICE : route.mode;
     const second = await attempt(retryMode);
-    if (second.ok) { log(second.source); return { status: "ok", value: second.value, source: second.source, route }; }
+    if (second.ok) return { status: "ok", value: second.value, source: second.source, route };
 
     if (!isDeviceOnly(spec.task) && deps.online && deps.config.cloudEnabled && route.mode !== MODE.ONLY_IN_CLOUD) {
       const cloudRoute: Route = { kind: "model", mode: MODE.ONLY_IN_CLOUD, reason: "The device answer did not fit the format" };
       const third = await attempt(MODE.ONLY_IN_CLOUD);
-      if (third.ok) { log(third.source, cloudRoute); return { status: "ok", value: third.value, source: third.source, route: cloudRoute }; }
+      if (third.ok) return { status: "ok", value: third.value, source: third.source, route: cloudRoute };
     }
     const manual: Route = { kind: "manual", reason: "W could not give a usable answer; fill it in yourself" };
-    log(null, manual);
     return { status: "fallback", route: manual, error: "unusable_answer" };
   } catch (e) {
     const reason = e instanceof BoundaryError ? "Blocked: private data must stay on this device"
       : e instanceof NotReadyError ? e.message
       : "W is unavailable right now; fill it in yourself";
     const manual: Route = { kind: "manual", reason };
-    log(null, manual);
+    if (attempts === 0) log(null, manual);
     return { status: "fallback", route: manual, error: e instanceof BoundaryError ? "boundary" : e instanceof NotReadyError ? "not_ready" : "model_error" };
   }
 }
