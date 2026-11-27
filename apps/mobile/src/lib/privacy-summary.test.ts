@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ledgerTotals, type LedgerEntry } from "@/ai/ledger";
-import { PRIVACY_SECTIONS, activityLine, entryLine } from "./privacy-summary";
+import { PRIVACY_BRANCHES, PRIVACY_NEVER, PRIVACY_PHONE, activityLine, activityShares, entryLine } from "./privacy-summary";
 
 const row = (over: Partial<LedgerEntry>): LedgerEntry => ({
   at: "2026-11-27T02:00:00.000Z", task: "draft_from_chat", route: "model", mode: "only_on_device",
@@ -55,25 +55,53 @@ describe("the summary line", () => {
   });
 });
 
-describe("what stays, what's shared, what's saved", () => {
-  const all = PRIVACY_SECTIONS.flatMap((s) => s.items).join(" ");
+describe("the flow diagram: what stays, what's shared, what's saved", () => {
+  const branch = (key: string) => PRIVACY_BRANCHES.find((b) => b.key === key)!;
+  const everything = [PRIVACY_PHONE.items, ...PRIVACY_BRANCHES.map((b) => b.items), PRIVACY_NEVER].flat().join(" ");
 
-  it("has the four groups, in order from most to least private", () => {
-    expect(PRIVACY_SECTIONS.map((s) => s.key)).toEqual(["device", "confirmed", "choice", "saved"]);
+  it("starts on the phone and branches three ways, in order from most to least controlled", () => {
+    expect(PRIVACY_BRANCHES.map((b) => b.key)).toEqual(["confirmed", "choice", "stored"]);
+    expect(PRIVACY_BRANCHES.map((b) => b.when)).toEqual(["After the organiser confirms", "Only when you choose", "Saved so the app works"]);
   });
 
-  it("is honest about the cloud paths that do exist", () => {
+  it("never lists on the phone anything the server keeps", () => {
+    expect(PRIVACY_PHONE.items.join(" ")).not.toMatch(/budget|receipt|calendar|saved limits/i);
+  });
+
+  it("is honest about every path to a cloud model that exists", () => {
+    expect(branch("confirmed").to).toMatch(/Gemini/);
+    expect(branch("confirmed").items.join(" ")).toMatch(/confirmed/);
     // W Assistant runs on WIBEZ's server with Nebius and reads only chats you pick.
-    expect(all).toMatch(/W Assistant/);
-    expect(all).toMatch(/chats you pick/);
-    // Receipts are read on WIBEZ's server; Document AI only with consent.
-    expect(all).toMatch(/Document AI only if you allow it/);
-    // Saved limits live on WIBEZ's server for ranking; they never go to a cloud model.
-    expect(all).toMatch(/saved limits/i);
+    expect(branch("choice").items.join(" ")).toMatch(/W Assistant.*chats you pick.*Nebius/);
+    // Receipts: Document AI only with consent.
+    expect(branch("choice").items.join(" ")).toMatch(/Document AI only if you allow it/);
+    // Messages live on WIBEZ's server, and reach cloud AI only through the W Assistant.
+    expect(branch("stored").items.join(" ")).toMatch(/messages.*only through W Assistant/i);
   });
 
-  it("never promises something stays on the phone that the server keeps", () => {
-    const device = PRIVACY_SECTIONS.find((s) => s.key === "device")!.items.join(" ");
-    expect(device).not.toMatch(/budget|receipt|calendar/i);
+  it("names what is never sent, including the activity list itself", () => {
+    expect(PRIVACY_NEVER.join(" ")).toMatch(/saved limits/i);
+    expect(PRIVACY_NEVER.join(" ")).toMatch(/stays in this browser/);
+    expect(everything).not.toMatch(/never leaves WIBEZ/i);
+  });
+});
+
+describe("the activity bar", () => {
+  it("splits this browser's actions into shares that always add up to 100", () => {
+    const totals = ledgerTotals([
+      row({}), row({}), row({ source: "in_cloud", fieldsSent: ["option titles"], charsSent: 10 }),
+    ]);
+    const shares = activityShares(totals);
+    expect(shares.map((s) => [s.key, s.count, s.percent])).toEqual([["device", 2, 67], ["cloud", 1, 33]]);
+    expect(shares.reduce((sum, s) => sum + s.percent, 0)).toBe(100);
+  });
+
+  it("keeps a failed cloud call visible as its own slice", () => {
+    const shares = activityShares(ledgerTotals([row({}), row({ source: "unknown", cloudAttempted: true, fieldsSent: ["plan fields"], charsSent: 5 })]));
+    expect(shares.map((s) => s.key)).toEqual(["device", "maybe"]);
+  });
+
+  it("is empty with nothing to show", () => {
+    expect(activityShares(ledgerTotals([]))).toEqual([]);
   });
 });
