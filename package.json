@@ -13,6 +13,7 @@
     "lint": "corepack pnpm@9.14.4 -r --if-present run lint",
     "typecheck": "corepack pnpm@9.14.4 -r --if-present run typecheck",
     "test": "node scripts/test.mjs",
+    "release:check": "corepack pnpm@9.14.4 --filter @wibez/api exec node --import tsx src/scripts/release-check.ts",
     "db:generate": "corepack pnpm@9.14.4 --filter @wibez/db db:generate",
     "db:migrate": "corepack pnpm@9.14.4 --filter @wibez/db db:migrate",
     "db:seed": "corepack pnpm@9.14.4 --filter @wibez/db db:seed",
