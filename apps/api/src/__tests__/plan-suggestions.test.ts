@@ -10,6 +10,7 @@ import { sql } from "../db";
 import { call, cleanupUsers, del, get, makeUser, patch, post, put } from "./helpers";
 import { processSuggestionJob, SUGGESTION_JOB } from "../services/plan-suggestions";
 import type { DurableJob } from "../services/jobs";
+import * as planWrites from "../routes/requests";
 
 let tavilyTestKey = "";
 const users: string[] = [];
@@ -290,6 +291,25 @@ describe("limits", () => {
 });
 
 describe("review, share, react, refine and choose", () => {
+  it("rolls back the plan, vote and audit if choosing fails after plan creation, and permits a retry", async () => {
+    const g = await groupOf(creator); extraGroups.push(g);
+    const set = await readySet(creator, g);
+    const body = { suggestion_id: set.suggestions[0]!.id, windows, headcount: 2, needs_booking: false };
+    // The real plan INSERT runs first. Fail only the following vote boundary;
+    // the assertions below use real Postgres to prove all prior writes rolled back.
+    const failure = vi.spyOn(planWrites, "castPlanVote").mockRejectedValueOnce(new Error("synthetic vote failure"));
+    try {
+      expect((await post(creator, `/suggestion-sets/${set.id}/choose`, body)).status).toBe(500);
+      expect(failure).toHaveBeenCalledTimes(1);
+    } finally { failure.mockRestore(); }
+    expect(await sql`SELECT id FROM activity_requests WHERE group_id=${g}`).toHaveLength(0);
+    expect(await sql`SELECT id FROM host_actions WHERE group_id=${g} AND tool='plan_from_suggestion'`).toHaveLength(0);
+    expect((await get(creator, `/suggestion-sets/${set.id}`)).body.data).toMatchObject({ status: "ready", request_id: null, chosen_suggestion_id: null });
+    const retry = await post(creator, `/suggestion-sets/${set.id}/choose`, body);
+    expect(retry.status).toBe(201);
+    expect(await sql`SELECT id FROM activity_requests WHERE group_id=${g}`).toHaveLength(1);
+    expect(await sql`SELECT user_id FROM request_votes WHERE request_id=${retry.body.data.request.id}`).toHaveLength(1);
+  });
   it("serializes competing choices so the saved selection, plan and vote agree", async () => {
     // Either racing option can win. Isolate its resulting plan from the
     // shared group's separate idempotency assertions below.
