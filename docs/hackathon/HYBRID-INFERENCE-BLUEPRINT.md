@@ -184,7 +184,7 @@ These do not split data; they make the split trustworthy and measurable.
 | **Remote Config switches** | `ai_enabled`, `ai_cloud_enabled`, `ai_cloud_model`, `ai_review_model`, `ai_device_char_budget` (clamped 2,000–24,000), `ai_draft_examples` (0–3); parsed and clamped so a typo cannot turn privacy off | `apps/mobile/src/ai/ai-config.ts` | Flip a switch in the console without a redeploy | **Built** |
 | **Privacy ledger** | Every AI action: task, route, requested mode, real `inferenceSource`, field **names** sent, characters sent; newest 500 rows, this browser only, never synced | You > What left your device (`ledger.ts`) | Device rows read "On this device · nothing sent" | **Built** |
 | **Fallback states** | Set up private AI (with download progress), still downloading, no on-device model, prompt too long, needs a connection, cloud off, all AI off | Router + each feature | Built-in browser with no Nano shows the manual path | **Built** |
-| **Privacy summary screen** | The plain-language summary in [section 4](#4-user-pov-privacy-summary-minimal--clear) | You > Privacy | — | **To build** |
+| **Privacy summary screen** | The plain-language summary in [section 4](#4-user-pov-privacy-summary-minimal--clear), above the ledger | You > What left your device (`apps/mobile/src/lib/privacy-summary.ts`) | Every claim pinned by `privacy-summary.test.ts` | **Built** |
 
 ---
 
@@ -203,13 +203,16 @@ The router (`apps/mobile/src/ai/router.ts`) assigns one of the four Firebase AI 
 
 ## 4. User POV Privacy Summary *(Minimal & Clear)*
 
-**Built today:** You > What left your device lists every AI action with one quiet line, for example `On this device · nothing sent` or `Cloud · sent plan fields, search results (2140 characters)`.
+**Built.** You > What left your device opens with four groups, most private first. Each line was checked against the code before it was written:
 
-**To build:** a plain-language summary at the top of You > Privacy, in these words:
+- **Read by AI on this phone only:** group chats (Draft from chat); your private notes about yourself, allergies and food (Would this work for me?); the words you type into Fill limits from my words, which are never saved or sent.
+- **Shared with cloud AI after someone confirms:** plan options (the activity, dates, headcount and group budget cap the organiser confirmed, plus public search results); Before we book (the venue's public pages, date and headcount); a share note's option titles, only when the device can't write it. Never sent: who asked, who voted, or who can't afford what.
+- **Sent to cloud AI only when you choose:** W Assistant (your message and the chats you pick, handled on WIBEZ's server by Nebius); receipts (read on WIBEZ's server, Google Document AI only if you allow it).
+- **Kept by WIBEZ, never sent to a cloud AI:** saved limits (other members never see them; the ranking engine uses them only to order options); calendar busy times, never event titles.
 
-- **Read by AI on this phone only:** your group chats, your private note, and the words you type in Fill limits.
-- **Shared with cloud AI only after someone confirms:** activity, dates, headcount, and the group's budget cap if one was set. Never who asked or who can't afford what.
-- **Saved to WIBEZ, never given to an AI model:** your saved limits (used to rank fairly), receipt photos (read by WIBEZ's server), and calendar busy times (no event titles).
+Below it, the ledger lists every AI action with one quiet line, for example `On this device · nothing sent`, `Cloud · sent plan fields, search results (2,140 characters)`, or, when a cloud call failed partway and the SDK cannot say whether its input left, `Cloud call failed · may have sent plan fields (900 characters)`. The summary line above the rows counts those as "may have gone to the cloud", never as nothing sent.
+
+The earlier draft of this section put receipts under "never given to an AI model" and left out the W Assistant. Both were wrong: receipts can use Google Document AI with consent, and the W Assistant sends the chats you pick to Nebius.
 
 ---
 
