@@ -1,5 +1,7 @@
 FROM node:22-bookworm-slim AS dependencies
 WORKDIR /app
+# Build and non-root runtime must resolve the same preinstalled package manager.
+ENV COREPACK_HOME=/opt/corepack
 RUN corepack enable && corepack prepare pnpm@9.14.4 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json apps/api/package.json
