@@ -1,6 +1,7 @@
 # 28 November release runbook
 
-Status checked on 27 November 2026. This is a preparation/acceptance runbook,
+Status refreshed on 28 November 2026. See the [backend follow-up](BACKEND-RELEASE-HANDOFF-2026-11-28.md)
+for current-main/container checks and Chetan's remaining tasks. This is a preparation/acceptance runbook,
 not evidence of deployment. Nothing in this audit changed Firebase remotely,
 deployed a service, pushed a branch or called live Tavily/Gemini. See the
 [audit](RELEASE-READINESS-2026-11-27.md) for precise findings and validation.
@@ -11,15 +12,12 @@ Target **`wibezhackathon`**. `.firebaserc` now points there; always include the
 project explicitly in an owner-approved Firebase command. This alias selects
 a deployment destination, not credentials or runtime authentication.
 
-**Do not deploy yet:** `packages/core/src/firebase-config.ts` still contains
-the complete older `wibez-515310` Auth web configuration. The unused
-`apps/mobile/src/lib/firebase.ts` has a different hackathon configuration, but
-it is not the default app used by Auth/Remote Config. Obtain/verify the actual
-registered target web app configuration before changing the shared config as
-a complete unit. Never change a project label on another project's API key,
-app ID or Admin credentials. The audit did not authenticate to Firebase or
-verify its remote settings. An attempted CLI version check could not complete
-in the restricted environment; it was stopped without logging in.
+`packages/core/src/firebase-config.ts` now contains the complete public
+`wibezhackathon` web configuration, updated in merged hybrid work. The local
+Admin project and service-account email still identify a different project.
+Do not deploy with that mismatch. Obtain the actual target Admin configuration;
+never change a project label on another project's key or service account. No
+remote credentials/settings or live Auth were verified by the follow-up.
 
 API Bearer verification reads the Admin project's configured identity; email
 link verification reads the shared web config. Browser AI can select a named,
@@ -38,6 +36,13 @@ end to end. Logout-everywhere/password reset currently revoke only Postgres
 sessions, not Firebase refresh sessions. No new auth migration was added here.
 
 ## Local verification and setup
+
+Run `pnpm release:check` against the intended server environment before release.
+It makes no external calls and prints only fixed pass/fail/warning messages.
+It exits nonzero for production configuration blockers. By default it loads
+missing variables from root `.env`; use `pnpm release:check --no-local-env`
+when checking an environment with injected secrets. It never changes the file.
+This is a configuration check, not credential, migration or live acceptance.
 
 Use Node 20+ and pinned pnpm `9.14.4`; CI uses Node 20, Docker uses Node 22.
 The audit ran on Node 24.16.0, then restored and reverified dependencies using
@@ -118,15 +123,19 @@ the mobile Docker target, the corresponding build args are now declared.
 Docker forces dev auth/App Check debugging off. Never supply an App Check debug
 token or Admin secret as a build arg. `.dockerignore` now excludes nested env,
 IDE settings, local tooling, credentials, docs and artifacts before `COPY . .`.
-Docker daemon was unavailable in the audit: image build/run remains unverified.
+The original audit had no Docker daemon. The 28 November backend follow-up
+subsequently built and exercised the API image with isolated Postgres, fixed
+non-root Corepack startup, and verified health/auth/CORS/Scheduler behavior.
+This is local container evidence; hosted deployment remains unverified.
 
 ## Staging, migrations and acceptance
 
 These are future owner-authorized actions, not commands executed by this audit.
 
-1. Review the release branch and PR22/25 together. PR22 must fix fit-check
-   evidence/error behavior and render the ledger's unknown attempts; PR25 needs
-   its private warning UI. Preserve fixture labels and manual fallbacks.
+1. PR22/25/26/27 are now merged. Review the backend follow-up before release.
+   Shan still owns fit-check evidence/error behavior, privacy display, the
+   private clash warning UI and final browser acceptance. Preserve fixture
+   labels and manual fallbacks.
 2. Confirm target Firebase app/Auth configuration, authorized domains and
    App Check settings. Build from a clean context and record exact Git/image
    digests and public build inputs without secrets.

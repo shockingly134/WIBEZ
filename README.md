@@ -6,6 +6,10 @@
 
 For the **28 November Firebase hybrid-AI submission**, start with the [27 November release audit](docs/RELEASE-READINESS-2026-11-27.md) and the [release deployment runbook](docs/RELEASE-DEPLOYMENT.md). They separate what is on main, mocked validation and the live checks still to do. Older October and Nebius team plans are historical, including `TEAM-HACKATHON-PLAN-CURRENT.md`.
 
+For the latest backend/container verification and remaining owner tasks, see the
+[28 November backend handoff](docs/BACKEND-RELEASE-HANDOFF-2026-11-28.md).
+`pnpm release:check` checks production configuration offline and prints no values.
+
 WIBEZ is our entry for **#BuildHybridAI**. Every model call goes through **Firebase AI Logic**: **Gemini Nano** runs on your device through Chrome's built-in model, and **Gemini** runs in the cloud. Where a task runs depends on whose data it reads, never on which model is better.
 
 **Status:** invite-based beta, built in a pnpm monorepo. Groups, chat, plan options from W, ranking, the booking review, and wallet tools work locally. The AI planning host, multiple-plan chat cards and generated receipts are still unfinished. See [Status and known limits](#status-and-known-limits).
