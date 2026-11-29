@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  CANCELLABLE_STATUSES, CONFIRMED_STATUSES, PLAN_DEFAULT_DURATION_MS, REBOOKABLE_STATUSES, VOTABLE_STATUSES,
+  CANCELLABLE_STATUSES, CONFIRMED_STATUSES, UPCOMING_STATUSES, PLAN_DEFAULT_DURATION_MS, REBOOKABLE_STATUSES, VOTABLE_STATUSES,
   canCancel, canEditPlan, canRebook, canVote, chosenTime, isActivePlan, isStewardRole, isUpcoming, planStage, timeOptions, withDefaultEnd,
 } from "../plan-policy";
 
@@ -100,6 +100,10 @@ describe("upcoming plans (Home)", () => {
   it("are booked plans and confirmed no-booking plans that have not ended", () => {
     expect(isUpcoming(plan({ status: "booked" }), NOW)).toBe(true);
     expect(isUpcoming(plan({ status: "self_serve" }), NOW)).toBe(true);
+  });
+
+  it("only ever come from booked or no-booking plans, so a query can narrow by status first", () => {
+    expect([...UPCOMING_STATUSES].sort()).toEqual(["booked", "self_serve"]);
   });
 
   it("exclude anything still being organised, paid but not yet booked, closed or completed", () => {

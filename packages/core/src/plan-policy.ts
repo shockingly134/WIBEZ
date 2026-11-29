@@ -105,6 +105,9 @@ export function planStage(plan: PlanFacts, now: number = Date.now()): PlanStage 
   return "proposed";
 }
 
+/** The only statuses a plan can be upcoming in. Lets a query narrow first; isUpcoming decides. */
+export const UPCOMING_STATUSES = set("booked", "self_serve");
+
 /** Home's Upcoming list: booked plans and confirmed no-booking plans that have not ended. */
 export function isUpcoming(plan: PlanFacts, now: number = Date.now()): boolean {
   const stage = planStage(plan, now);
@@ -119,3 +122,8 @@ export function isActivePlan(plan: PlanFacts, now: number = Date.now()): boolean
   const stage = planStage(plan, now);
   return stage === "proposed" || stage === "review" || stage === "quote" || (stage === "confirmed" && plan.status !== "self_serve");
 }
+
+/** One row of Home's Upcoming list (GET /me/upcoming-plans). Times are ISO strings; an unknown end uses the default. */
+export type UpcomingPlan = { id: string; title: string; status: string; group_id: string; group_name: string; start: string; end: string };
+export type UpcomingPlans = { plans: UpcomingPlan[] };
+

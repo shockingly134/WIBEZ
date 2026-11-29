@@ -17,6 +17,7 @@ import { inviteAnimation } from "@/animations";
 import { useAdaptiveLayout } from "@/lib/adaptive-layout";
 import { PlanChevron, PlanPeek } from "@/components/plan-peek";
 import { NeedsYou } from "@/components/needs-you";
+import { UpcomingPlans } from "@/components/upcoming-plans";
 import { CreateSheet, focusBack, type Anchor } from "@/components/create-sheet";
 
 /** What a member sees. Nothing here exposes the queue's internals. */
@@ -246,6 +247,7 @@ export default function GroupsScreen() {
               </View>
               <Text style={styles.subtitle}>{counts.all} {counts.all === 1 ? "group" : "groups"} · {counts.plans} with plans</Text>
 
+              <UpcomingPlans refreshKey={refreshKey} />
               <NeedsYou refreshKey={refreshKey} />
 
               <View style={styles.searchBox}>

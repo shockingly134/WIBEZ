@@ -1,3 +1,4 @@
+import type { UpcomingPlans } from "./plan-policy";
 import { PlanClashQuerySchema, type PlanClashQuery, type PlanClashResult } from "./plan-clashes";
 /**
  * Typed API client — one place that knows the shape of every endpoint, so the
@@ -305,6 +306,9 @@ export function createClient(opts: ClientOptions) {
     /** Plans across the caller's groups still waiting for their answer, oldest first (max 10). */
     plansNeedingVote: () =>
       request<PlansNeedingVote>("GET", "/me/plans-needing-vote"),
+    /** Booked and confirmed no-booking plans the caller said "in" to, soonest first (max 20). Home's Upcoming list. */
+    upcomingPlans: () =>
+      request<UpcomingPlans>("GET", "/me/upcoming-plans"),
     createRequest: (groupId: string, body: CreateActivityRequest) =>
       request<ActivityRequest>("POST", `/groups/${groupId}/requests`, body),
     getRequest: (id: string) =>
