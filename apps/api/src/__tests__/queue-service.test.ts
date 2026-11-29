@@ -97,6 +97,34 @@ describe("transitionRequest", () => {
   });
 });
 
+describe("transitionRequest inside a caller's transaction", () => {
+  const rollback = new Error("roll back");
+
+  it("rolls back with the caller, so a status move and the caller's writes stand or fall together", async () => {
+    const id = await newRequest();
+    await expect(sql.begin(async (tx) => {
+      const row = await transitionRequest(id, "queued", { actorId: memberId }, tx);
+      expect(row.status).toBe("queued");
+      throw rollback;
+    })).rejects.toBe(rollback);
+    const [after] = await sql`SELECT status, queued_at FROM activity_requests WHERE id = ${id}`;
+    expect(after).toMatchObject({ status: "draft", queued_at: null });
+  });
+
+  it("commits with the caller", async () => {
+    const id = await newRequest();
+    await sql.begin((tx) => transitionRequest(id, "queued", { actorId: memberId }, tx));
+    const [after] = await sql`SELECT status FROM activity_requests WHERE id = ${id}`;
+    expect(after!.status).toBe("queued");
+  });
+
+  it("still maps queue errors inside a transaction", async () => {
+    const id = await newRequest();
+    await expect(sql.begin((tx) => transitionRequest(id, "booked", { actorId: adminId }, tx)))
+      .rejects.toMatchObject({ status: 400, code: "illegal_transition" });
+  });
+});
+
 describe("legalTransitions", () => {
   it("lists what the console may offer from a status", async () => {
     const moves = await legalTransitions("under_review");

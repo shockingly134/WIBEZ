@@ -27,8 +27,8 @@ export async function requireMember(groupId: string, actor: Actor, connection: D
   throw forbidden("not_a_member", "You are not a member of this group");
 }
 
-export async function requireGroupAdmin(groupId: string, actor: Actor) {
-  const role = await requireMember(groupId, actor);
+export async function requireGroupAdmin(groupId: string, actor: Actor, connection: DatabaseSql = sql) {
+  const role = await requireMember(groupId, actor, connection);
   if (role !== "owner" && role !== "admin") {
     throw forbidden("group_admin_required", "Only the group owner or an admin can do that");
   }
@@ -44,9 +44,9 @@ export const DEFAULT_INVITE_TTL_DAYS = 14;
 export const DEFAULT_INVITE_MAX_USES = 20;
 
 /** Archived groups preserve history and debt records, but accept no new content. */
-export async function requireGroupWritable(groupId: string, actor: Actor) {
-  const role = await requireMember(groupId, actor);
-  const [group] = await sql`SELECT archived_at FROM groups WHERE id = ${groupId}::uuid`;
+export async function requireGroupWritable(groupId: string, actor: Actor, connection: DatabaseSql = sql) {
+  const role = await requireMember(groupId, actor, connection);
+  const [group] = await connection`SELECT archived_at FROM groups WHERE id = ${groupId}::uuid`;
   if (group?.archived_at) throw forbidden("group_archived", "This group is archived and read-only");
   return role;
 }
