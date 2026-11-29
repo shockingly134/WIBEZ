@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { sql } from "../db";
-import { cleanupUsers, daysFromNow, get, makeUser, post, put } from "./helpers";
+import { cleanupUsers, daysFromNow, get, makeUser, post, put, quotePlan } from "./helpers";
 
 let owner: string, m2: string, admin: string, groupId: string;
 const created: string[] = [];
@@ -27,17 +27,19 @@ async function bookedRequest() {
     activity_type: "badminton", title: "Meter test",
     preferred_windows: [{ start: daysFromNow(7), end: daysFromNow(7.1), preference: 0 }],
     headcount_requested: 2, budget_per_head_cents: 1500,
+    venue_preference: "Meter Hall",
   });
   const id = r.body.data.id as string;
   await put(owner, `/requests/${id}/vote`, { vote: "in" });
   await put(m2, `/requests/${id}/vote`, { vote: "in" });
-  await post(owner, `/requests/${id}/submit`);
+  await post(owner, `/requests/${id}/decide`, { window_index: 0, headcount: 2 });
   await post(admin, `/admin/requests/${id}/transition`, { to: "under_review" });
-  await post(admin, `/admin/requests/${id}/quote`, {
+  await quotePlan(owner, admin, id, {
     line_items: [{ label: "Court", qty: 1, unit_cents: 4200 }],
-    chosen_window: { start: daysFromNow(7), end: daysFromNow(7.1) },
   });
   await post(owner, `/requests/${id}/accept-quote`);
+  await sql`INSERT INTO payments (user_id, request_id, kind, rail, amount_cents, status, captured_at)
+            VALUES (${owner}, ${id}, 'activity', 'paynow', 4600, 'captured', now())`;
   await post(admin, `/admin/requests/${id}/book`, { vendor: "Meter Hall" });
   return id;
 }

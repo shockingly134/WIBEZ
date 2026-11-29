@@ -8,6 +8,7 @@ type Member = {
 };
 type Detail = {
   request: Record<string, any>;
+  quote_draft?: { id: string; status: string; snapshot: { venue_name: string; activity_type: string; headcount: number; chosen_window: { start: string; end: string } }; model_output?: { warnings?: string[] }; admin_note?: string | null } | null;
   members: Member[];
   quotes: Record<string, any>[];
   open_reports: Record<string, any>[];
@@ -110,7 +111,7 @@ export default async function RequestDetailPage({
               What they asked for
             </h2>
             {r.description && <p className="text-sm text-neutral-300 mb-3">{r.description}</p>}
-            <Row label="Headcount">{r.headcount_confirmed}/{r.headcount_requested} confirmed</Row>
+            <Row label="Booking number">{r.headcount_requested} people · {r.headcount_confirmed} current “in” votes</Row>
             <Row label="Budget ceiling">
               {r.budget_per_head_cents === null ? "—" : `${formatCentsSGD(r.budget_per_head_cents)}/head`}
             </Row>
@@ -168,6 +169,12 @@ export default async function RequestDetailPage({
             </table>
           </section>
 
+          <section className="rounded-lg border border-neutral-800 p-4 space-y-2">
+            <h2 className="font-semibold">Quote preparation</h2>
+            <p className="text-sm text-neutral-400">{!r.decided_at ? "Blocked: organiser must confirm all booking details first." : d.quote_draft ? `Draft ${d.quote_draft.status.replace(/_/g, " ")}` : "Details confirmed. Waiting for the organiser’s quote request."}</p>
+            {d.quote_draft && <><p className="text-sm">{d.quote_draft.snapshot.venue_name} · {d.quote_draft.snapshot.activity_type} · {d.quote_draft.snapshot.headcount} people</p><p className="text-sm text-neutral-400">{sgTime(d.quote_draft.snapshot.chosen_window.start)} – {sgTime(d.quote_draft.snapshot.chosen_window.end)}</p></>}
+          </section>
+
           {latest && (
             <section>
               <h2 className="text-sm font-semibold text-neutral-400 uppercase tracking-wide mb-2">
@@ -204,10 +211,10 @@ export default async function RequestDetailPage({
               From <span className="font-mono">{r.status}</span>. Postgres decides what is legal.
             </p>
             <div className="flex flex-col gap-2">
-              {r.status === "under_review" && (
+              {r.decided_at && d.quote_draft?.status === "awaiting_admin" && (
                 <a href={`/admin/requests/${id}/quote`}
                    className="bg-brand-primary text-white font-semibold px-4 py-2 rounded-lg text-sm text-center">
-                  Quote
+                  Review AI draft and approve quote
                 </a>
               )}
               {d.actions.filter((a) => a.to_status !== "quoted").map((a) => (

@@ -16,7 +16,7 @@ const plan = (over: Record<string, unknown> = {}) => ({
 
 describe("stage: where a plan is in its life", () => {
   it.each([
-    ["draft", "proposed"], ["voting", "proposed"],
+    ["draft", "proposed"], ["voting", "review"],
     ["queued", "review"], ["under_review", "review"], ["info_needed", "review"], ["held", "review"],
     ["quoted", "quote"],
     ["cancelled", "closed"], ["declined", "closed"], ["expired", "closed"],
@@ -24,10 +24,16 @@ describe("stage: where a plan is in its life", () => {
     expect(planStage(plan({ status }), NOW)).toBe(stage);
   });
 
-  it("an accepted quote stays at Quote until the admin captures the payment", () => {
-    expect(planStage(plan({ status: "accepted" }), NOW)).toBe("quote");
-    expect(planStage(plan({ status: "accepted", paid: false }), NOW)).toBe("quote");
-    expect(planStage(plan({ status: "accepted", paid: true }), NOW)).toBe("confirmed");
+  it("an accepted quote reaches Finalised for payment and stays there until booked", () => {
+    expect(planStage(plan({ status: "accepted" }), NOW)).toBe("finalised");
+    expect(planStage(plan({ status: "accepted", paid: false }), NOW)).toBe("finalised");
+    expect(planStage(plan({ status: "accepted", paid: true }), NOW)).toBe("finalised");
+  });
+
+  it("confirmed booking details reach Confirmed before a quote is published", () => {
+    for (const status of ["queued", "under_review", "info_needed", "held"]) {
+      expect(planStage(plan({ status, decided_at: "2026-11-30T00:00:00Z" }), NOW)).toBe("confirmed");
+    }
   });
 
   it("a plan with no booking is confirmed by its organiser", () => {

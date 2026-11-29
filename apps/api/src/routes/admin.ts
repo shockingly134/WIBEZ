@@ -2,6 +2,7 @@ import { tavilyUsage } from "../services/tavily-usage";
 import { Hono } from "hono";
 import { z } from "zod";
 import { chosenTime, withDefaultEnd, RequestStatusSchema, text } from "@wibez/core";
+import { quoteForApproval, quoteWorkflow } from "../services/quote-workflow";
 import { sql } from "../db";
 import { badRequest, conflict, notFound, ok } from "../http";
 import { requireAdmin, requireAuth } from "../middleware/auth";
@@ -369,6 +370,8 @@ adminRoutes.get("/requests/:id", async (c) => {
 
   return ok(c, {
     request: req,
+    quote_workflow: await quoteWorkflow(c.get("actor"), id),
+    quote_draft: (await sql`SELECT * FROM quote_requests WHERE request_id=${id}::uuid ORDER BY revision_number DESC LIMIT 1`)[0] ?? null,
     members,
     quotes,
     open_reports: openReports,
@@ -388,6 +391,7 @@ adminRoutes.post("/requests/:id/transition", async (c) => {
     reason: z.string().max(2000).optional(),
   }).safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) throw badRequest("invalid_body", "to must be a request status");
+  if (["quoted", "accepted", "booked"].includes(parsed.data.to)) throw conflict("dedicated_action_required", "Use quote approval, organiser acceptance or booking after payment");
 
   const row = await transitionRequest(c.req.param("id"), parsed.data.to, {
     actorId: actor.id,
@@ -415,6 +419,7 @@ adminRoutes.post("/requests/:id/quote", async (c) => {
   const actor = c.get("actor");
   const id = c.req.param("id");
   const parsed = z.object({
+    quote_request_id: z.string().uuid(),
     line_items: z.array(LineItem).min(1),
     chosen_window: z.object({
       start: z.string().datetime({ offset: true }),
@@ -445,6 +450,11 @@ adminRoutes.post("/requests/:id/quote", async (c) => {
     if (!["queued", "under_review", "info_needed", "quoted", "held"].includes(locked?.status as string)) {
       throw conflict("request_not_quotable", "This request can no longer receive a quote");
     }
+    const draft = await quoteForApproval(tx, locked!, b.quote_request_id);
+    if (draft.quote_id && draft.status === "approved") {
+      const [existing] = await tx`SELECT * FROM quotes WHERE id=${draft.quote_id}::uuid`;
+      return existing!;
+    }
     if (locked!.decided_at) {
       const selected = chosenTime({ status: locked!.status, decided_at: locked!.decided_at,
         preferred_windows: locked!.preferred_windows, selected_window_index: locked!.selected_window_index });
@@ -456,7 +466,7 @@ adminRoutes.post("/requests/:id/quote", async (c) => {
         throw conflict("quote_headcount_mismatch", "Quote the number confirmed by the organiser");
     }
 
-    const headcount = locked!.decided_at ? locked!.headcount_requested : (b.headcount ?? locked!.headcount_confirmed ?? locked!.headcount_requested);
+    const headcount = locked!.headcount_requested;
     if (headcount < 1) throw badRequest("no_headcount", "Nobody has confirmed yet");
 
     // A window that ends before it starts would go onto a receipt and into a
@@ -486,17 +496,18 @@ adminRoutes.post("/requests/:id/quote", async (c) => {
       WHERE request_id = ${id}::uuid AND status = 'sent'`;
 
     const [row] = await tx`
-      INSERT INTO quotes (request_id, admin_id, line_items, venue_total_cents,
+      INSERT INTO quotes (request_id, admin_id, quote_request_id, line_items, venue_total_cents,
                           platform_fee_cents, total_cents, per_head_cents,
                           chosen_window, expires_at)
-      VALUES (${id}::uuid, ${actor.id}, ${JSON.stringify(b.line_items)}, ${venueTotal},
+      VALUES (${id}::uuid, ${actor.id}, ${b.quote_request_id}::uuid, ${JSON.stringify(b.line_items)}, ${venueTotal},
               ${platformFee}, ${total}, ${perHead},
               ${JSON.stringify(b.chosen_window)}, ${expires.toISOString()})
       RETURNING *`;
+    await tx`UPDATE quote_requests SET status='approved',quote_id=${row!.id}::uuid,updated_at=now() WHERE id=${b.quote_request_id}::uuid`;
 
     // A quote only means anything once the request says so.
     if (locked!.status !== "quoted") {
-      if (locked!.status === "queued") {
+      if (["queued", "info_needed"].includes(locked!.status as string)) {
         await tx`SELECT transition_request(${id}::uuid, 'under_review'::request_status,
                  ${actor.id}::uuid, NULL)`;
       }
@@ -543,6 +554,12 @@ adminRoutes.post("/requests/:id/book", async (c) => {
   }
 
   const result = await sql.begin(async (tx) => {
+    const [plan] = await tx`SELECT * FROM activity_requests WHERE id=${id}::uuid FOR UPDATE`;
+    if (plan?.status !== "accepted") throw conflict("request_not_bookable", "Accept the quote before booking");
+    const [accepted] = await tx`SELECT total_cents FROM quotes WHERE id=${quote.id}::uuid AND status='accepted'`;
+    const [paid] = await tx`SELECT coalesce(sum(amount_cents),0)::bigint AS total FROM payments
+      WHERE request_id=${id}::uuid AND kind='activity' AND status='captured'`;
+    if (!accepted || Number(paid!.total) < Number(accepted.total_cents)) throw conflict("payment_required", "Confirm full payment before booking");
     const [booking] = await tx`
       INSERT INTO bookings (request_id, quote_id, venue_id, vendor, external_ref,
                             confirmation_url, booked_by, booked_at, status)

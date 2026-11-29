@@ -1,4 +1,6 @@
 import type { ConfirmPlanInput, PlanReviewSettings } from "./plan-review";
+import type { RequestQuoteInput, QuoteRequest, QuoteWorkflow } from "./quote-workflow";
+import type { QuoteDraftFailed, QuoteDraftGenerationState, QuoteDraftModelInput, QuoteDraftSubmit } from "./quote-draft";
 import type { UpcomingPlans } from "./plan-policy";
 import { PlanClashQuerySchema, type PlanClashQuery, type PlanClashResult } from "./plan-clashes";
 /**
@@ -324,6 +326,14 @@ export function createClient(opts: ClientOptions) {
       request<{ request: ActivityRequest; priority: unknown }>("POST", `/requests/${id}/submit`),
     cancelRequest: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/cancel`),
     acceptQuote: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/accept-quote`),
+    rejectQuote: (id: string, quoteId: string) => request<ActivityRequest>("POST", `/requests/${id}/reject-quote`, { quote_id: quoteId }),
+    reviewRequest: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/review`),
+    quoteWorkflow: (id: string) => request<QuoteWorkflow>("GET", `/requests/${id}/quote-workflow`),
+    requestQuote: (id: string, body: RequestQuoteInput) => request<QuoteRequest>("POST", `/requests/${id}/quote-requests`, body),
+    /** Server-built prompt for the cloud quote draft; never reserves quota. */
+    quoteDraftModelInput: (id: string) => request<QuoteDraftModelInput>("GET", `/quote-requests/${id}/model-input`),
+    submitQuoteDraft: (id: string, body: QuoteDraftSubmit) => request<QuoteDraftGenerationState>("POST", `/quote-requests/${id}/output`, body),
+    failQuoteDraft: (id: string, body: QuoteDraftFailed) => request<QuoteDraftGenerationState>("POST", `/quote-requests/${id}/failed`, body),
     /** Sets the plan for the group rather than waiting for a quorum to vote. */
     transferPlanOrganiser: (id: string, userId: string) => request<ActivityRequest>("POST", `/requests/${id}/organiser`, { user_id: userId }),
     decideRequest: (id: string, confirmation: ConfirmPlanInput) =>
@@ -633,6 +643,7 @@ export function createClient(opts: ClientOptions) {
       transition: (id: string, to: ActivityRequest["status"], reason?: string) =>
         request<ActivityRequest>("POST", `/admin/requests/${id}/transition`, { to, reason }),
       quote: (id: string, body: {
+        quote_request_id: string;
         line_items: LineItem[];
         chosen_window: { start: string; end: string };
         headcount?: number; ttl_hours?: number;

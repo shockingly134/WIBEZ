@@ -24,17 +24,17 @@ export function relative(iso: string): string {
 
 /** The queue statuses a member is ever shown, in their words rather than ours. */
 export const REQUEST_STATUS_COPY: Record<string, string> = {
-  draft:        "Draft",
-  voting:       "Waiting on votes",
-  queued:       "In the queue",
-  under_review: "Being looked at",
+  draft:        "Plan",
+  voting:       "Review",
+  queued:       "Confirmed · quote pending",
+  under_review: "Confirmed · admin review",
   info_needed:  "We need a bit more",
-  quoted:       "Quoted — your call",
-  accepted:     "Booking it now",
+  quoted:       "Quote",
+  accepted:     "Finalised · payment",
   booked:       "Booked",
   declined:     "Couldn't book this one",
   expired:      "Expired",
-  self_serve:   "You've got this one",
+  self_serve:   "Confirmed",
   cancelled:    "Cancelled",
   held:         "On hold",
 };

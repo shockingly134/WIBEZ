@@ -90,3 +90,19 @@ export async function cleanupUsers(ids: string[]) {
 
 export const daysFromNow = (d: number) =>
   new Date(Date.now() + d * 86_400_000).toISOString();
+
+/**
+ * The way a plan reaches Quote now: the organiser asks for a quote, then the
+ * admin prices that request. AI drafting is off in tests (PLAN_SUGGESTIONS_ENABLED
+ * unset), so the request goes straight to the admin. The plan must already be
+ * confirmed (/decide) and have a venue. Returns the admin's quote response.
+ */
+export async function quotePlan(
+  organiser: string, admin: string, id: string,
+  body: { line_items: { label: string; qty: number; unit_cents: number }[]; ttl_hours?: number; chosen_window?: { start: string; end: string } },
+) {
+  const requested = await post(organiser, `/requests/${id}/quote-requests`, { idempotency_key: randomUUID() });
+  if (requested.status !== 201 && requested.status !== 200) return requested;
+  const window = body.chosen_window ?? requested.body.data.snapshot.chosen_window;
+  return post(admin, `/admin/requests/${id}/quote`, { ...body, chosen_window: window, quote_request_id: requested.body.data.id });
+}

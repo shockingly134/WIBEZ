@@ -3,9 +3,10 @@
  * time and the exact number of people, both required, plus an optional
  * booking note for the admin (docs/PLAN-LIFECYCLE.md, PR 2a).
  */
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sql } from "../db";
-import { cleanupUsers, daysFromNow, get, makeUser, post, put } from "./helpers";
+import { cleanupUsers, daysFromNow, get, makeUser, patch, post, put } from "./helpers";
 
 let owner: string, m2: string, m3: string, admin: string, groupId: string;
 
@@ -28,7 +29,7 @@ afterAll(async () => {
 
 async function votedPlan(booking = false) {
   const r = await post(owner, `/groups/${groupId}/requests`, {
-    activity_type: "badminton", title: "Review plan", headcount_requested: 4, budget_per_head_cents: 1500, needs_booking: booking,
+    activity_type: "badminton", title: "Review plan", headcount_requested: 4, budget_per_head_cents: 1500, needs_booking: booking, ...(booking ? { venue_preference: "Review Court" } : {}),
     preferred_windows: [
       { start: daysFromNow(7), end: daysFromNow(7.1), preference: 0 },
       { start: daysFromNow(8), end: daysFromNow(8.1), preference: 1 },
@@ -131,6 +132,30 @@ describe("Review privacy on mutation responses", () => {
   });
 });
 
+describe("confirming the venue at Review", () => {
+  it("keeps everyone's votes when the organiser names the venue at confirmation", async () => {
+    const r = await post(owner, `/groups/${groupId}/requests`, {
+      activity_type: "badminton", title: "No venue yet", headcount_requested: 2, budget_per_head_cents: 1500,
+      preferred_windows: [{ start: daysFromNow(7), end: daysFromNow(7.1), preference: 0 }],
+    });
+    const id = r.body.data.id as string;
+    await put(owner, `/requests/${id}/vote`, { vote: "in" });
+    await put(m2, `/requests/${id}/vote`, { vote: "in" });
+    const d = await post(owner, `/requests/${id}/decide`, { window_index: 0, headcount: 2, venue_name: "Review Court" });
+    expect(d.status).toBe(200);
+    const after = (await get(owner, `/requests/${id}`)).body.data;
+    expect(after.venue_preference).toBe("Review Court");
+    expect(after.votes).toHaveLength(2);
+    expect(after.headcount_confirmed).toBe(2);
+  });
+
+  it("still supersedes votes when a plan is edited while voting", async () => {
+    const id = await votedPlan();
+    expect((await patch(owner, `/requests/${id}`, { budget_per_head_cents: 2500 })).status).toBe(200);
+    expect((await get(owner, `/requests/${id}`)).body.data.votes).toHaveLength(0);
+  });
+});
+
 describe("private account-wide headcount warning preference", () => {
   it("defaults to showing the warning, persists per organiser and can be restored", async () => {
     expect((await get(owner, "/me/plan-review-settings")).body.data.skip_headcount_confirmation).toBe(false);
@@ -154,6 +179,9 @@ describe("quotes use the organiser's confirmed booking", () => {
     const plan = confirmed.body.data.request;
     const chosen = plan.preferred_windows[1];
     const quote = { line_items: [{ label: "Court", qty: 1, unit_cents: 10000 }], chosen_window: chosen };
+    const asked = await post(owner, `/requests/${id}/quote-requests`, { idempotency_key: randomUUID() });
+    expect(asked.status).toBe(201);
+    Object.assign(quote, { quote_request_id: asked.body.data.id });
     const wrongTime = await post(admin, `/admin/requests/${id}/quote`, { ...quote, chosen_window: plan.preferred_windows[0] });
     expect(wrongTime.status).toBe(409);
     expect(wrongTime.body.error.code).toBe("quote_time_mismatch");
@@ -167,8 +195,10 @@ describe("quotes use the organiser's confirmed booking", () => {
     expect(priced.body.data.total_cents).toBe(11000);
     expect(priced.body.data.per_head_cents).toBe(2200);
     expect((await get(m3, `/requests/${id}`)).body.data.notes).toBeNull();
-    const accepted = await post(m3, `/requests/${id}/accept-quote`);
+    // Accepting is the organiser's alone now, so a group admin gets 403 and the organiser sees their own note.
+    expect((await post(m3, `/requests/${id}/accept-quote`)).status).toBe(403);
+    const accepted = await post(owner, `/requests/${id}/accept-quote`);
     expect(accepted.status).toBe(200);
-    expect(accepted.body.data.notes).toBeNull();
+    expect(accepted.body.data.notes).toBe("Private");
   });
 });

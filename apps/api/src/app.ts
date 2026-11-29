@@ -29,6 +29,8 @@ import { walletPlusRoutes } from "./routes/wallet-plus";
 import { waitlistRoutes } from "./routes/waitlist";
 import { planSuggestionRoutes } from "./routes/plan-suggestions";
 import { bookingReviewRoutes } from "./routes/booking-reviews";
+import { quoteWorkflowRoutes } from "./routes/quote-workflow";
+import { quoteGenerationRoutes } from "./routes/quote-generation";
 
 export function createApp() {
   const app = new Hono();
@@ -95,6 +97,8 @@ export function createApp() {
   app.route("/", planClashRoutes);
   app.route("/", planSuggestionRoutes);
   app.route("/", bookingReviewRoutes);
+  app.route("/", quoteWorkflowRoutes);
+  app.route("/", quoteGenerationRoutes);
   app.route("/", notificationRoutes);
   app.route("/", walletPlusRoutes);
   app.route("/admin", adminRoutes);

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { sql } from "../db";
-import { cleanupUsers, daysFromNow, get, makeUser, post, put } from "./helpers";
+import { cleanupUsers, daysFromNow, get, makeUser, post, put, quotePlan } from "./helpers";
 
 /**
  * The two behaviours that decide whether a plan happens at all.
@@ -39,7 +39,7 @@ const draft = (over: Record<string, unknown> = {}) =>
   post(owner, `/groups/${groupId}/requests`, {
     activity_type: "badminton", title: "Decide me",
     preferred_windows: [WINDOW], headcount_requested: 3,
-    budget_per_head_cents: 1500, ...over,
+    budget_per_head_cents: 1500, venue_preference: "Commit Hall", ...over,
   });
 
 describe("organiser finalisation and explicit votes", () => {
@@ -212,11 +212,12 @@ describe("streaks on the profile", () => {
       for (const user of [owner, m2, m3]) expect((await put(user, `/requests/${id}/vote`, { vote: "in" })).status).toBe(200);
       expect((await post(owner, `/requests/${id}/decide`, { window_index: 0, headcount: 3 })).status).toBe(200);
       await post(admin, `/admin/requests/${id}/transition`, { to: "under_review" });
-      expect((await post(admin, `/admin/requests/${id}/quote`, {
+      expect((await quotePlan(owner, admin, id, {
         line_items: [{ label: "Court", qty: 1, unit_cents: 4200 }],
-        chosen_window: r.body.data.preferred_windows[0],
       })).status).toBe(201);
       await post(owner, `/requests/${id}/accept-quote`);
+      await sql`INSERT INTO payments (user_id, request_id, kind, rail, amount_cents, status, captured_at)
+                VALUES (${owner}, ${id}, 'activity', 'paynow', 4800, 'captured', now())`;
       await post(admin, `/admin/requests/${id}/book`, { vendor: "Commit Hall" });
       await post(admin, `/admin/requests/${id}/attendance`, {
         entries: [{ user_id: m3, outcome }],

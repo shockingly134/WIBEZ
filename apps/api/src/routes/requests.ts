@@ -23,6 +23,7 @@ import { transitionRequest, toQueueError } from "../services/request-queue";
 import type { DatabaseSql } from "@wibez/db";
 
 import { plansForViewer } from "../services/plan-privacy";
+import { requireQuoteTime } from "../services/quote-workflow";
 
 const ok: typeof rawOk = (c, data, status) => rawOk(c, plansForViewer(data, c.get("actor")), status);
 
@@ -48,7 +49,7 @@ const REQUEST_PATHS = [
 for (const path of REQUEST_PATHS) requestRoutes.use(path, requireAuth);
 for (const path of REQUEST_PATHS) requestRoutes.use(path, async (c, next) => {
   const contentWrite = /^\/groups\/[^/]+\/requests$/.test(c.req.path)
-    || /^\/requests\/[^/]+(?:\/(?:vote|votes|submit|decide|nudge|rebook|accept-quote))?$/.test(c.req.path);
+    || /^\/requests\/[^/]+(?:\/(?:vote|votes|submit|review|decide|nudge|rebook|accept-quote))?$/.test(c.req.path);
   if (contentWrite && !["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
     const groupId = c.req.param("groupId") ?? (await loadRequest(c.req.param("id")!)).group_id as string;
     await requireGroupWritable(groupId, c.get("actor"));
@@ -384,7 +385,11 @@ requestRoutes.get("/requests/:id", async (c) => {
     FROM request_votes v JOIN users u ON u.id = v.user_id
     WHERE v.request_id = ${req.id} ORDER BY v.voted_at`;
   const [quote] = await sql`
-    SELECT * FROM quotes WHERE request_id = ${req.id} ORDER BY created_at DESC LIMIT 1`;
+    SELECT q.*, (qr.snapshot - 'input_hash') AS booking_snapshot, (qr.snapshot->>'headcount')::int AS headcount,
+      qr.snapshot->>'venue_name' AS venue_name,qr.snapshot->>'activity_type' AS activity_type,
+      coalesce(qr.model_output->'terms','[]'::jsonb) AS terms
+    FROM quotes q LEFT JOIN quote_requests qr ON qr.id=q.quote_request_id
+    WHERE q.request_id = ${req.id} ORDER BY q.created_at DESC LIMIT 1`;
   const [booking] = await sql`
     SELECT * FROM bookings WHERE request_id = ${req.id} ORDER BY created_at DESC LIMIT 1`;
 
@@ -551,7 +556,15 @@ requestRoutes.post("/requests/:id/submit", async (c) => {
   return ok(c, { request: row, priority });
 });
 
-/** Finalisation never creates votes or treats silence as consent. */
+requestRoutes.post("/requests/:id/review", async c => {
+  const actor = c.get("actor");
+  const req = await loadRequest(c.req.param("id"));
+  await requireOrganiser(req, actor);
+  if (req.status === "voting") return ok(c, req);
+  return ok(c, await transitionRequest(req.id as string, "voting", { actorId: actor.id }));
+});
+
+/** Confirmation never creates votes or treats silence as consent. */
 requestRoutes.post("/requests/:id/decide", async (c) => {
   const actor = c.get("actor");
   const req = await loadRequest(c.req.param("id"));
@@ -579,16 +592,21 @@ requestRoutes.post("/requests/:id/decide", async (c) => {
   try {
     await sql.begin(async tx => {
       const [current] = await tx`SELECT * FROM activity_requests WHERE id=${req.id}::uuid FOR UPDATE`;
-      if (!current || !["draft", "voting"].includes(current.status as string)) throw conflict("already_decided", "This plan has already been finalised");
+      const legacy = current && !current.decided_at && ["queued", "under_review", "info_needed", "held"].includes(current.status as string);
+      if (!current || (!["draft", "voting"].includes(current.status as string) && !legacy)) throw conflict("already_decided", "This plan has already been confirmed");
       if ((current.organiser_id ?? current.created_by) !== actor.id) throw forbidden("plan_organiser_required", "Plan organiser has changed. Refresh and try again");
-      const windows = current.preferred_windows as unknown[];
+      const windows = current.preferred_windows as { start: string; end: string }[];
       if (!windows[parsed.data.window_index]) throw badRequest("invalid_window", "Choose one of this plan's time options");
+      requireQuoteTime(windows[parsed.data.window_index]!);
+      const venue = parsed.data.venue_name ?? String(current.venue_preference ?? "").trim();
+      if (current.needs_booking && !venue) throw badRequest("venue_required", "Confirm the exact venue or location before requesting a quote");
       const [count] = await tx`SELECT count(*)::int AS n FROM request_votes v JOIN group_members m ON m.group_id=${req.group_id} AND m.user_id=v.user_id AND m.left_at IS NULL WHERE v.request_id=${req.id} AND v.vote='in'`;
       if (!count?.n) throw badRequest("no_attendees", "At least one member must explicitly vote yes before finalising");
+      // Naming the venue at confirmation is part of confirming, not a new plan: keep the votes (migration 0042).
+      await tx`SELECT set_config('wibez.carry_votes','on',true)`;
       await tx`UPDATE activity_requests SET decided_by=${actor.id},decided_at=now(),headcount_confirmed=${count.n},selected_window_index=${parsed.data.window_index},
-        headcount_requested=${parsed.data.headcount},notes=${note} WHERE id=${req.id}`;
-      const [updated] = await tx`SELECT * FROM transition_request(${req.id}::uuid,${rule === "self_serve" ? "self_serve" : "queued"}::request_status,${actor.id}::uuid,NULL)`;
-      return updated;
+        headcount_requested=${parsed.data.headcount},notes=${note},venue_preference=${venue || null} WHERE id=${req.id}`;
+      if (!legacy) await tx`SELECT * FROM transition_request(${req.id}::uuid,${rule === "self_serve" ? "self_serve" : "queued"}::request_status,${actor.id}::uuid,NULL)`;
     });
     await recomputePriority(req.id as string);
     return ok(c, { request: await loadRequest(req.id as string), decided_by: actor.id });
@@ -759,10 +777,11 @@ requestRoutes.post("/requests/:id/cancel", async (c) => {
 requestRoutes.post("/requests/:id/accept-quote", async (c) => {
   const actor = c.get("actor");
   const req = await loadRequest(c.req.param("id"));
-  await requireOrganiserOrGroupAdmin(req, actor);
+  await requireOrganiser(req, actor);
 
   const row = await sql.begin(async (tx) => {
     const [locked] = await tx`SELECT * FROM activity_requests WHERE id = ${req.id} FOR UPDATE`;
+    if ((locked!.organiser_id ?? locked!.created_by) !== actor.id) throw forbidden("plan_organiser_required", "The organiser changed");
     if (locked?.status === "accepted") return locked;
     const [quote] = await tx`SELECT * FROM quotes WHERE request_id = ${req.id}
       ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE`;

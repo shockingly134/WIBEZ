@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { sql } from "../db";
-import { cleanupUsers, get, makeUser, post, put } from "./helpers";
+import { cleanupUsers, get, makeUser, post, put, quotePlan } from "./helpers";
 
 /**
  * The two features that exist to save the admin's hours rather than to add a
@@ -207,12 +207,11 @@ describe("rebook — do it again", () => {
 
 describe("quote prefill", () => {
   it("offers the last quote for the same activity", async () => {
-    const first = await queued(g1, a, { activity_type: "sepak takraw" });
-    await post(admin, `/admin/requests/${first}/transition`, { to: "under_review" });
-    await post(admin, `/admin/requests/${first}/quote`, {
+    const first = await queued(g1, a, { activity_type: "sepak takraw", venue_preference: "Leverage Hall" });
+    expect((await post(a, `/requests/${first}/decide`, { window_index: 0, headcount: 2 })).status).toBe(200);
+    expect((await quotePlan(a, admin, first, {
       line_items: [{ label: "Two courts", qty: 2, unit_cents: 4200 }],
-      chosen_window: windowAt(saturday()),
-    });
+    })).status).toBe(201);
 
     const second = await queued(g2, b, {
       activity_type: "sepak takraw", headcount_requested: 1,

@@ -32,13 +32,20 @@ Plans with no booking: Proposed → Review → Confirmed → Completed.
 ### Review confirmation contract (PR 2a)
 
 - `POST /requests/:id/decide` requires `window_index` and a positive integer `headcount`. Optional `note` is trimmed, limited to 500 characters and stored as `notes`; blank means `null`.
-- `headcount_requested` holds the organiser's booking number. `headcount_confirmed` remains the current members' explicit "in" count. Confirmation does not change the plan version or supersede votes.
+- `headcount_requested` holds the organiser's booking number. `headcount_confirmed` remains the current members' explicit "in" count. Confirmation never supersedes votes. Naming the venue at confirmation, or an organiser's quote change of time or number, records a new plan version for the history but carries every vote and the "in" count over (migration 0042, `wibez.carry_votes`). An edit while voting still supersedes votes.
 - Every plan response from the requests routes hides `notes` from everyone except the current organiser and platform admin, including nested mutation responses. Handing over the organiser role transfers access to that note; group ownership or a group-admin role alone does not grant access.
 - Authenticated `GET` / `PUT /me/plan-review-settings` reads or writes only the caller's `skip_headcount_confirmation` flag. It defaults to `false`; Profile → Settings → Plan confirmations restores the warning. Skipping the warning never relaxes server validation.
 - Quotes for plans with `decided_at` must use the selected time and `headcount_requested`. The admin form displays these as fixed values; the API checks them under the plan's row lock and computes the fee and per-person amount from the stated number. Unknown end times use the shared two-hour default.
-- Older queued plans without `decided_at` retain the existing quote flow. They are not silently treated as having a confirmed window.
+- Older queued plans without `decided_at` must be confirmed with `/decide` before a quote. They are never silently treated as having a confirmed window.
 
-Apply migration `0040_graceful_random.sql` before deploying the API and clients. Older clients that omit confirmation fields receive a validation error. The private conversation and change checks described below remain PR 2b/2c work.
+### Quote requests (PR 2b)
+
+- The organiser asks for a quote with `POST /requests/:id/quote-requests` once the plan is confirmed with a venue. The request freezes a snapshot of venue, activity, time and number; the admin's quote must match it and the current plan.
+- **AI helps but never gates.** With W on for the service and the group, cloud AI drafts line items from fetched venue pages for the admin to check. With W off, or when drafting fails, the request goes to the admin with no draft and the admin prices it by hand.
+- The admin cannot move a plan to `quoted`, `accepted` or `booked` with the generic transition; Postgres (`guard_quote_and_booking_stage`, migration 0041) refuses `quoted` without a matching approved request (P0041) and `booked` before the accepted quote is paid in full (P0042).
+- The organiser may reject a sent quote (back to Review) or ask for a change of time, number or note: at most 3 changes per plan, then the group plans again. 10 quote requests per organiser per Singapore day ([USAGE_LIMITS.md](USAGE_LIMITS.md)).
+
+Apply migrations `0040_graceful_random.sql`, `0041_cute_colonel_america.sql` and `0042_plan_carry_votes.sql` before deploying the API and clients. Older clients that omit confirmation fields receive a validation error. The private conversation and change checks described below remain PR 2b/2c work.
 
 ## Money
 

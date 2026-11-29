@@ -32,6 +32,8 @@ export function toQueueError(err: unknown): HttpError {
   const code = (err as { code?: string })?.code;
   const message = (err as { message?: string })?.message ?? "Queue transition failed";
   switch (code) {
+    case "P0041": return new HttpError(409, "quote_confirmation_required", message);
+    case "P0042": return new HttpError(409, "payment_required", message);
     case CODES.NOT_FOUND: return notFound("request_not_found", message);
     case CODES.ACTOR:     return forbidden("actor_not_permitted", message);
     case CODES.ADMIN:     return forbidden("admin_required", message);

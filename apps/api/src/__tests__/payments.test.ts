@@ -1,14 +1,14 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { parseEmvQr, verifyPayNowPayload } from "@wibez/core";
 import { sql } from "../db";
-import { cleanupUsers, daysFromNow, get, makeUser, post, put } from "./helpers";
+import { cleanupUsers, daysFromNow, get, makeUser, post, put, quotePlan } from "./helpers";
 
 /**
  * PayNow is a push transfer: the QR is real and complete, confirmation is not
  * automatic. Most of what matters here is that the product never claims money
  * arrived when nobody checked.
  */
-let a: string, b: string, outsider: string, admin: string, groupId: string;
+let a: string, b: string, outsider: string, admin: string, groupId: string, inviteToken: string;
 const created: string[] = [];
 const WINDOW = { start: daysFromNow(7), end: daysFromNow(7.1) };
 
@@ -20,6 +20,7 @@ beforeAll(async () => {
   created.push(a, b, outsider, admin);
   const g = await post(a, "/groups", { name: "Paying Group" });
   groupId = g.body.data.id;
+  inviteToken = g.body.data.invite.token;
   await post(b, `/invites/${g.body.data.invite.token}/accept`);
   await sql`INSERT INTO venues (name, address, activity_type, bookable)
             VALUES ('Pay Hall', '20 Test Rd', 'badminton', TRUE) ON CONFLICT DO NOTHING`;
@@ -41,21 +42,25 @@ afterAll(async () => {
 
 /** A request with a quote the group has accepted — the only payable state. */
 async function accepted() {
-  const r = await post(a, `/groups/${groupId}/requests`, {
+  // Quote requests are capped per organiser per day, so each plan gets its own.
+  const o = await makeUser();
+  created.push(o);
+  await post(o, `/invites/${inviteToken}/accept`);
+  const r = await post(o, `/groups/${groupId}/requests`, {
     activity_type: "badminton", title: "Pay for this",
     preferred_windows: [{ ...WINDOW, preference: 0 }],
     headcount_requested: 2, budget_per_head_cents: 5000,
+    venue_preference: "Pay Hall",
   });
   const id = r.body.data.id as string;
   await put(a, `/requests/${id}/vote`, { vote: "in" });
   await put(b, `/requests/${id}/vote`, { vote: "in" });
-  await post(a, `/requests/${id}/submit`);
+  await post(o, `/requests/${id}/decide`, { window_index: 0, headcount: 2 });
   await post(admin, `/admin/requests/${id}/transition`, { to: "under_review" });
-  await post(admin, `/admin/requests/${id}/quote`, {
+  await quotePlan(o, admin, id, {
     line_items: [{ label: "Two courts", qty: 2, unit_cents: 4200 }],
-    chosen_window: WINDOW,
   });
-  await post(a, `/requests/${id}/accept-quote`);
+  await post(o, `/requests/${id}/accept-quote`);
   return id;
 }
 

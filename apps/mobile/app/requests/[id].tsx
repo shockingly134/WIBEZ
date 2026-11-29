@@ -1,4 +1,4 @@
-import { RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Linking, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
@@ -18,12 +18,16 @@ import {
   Avatar, Button, Card, ErrorNotice, Loading, Screen, SectionLabel, Skeleton, Touchable,
 } from "@/components/ui";
 import { PlanCard } from "@/components/plan-card";
+import { QuoteWorkflowPanel } from "@/components/quote-workflow-panel";
 import { PlanTimeline } from "@/components/plan-timeline";
 import { PlanActionBar } from "@/components/plan-action-bar";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 import { activityLabel } from "@/lib/plan-activities";
 
 type Quote = {
+  id: string; headcount?: number; line_items?: { label: string; qty: number; unit_cents: number }[];
+  booking_snapshot?: { venue_name: string; activity_type: string; headcount: number; chosen_window: { start: string; end: string } } | null;
+  terms?: { kind: string; quote: string; source_url: string }[];
   venue_total_cents: number; platform_fee_cents: number;
   total_cents: number; per_head_cents: number; expires_at: string; status: string;
 } | null;
@@ -60,10 +64,11 @@ export default function RequestScreen() {
   const [rebookError, setRebookError] = useState<string | null>(null);
   const [reviewHeadcount, setReviewHeadcount] = useState("");
   const [bookingNote, setBookingNote] = useState("");
+  const [reviewVenue, setReviewVenue] = useState("");
   const [reviewPrompt, setReviewPrompt] = useState(false);
   const [skipHeadcountPrompt, setSkipHeadcountPrompt] = useState(false);
   useEffect(() => {
-    if (data) { setReviewHeadcount(String(data.headcount_requested)); setBookingNote(data.notes ?? ""); }
+    if (data) { setReviewHeadcount(String(data.headcount_requested)); setBookingNote(data.notes ?? ""); setReviewVenue(data.venue_preference ?? ""); }
     setReviewPrompt(false); setSkipHeadcountPrompt(false); setChosenWindow(null);
     // Initialise per plan; polling must not overwrite an in-progress edit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -99,7 +104,7 @@ export default function RequestScreen() {
   const others = (members.data ?? []).filter((m) => m.user_id !== myId);
 
   const actions = planActions({
-    status: r.status, isOrganiser, role: role ?? null, archived, hasOtherMembers: others.length > 0,
+    status: r.status, decided_at: r.decided_at, isOrganiser, role: role ?? null, archived, hasOtherMembers: others.length > 0,
   });
   const barShown = hasActions(actions);
   const canAccept = actions.primary === "accept_quote";
@@ -117,7 +122,7 @@ export default function RequestScreen() {
   );
   const counts = optionCounts(votes, windows.length);
   const finalWindow = Math.min(chosenWindow ?? popularWindow(counts), Math.max(0, windows.length - 1));
-  const picksFinalTime = isOrganiser && !archived && ["draft", "voting"].includes(r.status);
+  const picksFinalTime = isOrganiser && !archived && (r.status === "voting" || (!r.decided_at && ["queued", "under_review", "info_needed", "held"].includes(r.status)));
   const canRebook = REBOOKABLE_STATUSES.has(r.status) && !archived;
 
   async function run(kind: PlanActionKind, work: () => Promise<void>, failed: string, onError = setBarError) {
@@ -129,8 +134,10 @@ export default function RequestScreen() {
   }
 
   function onAction(kind: PlanActionKind) {
+    if (kind === "review") { void run("review", async () => { await api.reviewRequest(id!); await refreshAll(); }, "Couldn't open Review."); return; }
     if (kind === "transfer_organiser") { setBarError(null); setTransferError(null); setTransferOpen(true); return; }
     if (kind === "finalise") {
+      if (r.needs_booking && !reviewVenue.trim()) { setBarError("Enter the exact venue and location before confirming."); return; }
       const headcount = Number(reviewHeadcount);
       if (!/^[1-9]\d*$/.test(reviewHeadcount) || !Number.isSafeInteger(headcount) || headcount > 2_147_483_647) {
         setBarError("Enter the exact number of people, as a whole number of at least one."); return;
@@ -164,7 +171,7 @@ export default function RequestScreen() {
         await api.updatePlanReviewSettings({ skip_headcount_confirmation: true });
         await reviewSettings.reload();
       }
-      await api.decideRequest(id!, { window_index: finalWindow, headcount: Number(reviewHeadcount), note: bookingNote });
+      await api.decideRequest(id!, { window_index: finalWindow, headcount: Number(reviewHeadcount), note: bookingNote, ...(r.needs_booking ? { venue_name: reviewVenue.trim() } : {}) });
       setReviewPrompt(false);
       await refreshAll();
     }, "Couldn't confirm the plan.");
@@ -207,6 +214,8 @@ export default function RequestScreen() {
 
         <PlanTimeline timeline={timeline} next={sentence} />
 
+        {isOrganiser && r.needs_booking && !archived && !["draft", "voting", "cancelled", "declined", "expired", "booked"].includes(r.status) && <QuoteWorkflowPanel plan={r} quoteId={quote?.id ?? null} onChanged={refreshAll} />}
+
         <Card style={{ gap: space.md }}>
           <SectionLabel>{votable ? "Your answer" : "Answers"}</SectionLabel>
           {entry && meCard ? (
@@ -236,13 +245,19 @@ export default function RequestScreen() {
             colors={[t.brandSoft, "rgba(201,24,74,0.06)"]}
             style={styles.quote}
           >
-            <SectionLabel>The price</SectionLabel>
+            <SectionLabel>Admin-approved quote</SectionLabel>
+            <Text style={styles.sub}>{quote.booking_snapshot?.venue_name ?? r.venue_preference} · {activityLabel(quote.booking_snapshot?.activity_type ?? r.activity_type)}</Text>
+            <Text style={styles.quiet}>{quote.headcount ?? quote.booking_snapshot?.headcount ?? r.headcount_requested} people · booking number, independent of votes</Text>
+            {quote.booking_snapshot?.chosen_window && <Text style={styles.quiet}>{windowLabel(quote.booking_snapshot.chosen_window)}</Text>}
             <View style={styles.perHeadRow}>
               <Text style={styles.perHead}>{money(quote.per_head_cents)}</Text>
               <Text style={styles.perHeadLabel}>each</Text>
             </View>
 
             <View style={styles.lines}>
+              {quote.line_items?.map((item, i) => <View key={i} style={styles.line}>
+                <Text style={styles.lineLabel}>{item.label} × {item.qty}</Text><Text style={styles.lineValue}>{money(item.qty * item.unit_cents)}</Text>
+              </View>)}
               <View style={styles.line}>
                 <Text style={styles.lineLabel}>Venue</Text>
                 <Text style={styles.lineValue}>{money(quote.venue_total_cents)}</Text>
@@ -257,6 +272,7 @@ export default function RequestScreen() {
               </View>
             </View>
 
+            {!!quote.terms?.length && <View style={{ gap: space.sm }}><SectionLabel>Booking terms</SectionLabel>{quote.terms.map((term, i) => <Text key={i} style={styles.quiet} onPress={() => void Linking.openURL(term.source_url)} accessibilityRole="link">{term.kind.replace(/_/g, " ")}: {term.quote}</Text>)}</View>}
             {r.status === "accepted" && (
               <Button
                 label="Pay by PayNow"
@@ -266,7 +282,7 @@ export default function RequestScreen() {
             )}
             {r.status === "quoted" && (
               <Text style={styles.expiry}>
-                Holds until {sgDate(quote.expires_at)}. After that the slot goes.
+                Quote expires {sgDate(quote.expires_at)}. Prices and availability need rechecking after expiry.
               </Text>
             )}
           </LinearGradient>
@@ -316,7 +332,9 @@ export default function RequestScreen() {
         {picksFinalTime && (
           <Card style={{ gap: space.sm }}>
             <SectionLabel>Confirm the booking details</SectionLabel>
-            <Text style={styles.quiet}>Choose the time and exact number to book for. Votes stay unchanged. Singapore time.</Text>
+            <Text style={styles.quiet}>Confirm every booking detail before asking for a quote. An admin checks the cloud AI draft before sharing any final price. Singapore time.</Text>
+            <Text style={styles.quiet}>Activity: {activityLabel(r.activity_type)}</Text>
+            {r.needs_booking && <><Text style={styles.quiet}>Exact venue and location</Text><TextInput accessibilityLabel="Confirmed venue and location" value={reviewVenue} onChangeText={setReviewVenue} maxLength={200} editable={!busy} placeholder="Venue name and branch or address" placeholderTextColor={t.muted} style={{ minHeight: 48, padding: 12, borderWidth: 1, borderColor: t.border, borderRadius: radius.md, color: t.text, backgroundColor: t.surface }} /></>}
             <View accessibilityRole="radiogroup" accessibilityLabel="Time to finalise on" style={{ gap: space.xs }}>
               {windows.map((w, i) => {
                 const on = finalWindow === i;

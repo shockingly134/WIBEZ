@@ -44,10 +44,41 @@ async function makeRequest(status = "draft"): Promise<string> {
   };
   const steps = path[status];
   if (!steps) throw new Error(`no fixture path to ${status}`);
+  if (steps.some(([to]) => to === "quoted")) await meetQuoteAndBookingPrerequisites(id);
   for (const [to, actor] of steps) {
     await sql`SELECT transition_request(${id}::uuid, ${to}::request_status, ${actor}::uuid)`;
   }
   return id;
+}
+
+/**
+ * Migration 0041's stage guard: a plan may only become `quoted` with confirmed
+ * details and an admin-approved quote request, and only `booked` once the
+ * accepted quote is paid in full. This fixture meets both, so the tests below
+ * keep testing the transition table itself.
+ */
+async function meetQuoteAndBookingPrerequisites(id: string) {
+  const start = new Date(Date.now() + 7 * 86_400_000).toISOString();
+  const end = new Date(Date.now() + 7 * 86_400_000 + 7_200_000).toISOString();
+  await sql`UPDATE activity_requests SET venue_preference = 'Guard Court', decided_at = now(), decided_by = ${memberId},
+    preferred_windows = ${sql.json([{ start, end, preference: 0 }])}, selected_window_index = 0
+    WHERE id = ${id}`;
+  const snapshot = { venue_name: "Guard Court", activity_type: "badminton", chosen_window: { start, end }, headcount: 6, source_url: null };
+  const [qr] = await sql`INSERT INTO quote_requests (request_id, requested_by, idempotency_key, revision_number, status, snapshot)
+    VALUES (${id}, ${memberId}, gen_random_uuid(), 0, 'approved', ${sql.json(snapshot)}) RETURNING id`;
+  const [q] = await sql`INSERT INTO quotes (request_id, admin_id, quote_request_id, line_items, venue_total_cents, platform_fee_cents,
+      total_cents, per_head_cents, chosen_window, expires_at)
+    VALUES (${id}, ${adminId}, ${qr!.id}, '[]'::jsonb, 6000, 1200, 7200, 1200, ${sql.json({ start, end })}, now() + interval '2 days')
+    RETURNING id`;
+  await sql`UPDATE quote_requests SET quote_id = ${q!.id} WHERE id = ${qr!.id}`;
+  return q!.id as string;
+}
+
+/** What the API does on acceptance and capture, so `booked` is allowed. */
+async function payInFull(id: string) {
+  await sql`UPDATE quotes SET status = 'accepted' WHERE request_id = ${id} AND status = 'sent'`;
+  await sql`INSERT INTO payments (user_id, request_id, kind, rail, amount_cents, status)
+    VALUES (${memberId}, ${id}, 'activity', 'paynow', 7200, 'captured')`;
 }
 
 const statusOf = async (id: string) =>
@@ -301,6 +332,35 @@ describe("illegal transitions", () => {
   });
 });
 
+describe("the quote and booking stage guard (0041)", () => {
+  it("refuses quoted without an admin-approved quote request", async () => {
+    const id = await makeRequest("under_review");
+    await expect(sql`SELECT transition_request(${id}::uuid, 'quoted'::request_status, ${adminId}::uuid)`)
+      .rejects.toMatchObject({ code: "P0041" });
+  });
+
+  it("refuses quoted when the approved request no longer matches the confirmed details", async () => {
+    const id = await makeRequest("under_review");
+    await meetQuoteAndBookingPrerequisites(id);
+    await sql`UPDATE activity_requests SET headcount_requested = 5 WHERE id = ${id}`;
+    await expect(sql`SELECT transition_request(${id}::uuid, 'quoted'::request_status, ${adminId}::uuid)`)
+      .rejects.toMatchObject({ code: "P0041" });
+  });
+
+  it("refuses booked until the accepted quote is paid in full", async () => {
+    const id = await makeRequest("accepted");
+    await sql`UPDATE quotes SET status = 'accepted' WHERE request_id = ${id} AND status = 'sent'`;
+    await sql`INSERT INTO payments (user_id, request_id, kind, rail, amount_cents, status)
+      VALUES (${memberId}, ${id}, 'activity', 'paynow', 7199, 'captured')`;
+    await expect(sql`SELECT transition_request(${id}::uuid, 'booked'::request_status, ${adminId}::uuid)`)
+      .rejects.toMatchObject({ code: "P0042" });
+    await sql`INSERT INTO payments (user_id, request_id, kind, rail, amount_cents, status)
+      VALUES (${memberId}, ${id}, 'activity', 'paynow', 1, 'captured')`;
+    await sql`SELECT transition_request(${id}::uuid, 'booked'::request_status, ${adminId}::uuid)`;
+    expect(await statusOf(id)).toBe("booked");
+  });
+});
+
 describe("the full happy path", () => {
   it("walks draft -> voting -> queued -> under_review -> quoted -> accepted -> booked", async () => {
     const id = await makeRequest();
@@ -308,7 +368,9 @@ describe("the full happy path", () => {
       ["voting", memberId], ["queued", memberId], ["under_review", adminId],
       ["quoted", adminId], ["accepted", memberId], ["booked", adminId],
     ];
+    await meetQuoteAndBookingPrerequisites(id);
     for (const [to, actor] of steps) {
+      if (to === "booked") await payInFull(id);
       await sql`SELECT transition_request(${id}::uuid, ${to}::request_status, ${actor}::uuid)`;
       expect(await statusOf(id)).toBe(to);
     }

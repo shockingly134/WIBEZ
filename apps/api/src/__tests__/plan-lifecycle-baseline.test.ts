@@ -27,7 +27,7 @@ async function groupOf(...members: string[]) {
 async function plan(groupId: string, overrides: Record<string, unknown> = {}) {
   const r = await post(owner, `/groups/${groupId}/requests`, {
     activity_type: "badminton", title: "Baseline plan", preferred_windows: windows(7),
-    headcount_requested: 3, budget_per_head_cents: 1500, needs_booking: true, ...overrides,
+    headcount_requested: 3, budget_per_head_cents: 1500, needs_booking: true, venue_preference: "Baseline Court", ...overrides,
   });
   expect(r.status).toBe(201);
   return r.body.data as { id: string; version: number };

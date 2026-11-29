@@ -53,6 +53,7 @@ export const TASK_MODE: Record<HybridTask, { mode: Mode; reason: string }> = {
   refine_options: { mode: MODE.ONLY_IN_CLOUD, reason: "Always over the on-device limit, so falling back would only fail more slowly" },
   limits_from_note: { mode: MODE.ONLY_ON_DEVICE, reason: "Your note never leaves this device; you check the numbers before saving" },
   booking_review: { mode: MODE.ONLY_IN_CLOUD, reason: "Long venue pages and money: the stronger cloud model reads public terms only" },
+  quote_draft: { mode: MODE.ONLY_IN_CLOUD, reason: "Cloud AI prepares source-supported prices for admin review from confirmed public booking details" },
 };
 
 export function routeTask({ task, online, device, promptChars, config }: RouteInput): Route {

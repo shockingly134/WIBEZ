@@ -129,9 +129,9 @@ describe("guardCall (pre-call decision matrix)", () => {
 });
 
 describe("cloud-only tasks", () => {
-  it("never route booking_review or refine_options to the device, in any combination", () => {
+  it("never route booking_review, quote_draft or refine_options to the device, in any combination", () => {
     for (const input of everyInput()) {
-      if (input.task !== "booking_review" && input.task !== "refine_options") continue;
+      if (input.task !== "booking_review" && input.task !== "quote_draft" && input.task !== "refine_options") continue;
       const r = routeTask(input);
       if (r.kind === "model") expect(r.mode).toBe(MODE.ONLY_IN_CLOUD);
     }

@@ -30,6 +30,7 @@ export const HybridTaskSchema = z.enum([
   "compose_options",
   "refine_options",
   "booking_review",
+  "quote_draft",
   "limits_from_note",
 ]);
 export type HybridTask = z.infer<typeof HybridTaskSchema>;
@@ -42,6 +43,7 @@ export const TASK_DATA_CLASS: Record<HybridTask, DataClass> = {
   compose_options: "public",
   refine_options: "public",
   booking_review: "public",
+  quote_draft: "public",
   limits_from_note: "private",
 };
 
@@ -64,6 +66,7 @@ export const TASK_CLOUD_FIELDS: Record<HybridTask, readonly string[]> = {
   compose_options: ["plan fields", "search results"],
   refine_options: ["plan fields", "search results"],
   booking_review: ["venue pages", "date", "headcount"],
+  quote_draft: ["venue pages", "venue", "activity", "time", "headcount"],
 };
 
 /** Declared fields that are not allowed to reach the cloud for this task. Empty means the call may go. */

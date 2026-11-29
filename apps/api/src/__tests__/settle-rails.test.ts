@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { parseEmvQr, verifyPayNowPayload } from "@wibez/core";
 import { sql } from "../db";
-import { cleanupUsers, daysFromNow, del, get, makeUser, post, put } from "./helpers";
+import { cleanupUsers, daysFromNow, del, get, makeUser, post, put, quotePlan } from "./helpers";
 
 /**
  * The two ways money actually moves.
@@ -156,14 +156,14 @@ describe("each of us pays WIBEZ", () => {
       activity_type: "rails-badminton", title: "Badminton",
       preferred_windows: [{ start: daysFromNow(7), end: daysFromNow(7.1), preference: 0 }],
       headcount_requested: 3, budget_per_head_cents: 2_000,
+      venue_preference: "Rails Court",
     });
     const id = r.body.data.id as string;
     for (const u of [owner, a, b]) await put(u, `/requests/${id}/vote`, { vote: "in" });
-    await post(owner, `/requests/${id}/submit`);
+    await post(owner, `/requests/${id}/decide`, { window_index: 0, headcount: 3 });
     await post(admin, `/admin/requests/${id}/transition`, { to: "under_review" });
-    await post(admin, `/admin/requests/${id}/quote`, {
+    await quotePlan(owner, admin, id, {
       line_items: [{ label: "Court", qty: 1, unit_cents: 9_001 }],
-      chosen_window: { start: daysFromNow(7), end: daysFromNow(7.1) },
     });
     await post(owner, `/requests/${id}/accept-quote`);
     return id;

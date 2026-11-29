@@ -32,6 +32,8 @@ export async function POST(
 
   try {
     await (await adminApi()).admin.quote(id, {
+      quote_request_id: String(form.get("quote_request_id") ?? ""),
+      headcount: Number(form.get("headcount")),
       line_items,
       chosen_window: {
         start: new Date(String(form.get("start"))).toISOString(),

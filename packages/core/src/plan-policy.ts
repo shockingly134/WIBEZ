@@ -9,7 +9,7 @@
  * loaded before the plan changed can still offer an action the server refuses.
  */
 
-export type PlanStage = "proposed" | "review" | "quote" | "confirmed" | "booked" | "completed" | "closed";
+export type PlanStage = "proposed" | "review" | "quote" | "confirmed" | "finalised" | "booked" | "completed" | "closed";
 
 /** What the policy needs to know about a plan. Rows from the API or the app both fit. */
 export type PlanFacts = {
@@ -98,9 +98,10 @@ export function planStage(plan: PlanFacts, now: number = Date.now()): PlanStage 
   if (CLOSED.has(status)) return "closed";
   if (status === "booked") return hasEnded(plan, now) ? "completed" : "booked";
   if (status === "self_serve") return hasEnded(plan, now) ? "completed" : "confirmed";
-  if (status === "accepted") return plan.paid ? "confirmed" : "quote";
+  if (status === "accepted") return "finalised";
   if (status === "quoted") return "quote";
-  if (REVIEW.has(status)) return "review";
+  if (REVIEW.has(status)) return plan.decided_at ? "confirmed" : "review";
+  if (status === "voting") return "review";
   // draft, voting, and any status this module does not know yet: never assume commitment.
   return "proposed";
 }
@@ -115,12 +116,12 @@ export function isUpcoming(plan: PlanFacts, now: number = Date.now()): boolean {
 }
 
 /**
- * Still being organised: Proposed, Review, Quote, or paid but not yet booked.
+ * Still being organised: Plan, Review, Confirmed details, Quote or Finalised before booking.
  * Shown behind the "Active plans" button in its group chat.
  */
 export function isActivePlan(plan: PlanFacts, now: number = Date.now()): boolean {
   const stage = planStage(plan, now);
-  return stage === "proposed" || stage === "review" || stage === "quote" || (stage === "confirmed" && plan.status !== "self_serve");
+  return stage === "proposed" || stage === "review" || stage === "quote" || stage === "finalised" || (stage === "confirmed" && plan.status !== "self_serve");
 }
 
 /** One row of Home's Upcoming list (GET /me/upcoming-plans). Times are ISO strings; an unknown end uses the default. */

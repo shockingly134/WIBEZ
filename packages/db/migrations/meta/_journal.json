@@ -288,6 +288,20 @@
       "when": 1795942676752,
       "tag": "0040_graceful_random",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1795944034985,
+      "tag": "0041_cute_colonel_america",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1795950000000,
+      "tag": "0042_plan_carry_votes",
+      "breakpoints": true
     }
   ]
 }

@@ -453,10 +453,40 @@ export const requestVoteHistory = pgTable("request_vote_history", {
 // QUOTES · BOOKINGS · RECEIPTS · PAYMENTS — money is always integer cents
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Each reservation consumes one daily allowance, including rejected/failed drafts. */
+export const quoteRequests = pgTable("quote_requests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  request_id: uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
+  requested_by: uuid("requested_by").notNull().references(() => users.id),
+  idempotency_key: uuid("idempotency_key").notNull(),
+  revision_number: integer("revision_number").notNull(),
+  status: text("status").notNull().default("preparing"),
+  snapshot: jsonb("snapshot").notNull(),
+  admin_note: text("admin_note"),
+  system_prompt: text("system_prompt"),
+  model_prompt: text("model_prompt"),
+  response_schema: jsonb("response_schema"),
+  evidence: jsonb("evidence"),
+  model_output: jsonb("model_output"),
+  model_source: text("model_source"),
+  model_name: text("model_name"),
+  error: text("error"),
+  generation_claim: uuid("generation_claim").notNull().defaultRandom(),
+  generation_version: integer("generation_version").notNull().default(1),
+  quote_id: uuid("quote_id"),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updated_at: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  intent_key: unique("quote_requests_intent_key").on(t.requested_by, t.idempotency_key),
+  revision_key: unique("quote_requests_revision_key").on(t.request_id, t.revision_number),
+  daily_idx: index("quote_requests_daily_idx").on(t.requested_by, t.created_at),
+}));
+
 export const quotes = pgTable("quotes", {
   id:                 uuid("id").primaryKey().defaultRandom(),
   request_id:         uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
   admin_id:           uuid("admin_id").notNull().references(() => users.id),
+  quote_request_id:   uuid("quote_request_id").references(() => quoteRequests.id),
   /** [{ label, qty, unit_cents }] */
   line_items:         jsonb("line_items").notNull().default([]),
   venue_total_cents:  integer("venue_total_cents").notNull(),

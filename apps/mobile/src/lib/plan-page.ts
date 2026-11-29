@@ -1,4 +1,4 @@
-import { CANCELLABLE_STATUSES, REBOOKABLE_STATUSES, canCancel, canEditPlan, isStewardRole, type PlanCardVote, type RequestStatus } from "@wibez/core";
+import { CANCELLABLE_STATUSES, REBOOKABLE_STATUSES, canCancel, isStewardRole, planStage, type PlanFacts, type PlanCardVote, type RequestStatus } from "@wibez/core";
 
 /**
  * Pure logic behind the plan page: where a plan is in its life, what happens
@@ -40,56 +40,49 @@ export type Timeline =
     tone: "bad" | "neutral";
   };
 
-/** Plans that need booking, in order. Voting is step 0. */
+/** Public stages; internal queue statuses remain owned by Postgres. */
 const BOOKING_STEPS = [
-  { key: "voting", label: "Voting" },
-  { key: "sent", label: "Finalised and sent to WIBEZ" },
-  { key: "review", label: "Being looked at" },
-  { key: "quoted", label: "Quoted" },
-  { key: "accepted", label: "Accepted" },
+  { key: "plan", label: "Plan" },
+  { key: "review", label: "Review" },
+  { key: "confirmed", label: "Confirmed" },
+  { key: "quoted", label: "Quote" },
+  { key: "accepted", label: "Finalised" },
   { key: "booked", label: "Booked" },
+  { key: "completed", label: "Completed" },
 ] as const;
-
-/** Plans the group sorts out itself. */
 const SELF_STEPS = [
-  { key: "voting", label: "Voting" },
-  { key: "finalised", label: "Finalised, sorted by the group" },
+  { key: "plan", label: "Plan" },
+  { key: "review", label: "Review" },
+  { key: "confirmed", label: "Confirmed" },
+  { key: "completed", label: "Completed" },
 ] as const;
 
 type Where =
   | { kind: "step"; flow: "booking" | "self"; index: number; note?: string }
   | { kind: "ended"; label: string; tone: "bad" | "neutral" };
 
-/**
- * Every status the API has, placed on its path. The `never` check makes
- * adding a status to the API a compile error here until it is placed.
- */
-function whereIs(status: RequestStatus, needsBooking: boolean): Where {
-  const flow = needsBooking ? "booking" : "self";
-  switch (status) {
-    case "draft":
-    case "voting":      return { kind: "step", flow, index: 0 };
-    case "queued":      return { kind: "step", flow: "booking", index: 1 };
-    case "under_review": return { kind: "step", flow: "booking", index: 2 };
-    case "info_needed": return { kind: "step", flow: "booking", index: 2, note: "More information needed" };
-    case "held":        return { kind: "step", flow: "booking", index: 2, note: "On hold" };
-    case "quoted":      return { kind: "step", flow: "booking", index: 3 };
-    case "accepted":    return { kind: "step", flow: "booking", index: 4, note: "Not booked yet" };
-    case "booked":      return { kind: "step", flow: "booking", index: 5 };
-    case "self_serve":  return { kind: "step", flow: "self", index: 1 };
-    case "declined":    return { kind: "ended", label: "Couldn't be booked", tone: "bad" };
-    case "expired":     return { kind: "ended", label: "Expired", tone: "neutral" };
-    case "cancelled":   return { kind: "ended", label: "Cancelled", tone: "neutral" };
-    default: {
-      const unhandled: never = status;
-      throw new Error(`Unhandled plan status: ${String(unhandled)}`);
-    }
-  }
+function whereIs(plan: TimelinePlan, now = Date.now()): Where {
+  const { status, needs_booking: needsBooking } = plan;
+  // A quote, acceptance or booking only exists on the booking path, whatever the flag says.
+  const bookingOnly = status === "quoted" || status === "accepted" || status === "booked";
+  const flow = !bookingOnly && (status === "self_serve" || !needsBooking) ? "self" : "booking";
+  if (status === "declined") return { kind: "ended", label: "Couldn't be booked", tone: "bad" };
+  if (status === "expired") return { kind: "ended", label: "Expired", tone: "neutral" };
+  if (status === "cancelled") return { kind: "ended", label: "Cancelled", tone: "neutral" };
+  const stage = planStage(plan, now);
+  const index = stage === "completed" ? (flow === "self" ? 3 : 6)
+    : stage === "booked" ? 5 : stage === "finalised" ? 4 : stage === "quote" ? 3
+    : stage === "confirmed" ? 2 : stage === "review" ? 1 : 0;
+  const note = status === "info_needed" ? "More information needed"
+    : status === "held" ? "On hold"
+    : status === "accepted" ? (plan.paid ? "Payment received · not booked yet" : "Payment happens here · not booked yet")
+    : stage === "confirmed" && needsBooking ? "Booking details locked · not booked yet" : undefined;
+  return { kind: "step", flow, index, note };
 }
 
-export const isEnded = (status: RequestStatus): boolean => whereIs(status, true).kind === "ended";
+export const isEnded = (status: RequestStatus): boolean => whereIs({ status, needs_booking: true }).kind === "ended";
 
-export type TimelinePlan = {
+export type TimelinePlan = PlanFacts & {
   status: RequestStatus;
   needs_booking: boolean;
   decline_reason?: string | null;
@@ -113,8 +106,8 @@ export function stepSentence(steps: readonly TimelineStep[], index: number): str
   return `Step ${index + 1} of ${steps.length}, ${state}: ${step.label}${step.note ? `, ${step.note.toLowerCase()}` : ""}`;
 }
 
-export function planTimeline(plan: TimelinePlan): Timeline {
-  const at = whereIs(plan.status, plan.needs_booking);
+export function planTimeline(plan: TimelinePlan, now = Date.now()): Timeline {
+  const at = whereIs(plan, now);
   if (at.kind === "ended") {
     return { kind: "ended", label: at.label, reason: endedReason(plan), tone: at.tone };
   }
@@ -145,33 +138,24 @@ export function nextStep(plan: TimelinePlan, viewer: NextStepViewer): string {
   const organiser = viewer.organiserName?.trim() || "The organiser";
   switch (plan.status) {
     case "draft":
+      return viewer.isOrganiser ? "Review the plan with your group, then confirm the booking details." : `${organiser} reviews the plan and confirms the details.`;
     case "voting":
-      if (!plan.needs_booking) {
-        return viewer.isOrganiser
-          ? "Finalise once enough people have said yes. The group then sorts out the rest."
-          : `${organiser} finalises once enough people have said yes. The group then sorts out the rest.`;
-      }
-      return viewer.isOrganiser
-        ? "Finalise once enough people have said yes. WIBEZ then looks at it. Only explicit yes votes count."
-        : `${organiser} finalises once enough people have said yes. WIBEZ then looks at it.`;
+      return viewer.isOrganiser ? "Confirm the venue, time and exact number of people before requesting a quote. Votes stay unchanged." : `${organiser} confirms the details before requesting a quote.`;
     case "queued":
-      return "A person at WIBEZ looks at it next. You'll get a price or a clear no.";
     case "under_review":
-      return "Someone at WIBEZ is working on it. You'll get a price or a clear no.";
     case "info_needed":
-      return "WIBEZ needs a bit more from the group before it can price this. Answers are still open.";
     case "held":
-      return "WIBEZ has paused this plan for now. Nothing is needed from you yet.";
+      if (!plan.decided_at) return viewer.isOrganiser ? "Confirm all booking details before requesting a quote." : `${organiser} must confirm the booking details first.`;
+      return "Booking details are confirmed. Cloud AI prepares the requested quote, then an admin checks it before it is shared. Nothing is booked yet.";
     case "quoted":
-      return viewer.canAccept
-        ? "A price is ready. Accept it to move on to payment. Nothing is booked yet."
-        : `A price is ready. ${organiser} or a group admin accepts it for the group. Nothing is booked yet.`;
+      return viewer.canAccept ? "Your admin-approved quote is ready. Accept to finalise and pay, reject it, or request a change at the same venue for the same activity. Nothing is booked yet."
+        : `An admin-approved quote is ready for ${organiser} to accept or reject. Nothing is booked yet.`;
     case "accepted":
-      return "Accepted, but not booked yet. WIBEZ is making the booking and it counts only once it is confirmed here.";
+      return "Finalised. Complete payment here; the admin verifies payment before booking. Not booked yet.";
     case "booked":
-      return "WIBEZ has confirmed this booking.";
+      return planStage(plan) === "completed" ? "This plan is completed." : "WIBEZ has confirmed this booking.";
     case "self_serve":
-      return "Finalised. There is no booking through WIBEZ, so the group sorts out the rest.";
+      return planStage(plan) === "completed" ? "This plan is completed." : "Confirmed. There is no booking through WIBEZ, so the group sorts out the rest.";
     case "declined":
     case "expired":
     case "cancelled":
@@ -185,10 +169,11 @@ export function nextStep(plan: TimelinePlan, viewer: NextStepViewer): string {
 
 /* ── actions ────────────────────────────────────────────────────────────── */
 
-export type PlanActionKind = "finalise" | "accept_quote" | "transfer_organiser" | "cancel";
+export type PlanActionKind = "review" | "finalise" | "accept_quote" | "transfer_organiser" | "cancel";
 
 export const ACTION_LABELS: Record<PlanActionKind, string> = {
-  finalise: "Finalise plan",
+  review: "Review plan",
+  finalise: "Confirm details",
   accept_quote: "Accept quote",
   transfer_organiser: "Transfer organiser",
   cancel: "Cancel plan",
@@ -198,6 +183,7 @@ export type GroupRole = "owner" | "admin" | "member";
 
 export type ActionInput = {
   status: RequestStatus;
+  decided_at?: string | Date | null;
   isOrganiser: boolean;
   /** The viewer's role in the plan's group; null while it is not known. */
   role: GroupRole | null;
@@ -221,12 +207,13 @@ export type PlanActions = { primary: PlanActionKind | null; secondary: PlanActio
  * group admin's (`requireOrganiserOrGroupAdmin` in the API). An archived group
  * is read-only in the app, so it offers nothing.
  */
-export function planActions({ status, isOrganiser, role, archived, hasOtherMembers = true }: ActionInput): PlanActions {
+export function planActions({ status, decided_at, isOrganiser, role, archived, hasOtherMembers = true }: ActionInput): PlanActions {
   if (archived) return { primary: null, secondary: [] };
   const steward = isStewardRole({ isOrganiser, role });
   const primary: PlanActionKind | null =
-    canEditPlan(status) && isOrganiser ? "finalise"
-    : status === "quoted" && steward ? "accept_quote"
+    status === "draft" && isOrganiser ? "review"
+    : isOrganiser && (status === "voting" || (!decided_at && ["queued", "under_review", "info_needed", "held"].includes(status))) ? "finalise"
+    : status === "quoted" && isOrganiser ? "accept_quote"
     : null;
   const secondary: PlanActionKind[] = [];
   if (isOrganiser && !isEnded(status) && hasOtherMembers) secondary.push("transfer_organiser");

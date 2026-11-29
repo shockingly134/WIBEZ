@@ -5,7 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { sql } from "../db";
-import { cleanupUsers, daysFromNow, get, makeUser, post, put } from "./helpers";
+import { cleanupUsers, daysFromNow, get, makeUser, post, put, quotePlan } from "./helpers";
 
 let owner: string, m2: string, outsider: string, admin: string, groupId: string;
 const VENUE = "Upcoming Hall";
@@ -35,16 +35,17 @@ async function draft(title: string, days: number, overrides: Record<string, unkn
 
 /** Walks a plan to booked, the way the existing suites do. */
 async function booked(title: string, days: number, m2Vote: "in" | "out" = "in") {
-  const id = await draft(title, days);
+  const id = await draft(title, days, { venue_preference: VENUE });
   await put(owner, `/requests/${id}/vote`, { vote: "in" });
   await put(m2, `/requests/${id}/vote`, { vote: m2Vote });
-  await post(owner, `/requests/${id}/submit`);
+  await post(owner, `/requests/${id}/decide`, { window_index: 0, headcount: 2 });
   await post(admin, `/admin/requests/${id}/transition`, { to: "under_review" });
-  await post(admin, `/admin/requests/${id}/quote`, {
+  await quotePlan(owner, admin, id, {
     line_items: [{ label: "Court", qty: 1, unit_cents: 4200 }],
-    chosen_window: { start: daysFromNow(days), end: daysFromNow(days + 0.1) },
   });
   await post(owner, `/requests/${id}/accept-quote`);
+  await sql`INSERT INTO payments (user_id, request_id, kind, rail, amount_cents, status, captured_at)
+            VALUES (${owner}, ${id}, 'activity', 'paynow', 4600, 'captured', now())`;
   const r = await post(admin, `/admin/requests/${id}/book`, { vendor: VENUE });
   expect(r.status).toBe(201);
   return id;

@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { sql } from "../db";
-import { cleanupUsers, daysFromNow, del, get, makeUser, patch, post, put } from "./helpers";
+import { cleanupUsers, daysFromNow, del, get, makeUser, patch, post, put, quotePlan } from "./helpers";
 
 /**
  * One test per bug found in the 2026-08-26 hunt. Grouped by what went wrong
@@ -8,7 +9,9 @@ import { cleanupUsers, daysFromNow, del, get, makeUser, patch, post, put } from 
  * and the pattern is the thing worth remembering.
  */
 
-let a: string, b: string, outsider: string, admin: string, groupId: string;
+let a: string, b: string, outsider: string, admin: string, groupId: string, inviteToken: string;
+/** Quote requests are capped per organiser per day, so each priced plan gets its own organiser. */
+const organiserOf = new Map<string, string>();
 const created: string[] = [];
 
 const WINDOW = { start: daysFromNow(7), end: daysFromNow(7.1) };
@@ -19,6 +22,7 @@ beforeAll(async () => {
   created.push(a, b, outsider, admin);
   const g = await post(a, "/groups", { name: "Regression Group" });
   groupId = g.body.data.id;
+  inviteToken = g.body.data.invite.token;
   await post(b, `/invites/${g.body.data.invite.token}/accept`);
   await sql`INSERT INTO venues (name, address, activity_type, bookable)
             VALUES ('Regression Hall', '8 Test Rd', 'badminton', TRUE)
@@ -32,8 +36,8 @@ afterAll(async () => {
   await sql.end();
 });
 
-async function newRequest(over: Record<string, unknown> = {}) {
-  const r = await post(a, `/groups/${groupId}/requests`, {
+async function newRequest(over: Record<string, unknown> = {}, by = a) {
+  const r = await post(by, `/groups/${groupId}/requests`, {
     activity_type: "badminton", title: "Regression",
     preferred_windows: [{ ...WINDOW, preference: 0 }],
     headcount_requested: 2, budget_per_head_cents: 1500, ...over,
@@ -42,21 +46,42 @@ async function newRequest(over: Record<string, unknown> = {}) {
 }
 
 async function underReview() {
-  const id = await newRequest();
+  const o = await makeUser();
+  created.push(o);
+  await post(o, `/invites/${inviteToken}/accept`);
+  const id = await newRequest({ venue_preference: "Regression Hall" }, o);
+  organiserOf.set(id, o);
   await put(a, `/requests/${id}/vote`, { vote: "in" });
   await put(b, `/requests/${id}/vote`, { vote: "in" });
-  await post(a, `/requests/${id}/submit`);
+  await post(o, `/requests/${id}/decide`, { window_index: 0, headcount: 2 });
   await post(admin, `/admin/requests/${id}/transition`, { to: "under_review" });
   return id;
 }
 
 async function quoted() {
   const id = await underReview();
-  await post(admin, `/admin/requests/${id}/quote`, {
-    line_items: [{ label: "Court", qty: 1, unit_cents: 4200 }], chosen_window: WINDOW,
+  await quotePlan(organiserOf.get(id)!, admin, id, {
+    line_items: [{ label: "Court", qty: 1, unit_cents: 4200 }],
   });
   return id;
 }
+
+/** The organiser asks for a quote, and gets back the request the admin must price. */
+const askQuote = (id: string, revision?: unknown) =>
+  post(organiserOf.get(id)!, `/requests/${id}/quote-requests`, { idempotency_key: randomUUID(), ...(revision ? { revision } : {}) });
+
+/** A second price for a plan already quoted goes through a quote change (a new headcount). */
+async function requote(id: string, line_items: { label: string; qty: number; unit_cents: number }[]) {
+  const change = await askQuote(id, { chosen_window: WINDOW, headcount: 3 });
+  return post(admin, `/admin/requests/${id}/quote`, {
+    line_items, chosen_window: change.body.data.snapshot.chosen_window, quote_request_id: change.body.data.id,
+  });
+}
+
+/** The activity payment the console needs to see before it will book (4200 + S$2 x 2 heads). */
+const paid = (id: string) => sql`
+  INSERT INTO payments (user_id, request_id, kind, rail, amount_cents, status, captured_at)
+  VALUES (${a}, ${id}, 'activity', 'paynow', 4600, 'captured', now())`;
 
 // ── Actions people repeat ────────────────────────────────────────────────────
 // Buttons a real person taps twice must not answer with a state-machine error.
@@ -74,8 +99,8 @@ describe("repeated actions are idempotent", () => {
 
   it("accepting the same quote twice is not an error for a permitted caller", async () => {
     const id = await quoted();
-    await post(a, `/requests/${id}/accept-quote`);
-    const again = await post(a, `/requests/${id}/accept-quote`);
+    await post(organiserOf.get(id)!, `/requests/${id}/accept-quote`);
+    const again = await post(organiserOf.get(id)!, `/requests/${id}/accept-quote`);
     expect(again.status).toBe(200);
     expect(again.body.data.status).toBe("accepted");
   });
@@ -215,9 +240,11 @@ describe("an archived group is closed for writes", () => {
 describe("money records stay consistent", () => {
   it("a quote the state machine rejects leaves no quote row behind", async () => {
     const id = await underReview();
-    await post(admin, `/admin/requests/${id}/transition`, { to: "held", reason: "x" });
+    const asked = await askQuote(id);
+    await post(admin, `/admin/requests/${id}/transition`, { to: "declined", reason: "x" });
     await post(admin, `/admin/requests/${id}/quote`, {
-      line_items: [{ label: "Court", qty: 1, unit_cents: 4200 }], chosen_window: WINDOW,
+      line_items: [{ label: "Court", qty: 1, unit_cents: 4200 }],
+      chosen_window: asked.body.data.snapshot.chosen_window, quote_request_id: asked.body.data.id,
     });
     const [{ n }] = await sql`SELECT count(*)::int AS n FROM quotes WHERE request_id = ${id}`;
     expect(n).toBe(0);
@@ -225,9 +252,7 @@ describe("money records stay consistent", () => {
 
   it("re-quoting supersedes the old price instead of leaving two live", async () => {
     const id = await quoted();
-    await post(admin, `/admin/requests/${id}/quote`, {
-      line_items: [{ label: "Second", qty: 1, unit_cents: 5000 }], chosen_window: WINDOW,
-    });
+    await requote(id, [{ label: "Second", qty: 1, unit_cents: 5000 }]);
     const rows = await sql`SELECT status FROM quotes WHERE request_id = ${id}`;
     expect(rows.filter((r) => r.status === "sent")).toHaveLength(1);
     expect(rows.filter((r) => r.status === "superseded")).toHaveLength(1);
@@ -241,9 +266,7 @@ describe("money records stay consistent", () => {
     // the request is the expired one, and `/admin/cron/tick` is global — a tick
     // from another test file landing in that gap expired the request and made
     // this fail only when the whole suite ran.
-    await post(admin, `/admin/requests/${id}/quote`, {
-      line_items: [{ label: "New", qty: 1, unit_cents: 5000 }], chosen_window: WINDOW,
-    });
+    await requote(id, [{ label: "New", qty: 1, unit_cents: 5000 }]);
     await sql`
       UPDATE quotes SET expires_at = NOW() - interval '1 hour'
       WHERE request_id = ${id} AND status = 'superseded'`;
@@ -255,7 +278,8 @@ describe("money records stay consistent", () => {
 
   it("booking twice leaves one booking, not two", async () => {
     const id = await quoted();
-    await post(a, `/requests/${id}/accept-quote`);
+    await post(organiserOf.get(id)!, `/requests/${id}/accept-quote`);
+    await paid(id);
     await post(admin, `/admin/requests/${id}/book`, { vendor: "Regression Hall" });
     await post(admin, `/admin/requests/${id}/book`, { vendor: "Regression Hall" });
     const [{ n }] = await sql`SELECT count(*)::int AS n FROM bookings WHERE request_id = ${id}`;
@@ -264,9 +288,10 @@ describe("money records stay consistent", () => {
 
   it("refuses a total that could not fit the column", async () => {
     const id = await underReview();
+    const asked = await askQuote(id);
     const q = await post(admin, `/admin/requests/${id}/quote`, {
       line_items: [{ label: "Huge", qty: 1000000, unit_cents: 2000000000 }],
-      chosen_window: WINDOW,
+      chosen_window: asked.body.data.snapshot.chosen_window, quote_request_id: asked.body.data.id,
     });
     expect(q.status).toBe(400);
     expect(q.body.error.code).toBe("total_out_of_range");
@@ -274,11 +299,15 @@ describe("money records stay consistent", () => {
 
   it("refuses a quote window that ends before it starts", async () => {
     const id = await underReview();
+    const asked = await askQuote(id);
     const q = await post(admin, `/admin/requests/${id}/quote`, {
       line_items: [{ label: "Court", qty: 1, unit_cents: 4200 }],
-      chosen_window: { start: daysFromNow(9), end: daysFromNow(7) },
+      chosen_window: { start: daysFromNow(9), end: daysFromNow(7) }, quote_request_id: asked.body.data.id,
     });
-    expect(q.body.error.code).toBe("window_backwards");
+    // A backwards window can no longer get past the confirmed-time check, which runs first.
+    expect(q.status).toBe(409);
+    expect(q.body.error.code).toBe("quote_time_mismatch");
+    expect((await sql`SELECT 1 FROM quotes WHERE request_id = ${id}`)).toHaveLength(0);
   });
 
   it("refuses a venue that does not do the requested activity", async () => {
@@ -286,7 +315,7 @@ describe("money records stay consistent", () => {
               VALUES ('Wrong Sport', '9 Test Rd', 'kayaking', TRUE) ON CONFLICT DO NOTHING`;
     const [v] = await sql`SELECT id FROM venues WHERE name = 'Wrong Sport'`;
     const id = await quoted();
-    await post(a, `/requests/${id}/accept-quote`);
+    await post(organiserOf.get(id)!, `/requests/${id}/accept-quote`);
     const r = await post(admin, `/admin/requests/${id}/book`, {
       vendor: "Wrong Sport", venue_id: v!.id,
     });
@@ -403,7 +432,8 @@ describe("voting and attendance windows", () => {
     // They attended. Leaving the group later does not change that, and their
     // meter should say so.
     const id = await quoted();
-    await post(a, `/requests/${id}/accept-quote`);
+    await post(organiserOf.get(id)!, `/requests/${id}/accept-quote`);
+    await paid(id);
     await post(admin, `/admin/requests/${id}/book`, { vendor: "Regression Hall" });
     await sql`UPDATE group_members SET left_at = NOW()
               WHERE group_id = ${groupId} AND user_id = ${b}`;
