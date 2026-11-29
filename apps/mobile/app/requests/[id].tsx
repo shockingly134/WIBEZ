@@ -1,8 +1,8 @@
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
@@ -39,6 +39,7 @@ export default function RequestScreen() {
   const { data, error, loading, reload } = useApi(() => api.getRequest(id!), [id]);
   const pending = useApi(() => api.pendingVoters(id!), [id]);
   const me = useApi(() => api.me(), []);
+  const reviewSettings = useApi(() => api.planReviewSettings(), []);
   const members = useApi(() => data ? api.listMembers(data.group_id) : Promise.resolve([]), [data?.group_id]);
   const group = useApi(() => data ? api.getGroup(data.group_id) : Promise.resolve(null), [data?.group_id]);
   const meCard: Me | null = useMemo(() => me.data
@@ -48,6 +49,7 @@ export default function RequestScreen() {
   const refreshCards = cards.refresh;
   const entry = id ? cards.state.plans[id] : undefined;
 
+  const reviewScroll = useRef<ScrollView>(null);
   const [nudged, setNudged] = useState<Set<string>>(new Set());
   const [nudgeError, setNudgeError] = useState<string | null>(null);
   const [chosenWindow, setChosenWindow] = useState<number | null>(null);
@@ -56,6 +58,20 @@ export default function RequestScreen() {
   const [transferOpen, setTransferOpen] = useState(false);
   const [transferError, setTransferError] = useState<string | null>(null);
   const [rebookError, setRebookError] = useState<string | null>(null);
+  const [reviewHeadcount, setReviewHeadcount] = useState("");
+  const [bookingNote, setBookingNote] = useState("");
+  const [reviewPrompt, setReviewPrompt] = useState(false);
+  const [skipHeadcountPrompt, setSkipHeadcountPrompt] = useState(false);
+  useEffect(() => {
+    if (data) { setReviewHeadcount(String(data.headcount_requested)); setBookingNote(data.notes ?? ""); }
+    setReviewPrompt(false); setSkipHeadcountPrompt(false); setChosenWindow(null);
+    // Initialise per plan; polling must not overwrite an in-progress edit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, data?.id]);
+
+  useEffect(() => {
+    if (reviewPrompt) requestAnimationFrame(() => reviewScroll.current?.scrollToEnd({ animated: true }));
+  }, [reviewPrompt]);
 
   // Someone else changed the plan (a status move, a new version): fetch it again.
   const entryUpdated = entry?.server.updated_at;
@@ -101,7 +117,7 @@ export default function RequestScreen() {
   );
   const counts = optionCounts(votes, windows.length);
   const finalWindow = Math.min(chosenWindow ?? popularWindow(counts), Math.max(0, windows.length - 1));
-  const picksFinalTime = isOrganiser && !archived && ["draft", "voting"].includes(r.status) && windows.length > 1;
+  const picksFinalTime = isOrganiser && !archived && ["draft", "voting"].includes(r.status);
   const canRebook = REBOOKABLE_STATUSES.has(r.status) && !archived;
 
   async function run(kind: PlanActionKind, work: () => Promise<void>, failed: string, onError = setBarError) {
@@ -115,12 +131,16 @@ export default function RequestScreen() {
   function onAction(kind: PlanActionKind) {
     if (kind === "transfer_organiser") { setBarError(null); setTransferError(null); setTransferOpen(true); return; }
     if (kind === "finalise") {
-      confirmAction(
-        "Finalise this plan?",
-        "Only people who said yes count as attendees. This confirms the time you picked.",
-        () => run("finalise", async () => { await api.decideRequest(id!, finalWindow); await refreshAll(); }, "Couldn't finalise."),
-        "Finalise", { destructive: false, dismissLabel: "Not yet" },
-      );
+      const headcount = Number(reviewHeadcount);
+      if (!/^[1-9]\d*$/.test(reviewHeadcount) || !Number.isSafeInteger(headcount) || headcount > 2_147_483_647) {
+        setBarError("Enter the exact number of people, as a whole number of at least one."); return;
+      }
+      if (!windows[finalWindow]) { setBarError("Choose a time for this plan."); return; }
+      const yesCount = votes.filter(v => v.vote === "in" && v.current_member !== false).length;
+      if (headcount !== yesCount && !reviewSettings.data?.skip_headcount_confirmation) {
+        setReviewPrompt(true); return;
+      }
+      void confirmReview();
     } else if (kind === "cancel") {
       confirmAction(
         CANCEL_CONFIRM.title, CANCEL_CONFIRM.message,
@@ -136,6 +156,18 @@ export default function RequestScreen() {
         router.push({ pathname: "/requests/pay", params: { id: id! } });
       }, "Couldn't accept.");
     }
+  }
+
+  async function confirmReview() {
+    await run("finalise", async () => {
+      if (reviewPrompt && skipHeadcountPrompt) {
+        await api.updatePlanReviewSettings({ skip_headcount_confirmation: true });
+        await reviewSettings.reload();
+      }
+      await api.decideRequest(id!, { window_index: finalWindow, headcount: Number(reviewHeadcount), note: bookingNote });
+      setReviewPrompt(false);
+      await refreshAll();
+    }, "Couldn't confirm the plan.");
   }
 
   async function nudge(userId: string) {
@@ -162,7 +194,7 @@ export default function RequestScreen() {
 
   return (
     <Screen>
-      <ScrollView
+      <ScrollView ref={reviewScroll} keyboardShouldPersistTaps="handled"
         contentContainerStyle={[styles.content, { paddingBottom: barShown ? space.xl : space.xxl + insets.bottom }]}
         refreshControl={
           <RefreshControl refreshing={loading} onRefresh={refreshAll} tintColor={t.dim} />
@@ -192,6 +224,12 @@ export default function RequestScreen() {
             <View style={{ gap: space.sm }}><Skeleton height={48} /><Skeleton height={48} /></View>
           )}
         </Card>
+
+        {r.notes && !picksFinalTime && <Card style={{ gap: space.sm }}>
+          <SectionLabel>Private booking note</SectionLabel>
+          <Text style={styles.quiet}>Only you and the WIBEZ admin can see this.</Text>
+          <Text style={{ color: t.text }}>{r.notes}</Text>
+        </Card>}
 
         {quote && ["quoted", "accepted", "booked"].includes(r.status) ? (
           <LinearGradient
@@ -277,8 +315,8 @@ export default function RequestScreen() {
 
         {picksFinalTime && (
           <Card style={{ gap: space.sm }}>
-            <SectionLabel>Time to finalise on</SectionLabel>
-            <Text style={styles.quiet}>Only people who said yes count. Pick the time you&apos;ll lock in. Singapore time.</Text>
+            <SectionLabel>Confirm the booking details</SectionLabel>
+            <Text style={styles.quiet}>Choose the time and exact number to book for. Votes stay unchanged. Singapore time.</Text>
             <View accessibilityRole="radiogroup" accessibilityLabel="Time to finalise on" style={{ gap: space.xs }}>
               {windows.map((w, i) => {
                 const on = finalWindow === i;
@@ -295,6 +333,26 @@ export default function RequestScreen() {
                 );
               })}
             </View>
+            <Text style={styles.quiet}>Exact number of people</Text>
+            <TextInput accessibilityLabel="Exact number of people" keyboardType="number-pad" value={reviewHeadcount}
+              onChangeText={value => { setReviewHeadcount(value); setReviewPrompt(false); }} editable={!busy}
+              style={{ minHeight: 48, padding: 12, borderWidth: 1, borderColor: t.border, borderRadius: radius.md, color: t.text, backgroundColor: t.surface }} />
+            <Text style={styles.quiet}>Booking note (optional, organiser and WIBEZ admin only)</Text>
+            <TextInput accessibilityLabel="Private booking note" multiline maxLength={500} value={bookingNote}
+              onChangeText={setBookingNote} editable={!busy} placeholder="Anything the admin should know?" placeholderTextColor={t.muted}
+              style={{ minHeight: 96, padding: 12, borderWidth: 1, borderColor: t.border, borderRadius: radius.md, color: t.text, backgroundColor: t.surface }} />
+            <Text style={styles.quiet}>{bookingNote.length}/500</Text>
+            {reviewPrompt && <View style={{ gap: space.sm }} accessibilityLiveRegion="polite">
+              <Text style={{ color: t.text, fontWeight: "700" }}>Are you sure this is the exact number?</Text>
+              <Text style={styles.quiet}>You entered {reviewHeadcount} people. This does not change anyone’s vote.</Text>
+              <Touchable accessibilityRole="checkbox" checked={skipHeadcountPrompt} accessibilityLabel="Don't show this headcount warning again"
+                onPress={() => setSkipHeadcountPrompt(value => !value)} style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 48 }}>
+                <Ionicons name={skipHeadcountPrompt ? "checkbox" : "square-outline"} size={24} color={t.violet} />
+                <Text style={styles.quiet}>Don’t show this again</Text>
+              </Touchable>
+              <Button label="Yes, confirm this number" disabled={!!busy} onPress={() => void confirmReview()} />
+              <Button label="No, let me change it" variant="secondary" disabled={!!busy} onPress={() => setReviewPrompt(false)} />
+            </View>}
           </Card>
         )}
 

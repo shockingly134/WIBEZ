@@ -115,6 +115,7 @@ export const users = pgTable("users", {
   password_hash: text("password_hash"),
   password_changed_at: timestamp("password_changed_at", { withTimezone: true }),
   role:         userRoleEnum("role").notNull().default("member"),
+  skip_headcount_confirmation: boolean("skip_headcount_confirmation").notNull().default(false),
   created_at:   timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   deleted_at:   timestamp("deleted_at", { withTimezone: true }),
 }, (t) => ({

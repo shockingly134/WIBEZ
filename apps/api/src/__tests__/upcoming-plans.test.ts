@@ -54,7 +54,7 @@ async function booked(title: string, days: number, m2Vote: "in" | "out" = "in") 
 async function noBooking(title: string, days: number) {
   const id = await draft(title, days, { needs_booking: false });
   await put(owner, `/requests/${id}/vote`, { vote: "in" });
-  const r = await post(owner, `/requests/${id}/decide`);
+  const r = await post(owner, `/requests/${id}/decide`, { window_index: 0, headcount: 3 });
   expect(r.body.data.request.status).toBe("self_serve");
   return id;
 }

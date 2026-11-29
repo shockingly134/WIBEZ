@@ -1,7 +1,7 @@
 import { tavilyUsage } from "../services/tavily-usage";
 import { Hono } from "hono";
 import { z } from "zod";
-import { RequestStatusSchema, text } from "@wibez/core";
+import { chosenTime, withDefaultEnd, RequestStatusSchema, text } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, conflict, notFound, ok } from "../http";
 import { requireAdmin, requireAuth } from "../middleware/auth";
@@ -431,31 +431,6 @@ adminRoutes.post("/requests/:id/quote", async (c) => {
   const [req] = await sql`SELECT * FROM activity_requests WHERE id = ${id}::uuid`;
   if (!req) throw notFound("request_not_found", "No such request");
 
-  const headcount = b.headcount ?? req.headcount_confirmed ?? req.headcount_requested;
-  if (headcount < 1) throw badRequest("no_headcount", "Nobody has confirmed yet");
-
-  // A window that ends before it starts would go onto a receipt and into a
-  // vendor call. Cheaper to catch here than to explain to a group on the day.
-  if (Date.parse(b.chosen_window.end) <= Date.parse(b.chosen_window.start)) {
-    throw badRequest("window_backwards", "The window has to end after it starts");
-  }
-
-  const venueTotal = b.line_items.reduce((sum, li) => sum + li.qty * li.unit_cents, 0);
-  const platformFee = PLATFORM_FEE_PER_HEAD_CENTS * headcount;
-  const total = venueTotal + platformFee;
-
-  // Money is integer cents in an int4 column. A fat-fingered line item used to
-  // reach the insert and come back as a 500; the real answer is that the number
-  // is wrong, and this is a quote for a badminton court.
-  const MAX_CENTS = 2_147_483_647;
-  if (!Number.isSafeInteger(total) || total > MAX_CENTS || total < 0) {
-    throw badRequest("total_out_of_range", "That total is not a plausible amount");
-  }
-  // Rounded up so the group never collects less than the bill.
-  const perHead = Math.ceil(total / headcount);
-
-  const expires = new Date(Date.now() + (b.ttl_hours ?? 48) * 3_600_000);
-
   /**
    * One transaction: the quote row and the status move stand or fall together.
    * Quoting a request the state machine will not accept used to insert the row
@@ -466,10 +441,46 @@ adminRoutes.post("/requests/:id/quote", async (c) => {
    * off the back of the older one while a live price was on the table.
    */
   const quote = await sql.begin(async (tx) => {
-    const [locked] = await tx`SELECT status FROM activity_requests WHERE id = ${id}::uuid FOR UPDATE`;
+    const [locked] = await tx`SELECT * FROM activity_requests WHERE id = ${id}::uuid FOR UPDATE`;
     if (!["queued", "under_review", "info_needed", "quoted", "held"].includes(locked?.status as string)) {
       throw conflict("request_not_quotable", "This request can no longer receive a quote");
     }
+    if (locked!.decided_at) {
+      const selected = chosenTime({ status: locked!.status, decided_at: locked!.decided_at,
+        preferred_windows: locked!.preferred_windows, selected_window_index: locked!.selected_window_index });
+      if (!selected) throw conflict("confirmed_time_missing", "The confirmed time is missing. Ask the organiser to review it.");
+      const time = withDefaultEnd(selected);
+      if (Date.parse(b.chosen_window.start) !== time.start || Date.parse(b.chosen_window.end) !== time.end)
+        throw conflict("quote_time_mismatch", "Quote the time confirmed by the organiser");
+      if (b.headcount !== undefined && b.headcount !== locked!.headcount_requested)
+        throw conflict("quote_headcount_mismatch", "Quote the number confirmed by the organiser");
+    }
+
+    const headcount = locked!.decided_at ? locked!.headcount_requested : (b.headcount ?? locked!.headcount_confirmed ?? locked!.headcount_requested);
+    if (headcount < 1) throw badRequest("no_headcount", "Nobody has confirmed yet");
+
+    // A window that ends before it starts would go onto a receipt and into a
+    // vendor call. Cheaper to catch here than to explain to a group on the day.
+    if (Date.parse(b.chosen_window.end) <= Date.parse(b.chosen_window.start)) {
+      throw badRequest("window_backwards", "The window has to end after it starts");
+    }
+
+    const venueTotal = b.line_items.reduce((sum, li) => sum + li.qty * li.unit_cents, 0);
+    const platformFee = PLATFORM_FEE_PER_HEAD_CENTS * headcount;
+    const total = venueTotal + platformFee;
+
+    // Money is integer cents in an int4 column. A fat-fingered line item used to
+    // reach the insert and come back as a 500; the real answer is that the number
+    // is wrong, and this is a quote for a badminton court.
+    const MAX_CENTS = 2_147_483_647;
+    if (!Number.isSafeInteger(total) || total > MAX_CENTS || total < 0) {
+      throw badRequest("total_out_of_range", "That total is not a plausible amount");
+    }
+    // Rounded up so the group never collects less than the bill.
+    const perHead = Math.ceil(total / headcount);
+
+    const expires = new Date(Date.now() + (b.ttl_hours ?? 48) * 3_600_000);
+
     await tx`
       UPDATE quotes SET status = 'superseded'
       WHERE request_id = ${id}::uuid AND status = 'sent'`;

@@ -1,4 +1,5 @@
 import { adminApi, formatCentsSGD, sgTime } from "@/lib/api";
+import { withDefaultEnd } from "@wibez/core";
 
 export const dynamic = "force-dynamic";
 
@@ -35,8 +36,10 @@ export default async function QuoteBuilderPage({
 
   const r = detail.request;
   const windows = (r.preferred_windows ?? []) as { start: string; end: string }[];
-  const headcount = r.headcount_confirmed || r.headcount_requested;
-  const first = windows[0];
+  const confirmed = !!r.decided_at;
+  const headcount = confirmed ? r.headcount_requested : (r.headcount_confirmed || r.headcount_requested);
+  const first = windows[confirmed ? r.selected_window_index ?? 0 : 0];
+  const confirmedEnd = first ? new Date(withDefaultEnd({ start: Date.parse(first.start), end: first.end ? Date.parse(first.end) : null }).end).toISOString() : "";
 
   /**
    * Most bookings are the same court at the same price as last month, so the
@@ -120,20 +123,18 @@ export default async function QuoteBuilderPage({
           <h2 className="text-sm font-semibold text-neutral-400 uppercase tracking-wide mb-2">
             Chosen window
           </h2>
-          {windows.length > 0 && (
-            <p className="text-xs text-neutral-500 mb-2">
-              They asked for {windows.length} window{windows.length === 1 ? "" : "s"};
-              the first is pre-filled.
-            </p>
-          )}
-          <div className="grid grid-cols-2 gap-2">
-            <input name="start" type="datetime-local"
-                   defaultValue={first ? sgLocalInput(first.start) : ""}
-                   className="bg-neutral-900 border border-neutral-800 rounded px-3 py-2 text-sm" />
-            <input name="end" type="datetime-local"
-                   defaultValue={first ? sgLocalInput(first.end) : ""}
-                   className="bg-neutral-900 border border-neutral-800 rounded px-3 py-2 text-sm" />
-          </div>
+          {confirmed ? <>
+            <p className="text-neutral-300">{first ? `${sgTime(first.start)} – ${sgTime(confirmedEnd)}` : "Confirmed time missing"}</p>
+            <p className="text-neutral-400 mt-2">Confirmed by the organiser for {headcount} people. A different time or number needs a revised plan.</p>
+            <input type="hidden" name="start" value={first?.start ?? ""} />
+            <input type="hidden" name="end" value={confirmedEnd} />
+          </> : <>
+            <p className="text-xs text-neutral-500 mb-2">Legacy request: choose a window before sending the quote.</p>
+            <div className="grid grid-cols-2 gap-2">
+              <input name="start" type="datetime-local" defaultValue={first ? sgLocalInput(first.start) : ""} className="bg-neutral-900 border border-neutral-800 rounded px-3 py-2 text-sm" />
+              <input name="end" type="datetime-local" defaultValue={first ? sgLocalInput(first.end) : ""} className="bg-neutral-900 border border-neutral-800 rounded px-3 py-2 text-sm" />
+            </div>
+          </>}
         </section>
 
         <section>

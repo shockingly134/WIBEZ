@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { BUDGET_COMFORT_ABOVE_LIMIT, PlanningProfileInputSchema, normaliseMobile, normaliseUen, text, wibezBand } from "@wibez/core";
+import { PlanReviewSettingsSchema, BUDGET_COMFORT_ABOVE_LIMIT, PlanningProfileInputSchema, normaliseMobile, normaliseUen, text, wibezBand } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
@@ -12,6 +12,19 @@ import { planningLimitsEnabled } from "../env";
 
 export const profileRoutes = new Hono();
 profileRoutes.use("*", requireAuth);
+
+// Account-wide, private preference. It never changes server validation.
+profileRoutes.get("/me/plan-review-settings", async (c) => {
+  const [row] = await sql`SELECT skip_headcount_confirmation FROM users WHERE id = ${c.get("actor").id}`;
+  return ok(c, row);
+});
+profileRoutes.put("/me/plan-review-settings", async (c) => {
+  const parsed = PlanReviewSettingsSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) throw badRequest("invalid_body", "Choose whether to show headcount confirmations");
+  const [row] = await sql`UPDATE users SET skip_headcount_confirmation = ${parsed.data.skip_headcount_confirmation}
+    WHERE id = ${c.get("actor").id} RETURNING skip_headcount_confirmation`;
+  return ok(c, row);
+});
 
 // ── first-run planning profile (sealed: only the member, and the ranking engine) ──
 profileRoutes.use("/me/planning-profile", async (_c, next) => {

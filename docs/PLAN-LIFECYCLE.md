@@ -29,6 +29,17 @@ Plans with no booking: Proposed → Review → Confirmed → Completed.
 - An optional booking note (about 500 characters) goes to the admin with the request. Only the admin and the organiser can see it.
 - The organiser can ask for a revised quote with a different number or other changes.
 
+### Review confirmation contract (PR 2a)
+
+- `POST /requests/:id/decide` requires `window_index` and a positive integer `headcount`. Optional `note` is trimmed, limited to 500 characters and stored as `notes`; blank means `null`.
+- `headcount_requested` holds the organiser's booking number. `headcount_confirmed` remains the current members' explicit "in" count. Confirmation does not change the plan version or supersede votes.
+- Every plan response from the requests routes hides `notes` from everyone except the current organiser and platform admin, including nested mutation responses. Handing over the organiser role transfers access to that note; group ownership or a group-admin role alone does not grant access.
+- Authenticated `GET` / `PUT /me/plan-review-settings` reads or writes only the caller's `skip_headcount_confirmation` flag. It defaults to `false`; Profile → Settings → Plan confirmations restores the warning. Skipping the warning never relaxes server validation.
+- Quotes for plans with `decided_at` must use the selected time and `headcount_requested`. The admin form displays these as fixed values; the API checks them under the plan's row lock and computes the fee and per-person amount from the stated number. Unknown end times use the shared two-hour default.
+- Older queued plans without `decided_at` retain the existing quote flow. They are not silently treated as having a confirmed window.
+
+Apply migration `0040_graceful_random.sql` before deploying the API and clients. Older clients that omit confirmation fields receive a validation error. The private conversation and change checks described below remain PR 2b/2c work.
+
 ## Money
 
 - The organiser accepts the quote. The PayNow QR shows on the plan card and anyone in the group can pay it. A member taps "I've paid"; the admin checks the account and captures it.
@@ -41,7 +52,32 @@ Plans with no booking: Proposed → Review → Confirmed → Completed.
 
 - Organiser contact details are collected only when a booking needs them, with consent naming the venue, stored with that booking and deleted after the event. If the organiser declines, the admin cancels or uses the WIBEZ company email.
 - Indemnity names: each participant confirms their own.
-- The admin asks for more information in a private thread on the plan (status `info_needed`); the organiser gets a notification and a reply box. Group members do not see it.
+- Each plan has one private organiser–admin conversation, never seen by other members.
+  - **The organiser** can only send a **change suggestion** (number of people, date or time), from Review until the quote is accepted. They can reply freely only after the admin opens a conversation.
+  - **The admin** can message at any stage from Review onwards, and closes the case once it is solved or the change is made.
+- **Booking note:** the organiser's optional note at Review is stored in `notes` and visible only to the organiser and the admin.
+
+## Change suggestions
+
+1. The organiser sends a suggestion. Date/time and number of people are required fields at Review; a suggestion changes one or more of them.
+2. **Code** rejects what is impossible on its face: a past date, under 24 hours away, zero people, the wrong stage, or a fourth requote.
+3. **On-device AI** (Gemini Nano) reads the note and checks whether it looks possible.
+4. **Cloud AI** (Gemini through Firebase AI Logic) takes a second look, at anything the note asks for: time, date, number of people, venue rules, opening hours, capacity, additions. It may read public sources, such as the venue's own pages, its reservation page, Google reservation listings and search results.
+   - **It may reject only with accurate, valid evidence:** a quote from a fetched source with its link and the time it was checked, or a fact already on the plan. A guess, or the absence of information, is never a reason to reject.
+   - Code checks every rejection before anyone sees it: a quoted line must appear word for word in the fetched page, the same rule as the existing truth gates. A rejection that fails this check goes to the admin instead.
+   - It never tells anyone something is possible or available; at most it passes the suggestion to the admin as "looks possible".
+5. **The admin** double-checks and approves or refuses.
+
+- Unavailable AI, or no answer at step 3 or 4: the suggestion goes on to the admin. Nothing is lost.
+- A rejection is labelled as from W (AI), with its reason and source, visible to the admin, and the organiser can still **Send to admin anyway**.
+- The waiting quote is withdrawn only once a suggestion passes the checks, and the plan returns to Review. If the admin cannot make the change, they resend the original terms as a new quote.
+- **At most 3 requotes per plan from organiser suggestions.** After that no more are approved and the group plans again from the start.
+- The organiser's note reaches cloud AI only at step 4; the note box and the privacy screen say so.
+
+## After the quote is accepted
+
+- Once the quote is accepted, the organiser cannot suggest changes any more; they can still reply when the admin opens a conversation.
+- **The admin can propose a change** to a paid plan awaiting booking whenever something would stop it being booked exactly as confirmed: new costs or additions, a different time, or the venue cannot book. The organiser accepts it or cancels with a full refund.
 
 ## Private notifications
 
@@ -79,9 +115,12 @@ All follow each person's notification settings.
 
 0. Catch `refactor/plan-lifecycle` up with main.
 1. Read-only plan policy module, this document and the glossary; replace duplicated status lists. Then the screens: chosen time, home Upcoming, the "Active plans" button. No behaviour change beyond the agreed display fixes.
-2. Review: stated number with its prompt, the booking note, quotes using the confirmed time and number, revised quotes.
+2. Review, in three PRs:
+   - 2a: required date/time and number at confirmation, the booking note hidden from other members, the "Are you sure?" prompt with its saved setting, quotes locked to the confirmed time and number.
+   - 2b: the organiser–admin conversation, change suggestions, quote withdrawal, the 3-requote limit, admin-proposed changes after payment.
+   - 2c: the on-device and cloud AI checks, and the privacy wording.
 3. Payment before booking.
 4. Cancellation fee, refunds and the no-show deposit (migration; money tests required).
-5. Admin-to-organiser thread.
+5. (Folded into 2b.)
 6. Venue contact details with consent and deletion.
 7. The 27 Nov decisions: rebook only finished plans; headcount counts current members only.

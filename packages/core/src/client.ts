@@ -1,3 +1,4 @@
+import type { ConfirmPlanInput, PlanReviewSettings } from "./plan-review";
 import type { UpcomingPlans } from "./plan-policy";
 import { PlanClashQuerySchema, type PlanClashQuery, type PlanClashResult } from "./plan-clashes";
 /**
@@ -325,9 +326,9 @@ export function createClient(opts: ClientOptions) {
     acceptQuote: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/accept-quote`),
     /** Sets the plan for the group rather than waiting for a quorum to vote. */
     transferPlanOrganiser: (id: string, userId: string) => request<ActivityRequest>("POST", `/requests/${id}/organiser`, { user_id: userId }),
-    decideRequest: (id: string, windowIndex = 0) =>
+    decideRequest: (id: string, confirmation: ConfirmPlanInput) =>
       request<{ request: ActivityRequest; decided_by: string }>(
-        "POST", `/requests/${id}/decide`, { window_index: windowIndex }),
+        "POST", `/requests/${id}/decide`, confirmation),
     /** Who has not answered yet, and whether they have already been chased. */
     pendingVoters: (id: string) =>
       request<{
@@ -342,6 +343,9 @@ export function createClient(opts: ClientOptions) {
     rebook: (id: string) =>
       request<{ request: ActivityRequest; rebooked_from: string }>(
         "POST", `/requests/${id}/rebook`),
+
+    planReviewSettings: () => request<PlanReviewSettings>("GET", "/me/plan-review-settings"),
+    updatePlanReviewSettings: (body: PlanReviewSettings) => request<PlanReviewSettings>("PUT", "/me/plan-review-settings", body),
 
     // ── profile and settings ──────────────────────────────────────────────
     myProfile: () => request<MyProfile>("GET", "/me/profile"),

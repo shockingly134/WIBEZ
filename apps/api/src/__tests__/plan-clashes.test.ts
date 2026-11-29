@@ -86,7 +86,7 @@ describe("private plan clashes", () => {
   it("uses only the chosen time after finalisation", async () => {
     const id = await plan([{ start, end, preference: 1 }, { start: "2099-03-22T10:00:00Z", end: "2099-03-22T11:00:00Z", preference: 2 }]);
     expect((await get(member, path())).body.data.clashes).toHaveLength(1);
-    const decision = await post(member, `/requests/${id}/decide`, { window_index: 1 });
+    const decision = await post(member, `/requests/${id}/decide`, { window_index: 1, headcount: 3 });
     expect(decision.status).toBe(200);
     expect((await get(member, path())).body.data.clashes).toEqual([]);
     const selected = await get(member, path({ start: "2099-03-22T10:00:00Z", end: "2099-03-22T11:00:00Z" }));

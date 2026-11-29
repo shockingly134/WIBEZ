@@ -1,4 +1,5 @@
-import { Platform, Pressable, ScrollView, Share, Text, View } from "react-native";
+import { useState } from "react";
+import { Platform, Pressable, ScrollView, Share, Switch, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { api , signOut } from "@/lib/session";
@@ -12,6 +13,14 @@ export default function SettingsScreen() {
   const { t, mode, scheme, setMode } = useTheme();
   const styles = useStylesSheet();
   const blocks = useApi(() => api.listBlocks());
+  const planReview = useApi(() => api.planReviewSettings(), []);
+  const [savingReview, setSavingReview] = useState(false);
+  async function changeReviewWarning(show: boolean) {
+    setSavingReview(true);
+    try { await api.updatePlanReviewSettings({ skip_headcount_confirmation: !show }); await planReview.reload(); }
+    catch (error) { notify("Could not save", error instanceof Error ? error.message : "Try again"); }
+    finally { setSavingReview(false); }
+  }
   /**
    * Hands over the whole export as a file (B21). On web that is a download; on
    * a phone it is the share sheet, where "Save to Files" or mail keeps it. The
@@ -65,6 +74,14 @@ export default function SettingsScreen() {
           <Text style={styles.cardTitle}>Your assistant & reminders</Text>
           <Button label="Assistant, memory & main calendar" variant="secondary" onPress={() => router.push("/settings/assistant")} />
           <Button label="Notification settings & inbox" variant="secondary" onPress={() => router.push("/settings/notifications")} />
+        </Card>
+
+        <Card style={{ gap: space.md }}>
+          <Text style={styles.cardTitle}>Plan confirmations</Text>
+          <Text style={styles.body}>Ask when the number I book for differs from the “in” votes. This setting applies to plans I organise.</Text>
+          <Switch accessibilityLabel="Confirm headcount differences" value={!planReview.data?.skip_headcount_confirmation}
+            disabled={savingReview || !planReview.data} onValueChange={value => void changeReviewWarning(value)} />
+          {planReview.error && <Text accessibilityRole="alert" style={styles.body}>{planReview.error}</Text>}
         </Card>
 
         {/* Deliberately separate from the number you sign in with. That one is

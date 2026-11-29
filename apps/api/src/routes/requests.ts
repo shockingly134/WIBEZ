@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
 import {
+  ConfirmPlanSchema,
   CreateActivityRequestSchema,
   UpdateActivityRequestSchema,
   MIN_GROUP_SIZE,
@@ -14,12 +15,16 @@ import {
   withDefaultEnd,
 } from "@wibez/core";
 import { sql } from "../db";
-import { badRequest, conflict, forbidden, notFound, ok } from "../http";
+import { badRequest, conflict, forbidden, notFound, ok as rawOk } from "../http";
 import { requireAuth, type Actor } from "../middleware/auth";
 import { membershipOf, requireMember, requireGroupWritable } from "../services/groups";
 import { recomputePriority } from "../services/priority";
 import { transitionRequest, toQueueError } from "../services/request-queue";
 import type { DatabaseSql } from "@wibez/db";
+
+import { plansForViewer } from "../services/plan-privacy";
+
+const ok: typeof rawOk = (c, data, status) => rawOk(c, plansForViewer(data, c.get("actor")), status);
 
 export const requestRoutes = new Hono();
 
@@ -327,6 +332,9 @@ requestRoutes.get("/me/plans-needing-vote", async (c) => {
   });
 });
 
+/** The booking note's limit, in characters (docs/PLAN-LIFECYCLE.md). */
+const BOOKING_NOTE_MAX = 500;
+
 /** How many plans Home's Upcoming list can show. */
 const UPCOMING_LIMIT = 20;
 
@@ -548,15 +556,28 @@ requestRoutes.post("/requests/:id/decide", async (c) => {
   const actor = c.get("actor");
   const req = await loadRequest(c.req.param("id"));
   await requireOrganiser(req, actor);
-  const parsed = z.object({ window_index: z.number().int().nonnegative().default(0) }).strict().safeParse(await c.req.json().catch(() => ({})));
-  if (!parsed.success) throw badRequest("invalid_window", "Choose a plan time option");
+  // Review (docs/PLAN-LIFECYCLE.md): the time and the exact number of people are
+  // both required; the booking note is optional and only the organiser and the
+  // admin see it.
+  const raw = await c.req.json().catch(() => null);
+  const body = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+  if (!Number.isInteger(body.window_index) || (body.window_index as number) < 0) {
+    throw badRequest("time_required", "Choose the time for this plan");
+  }
+  if (!Number.isInteger(body.headcount) || (body.headcount as number) < 1) {
+    throw badRequest("headcount_required", "Enter the exact number of people");
+  }
+  const parsed = ConfirmPlanSchema.safeParse(body);
+  if (!parsed.success) throw badRequest("invalid_body", "Send the time, the number of people and an optional note");
+  const note = parsed.data.note?.trim() || null;
+  if (note && note.length > BOOKING_NOTE_MAX) throw badRequest("note_too_long", `Keep the note under ${BOOKING_NOTE_MAX} characters`);
   await syncHeadcount(req.id as string);
   await assertFirstMeetIsSafe(req.group_id as string, await loadRequest(req.id as string));
   const priority = await recomputePriority(req.id as string);
   const rule = priority?.override?.rule;
   if (rule && rule !== "insufficient_commitment" && rule !== "self_serve") throw forbidden(`request_${rule}`, priority!.override!.reason);
   try {
-    const row = await sql.begin(async tx => {
+    await sql.begin(async tx => {
       const [current] = await tx`SELECT * FROM activity_requests WHERE id=${req.id}::uuid FOR UPDATE`;
       if (!current || !["draft", "voting"].includes(current.status as string)) throw conflict("already_decided", "This plan has already been finalised");
       if ((current.organiser_id ?? current.created_by) !== actor.id) throw forbidden("plan_organiser_required", "Plan organiser has changed. Refresh and try again");
@@ -564,11 +585,13 @@ requestRoutes.post("/requests/:id/decide", async (c) => {
       if (!windows[parsed.data.window_index]) throw badRequest("invalid_window", "Choose one of this plan's time options");
       const [count] = await tx`SELECT count(*)::int AS n FROM request_votes v JOIN group_members m ON m.group_id=${req.group_id} AND m.user_id=v.user_id AND m.left_at IS NULL WHERE v.request_id=${req.id} AND v.vote='in'`;
       if (!count?.n) throw badRequest("no_attendees", "At least one member must explicitly vote yes before finalising");
-      await tx`UPDATE activity_requests SET decided_by=${actor.id},decided_at=now(),headcount_confirmed=${count.n},selected_window_index=${parsed.data.window_index} WHERE id=${req.id}`;
+      await tx`UPDATE activity_requests SET decided_by=${actor.id},decided_at=now(),headcount_confirmed=${count.n},selected_window_index=${parsed.data.window_index},
+        headcount_requested=${parsed.data.headcount},notes=${note} WHERE id=${req.id}`;
       const [updated] = await tx`SELECT * FROM transition_request(${req.id}::uuid,${rule === "self_serve" ? "self_serve" : "queued"}::request_status,${actor.id}::uuid,NULL)`;
       return updated;
     });
-    return ok(c, { request: row, decided_by: actor.id });
+    await recomputePriority(req.id as string);
+    return ok(c, { request: await loadRequest(req.id as string), decided_by: actor.id });
   } catch (e) { throw toQueueError(e); }
 });
 

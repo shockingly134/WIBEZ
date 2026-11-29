@@ -233,11 +233,11 @@ describe("reading and cancelling", () => {
       });
       const id = mine.body.data.id as string;
       for (const u of [owner, m2, m3]) expect((await put(u, `/requests/${id}/vote`, { vote: "in" })).status).toBe(200);
-      expect((await post(m2, `/requests/${id}/decide`)).status).toBe(200);
+      expect((await post(m2, `/requests/${id}/decide`, { window_index: 0, headcount: 3 })).status).toBe(200);
       await post(admin, `/admin/requests/${id}/transition`, { to: "under_review" });
       await post(admin, `/admin/requests/${id}/quote`, {
         line_items: [{ label: "Court", qty: 1, unit_cents: 4200 }],
-        chosen_window: { start: daysFromNow(7), end: daysFromNow(7.1) },
+        chosen_window: mine.body.data.preferred_windows[0],
       });
       return id;
     }

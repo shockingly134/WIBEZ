@@ -1,0 +1,1 @@
+ALTER TABLE "users" ADD COLUMN "skip_headcount_confirmation" boolean DEFAULT false NOT NULL;

@@ -60,7 +60,7 @@ describe("headcount when a member leaves", () => {
     const after = await put(m3, `/requests/${p.id}/vote`, { vote: "in" });
     expect(after.body.data.request.headcount_confirmed).toBe(3);
     // Finalising recounts current members only.
-    const decided = await post(owner, `/requests/${p.id}/decide`);
+    const decided = await post(owner, `/requests/${p.id}/decide`, { window_index: 0, headcount: 3 });
     expect(decided.status).toBe(200);
     expect(decided.body.data.request.headcount_confirmed).toBe(2);
   });
