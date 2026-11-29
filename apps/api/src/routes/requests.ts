@@ -5,9 +5,13 @@ import {
   CreateActivityRequestSchema,
   UpdateActivityRequestSchema,
   MIN_GROUP_SIZE,
+  UPCOMING_STATUSES,
   VOTABLE_STATUSES,
   canEditPlan,
   canVote,
+  chosenTime,
+  isUpcoming,
+  withDefaultEnd,
 } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, conflict, forbidden, notFound, ok } from "../http";
@@ -32,6 +36,7 @@ const REQUEST_PATHS = [
   "/groups/:groupId/requests",
   "/groups/:groupId/plan-cards",
   "/me/plans-needing-vote",
+  "/me/upcoming-plans",
   "/requests/:id",
   "/requests/:id/*",
 ] as const;
@@ -320,6 +325,45 @@ requestRoutes.get("/me/plans-needing-vote", async (c) => {
     total: rows.length === 0 ? 0 : (rows[0]!.total as number),
     plans: rows.map(({ total: _total, ...plan }) => plan),
   });
+});
+
+/** How many plans Home's Upcoming list can show. */
+const UPCOMING_LIMIT = 20;
+
+/**
+ * Home's Upcoming list (docs/PLAN-LIFECYCLE.md): booked plans and confirmed
+ * no-booking plans the caller said "in" to, in groups they are still in that
+ * are not archived, soonest first, gone once the plan's time has ended. The
+ * query narrows by status; plan policy decides what is upcoming. Read-only.
+ */
+requestRoutes.get("/me/upcoming-plans", async (c) => {
+  const actor = c.get("actor");
+  const rows = await sql`
+    SELECT r.id, r.title, r.status, r.group_id, g.name AS group_name,
+           r.preferred_windows, r.selected_window_index, r.decided_at
+    FROM activity_requests r
+    JOIN groups g ON g.id = r.group_id AND g.archived_at IS NULL
+    JOIN group_members me ON me.group_id = r.group_id
+                         AND me.user_id = ${actor.id}::uuid AND me.left_at IS NULL
+    JOIN request_votes v ON v.request_id = r.id AND v.user_id = ${actor.id}::uuid AND v.vote = 'in'
+    WHERE r.status::text = ANY(${[...UPCOMING_STATUSES]}::text[])`;
+  const now = Date.now();
+  const plans = rows
+    .map((row) => {
+      const facts = { status: row.status as string, decided_at: row.decided_at as string | null, preferred_windows: row.preferred_windows, selected_window_index: row.selected_window_index as number };
+      const time = chosenTime(facts);
+      if (!time || !isUpcoming(facts, now)) return null;
+      const { start, end } = withDefaultEnd(time);
+      return {
+        id: row.id as string, title: row.title as string, status: row.status as string,
+        group_id: row.group_id as string, group_name: row.group_name as string,
+        start: new Date(start).toISOString(), end: new Date(end).toISOString(),
+      };
+    })
+    .filter((plan): plan is NonNullable<typeof plan> => plan !== null)
+    .sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id))
+    .slice(0, UPCOMING_LIMIT);
+  return ok(c, { plans });
 });
 
 requestRoutes.get("/requests/:id", async (c) => {

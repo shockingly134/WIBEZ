@@ -22,6 +22,7 @@ import { ASSISTANT_DRAFT_A11Y, ASSISTANT_DRAFT_LABEL, isAssistantDraft } from "@
 import { useApi } from "@/lib/use-api";
 import { usePlanCards } from "@/lib/use-plan-cards";
 import { mergePlanCards, type StreamItem } from "@/lib/plan-card";
+import { stripPlans } from "@/lib/upcoming-plans";
 import { revealStep } from "@/lib/plan-page";
 import { PlanCard } from "@/components/plan-card";
 import { SuggestionCard } from "@/components/suggestion-card";
@@ -303,7 +304,9 @@ export default function ChatScreen() {
   const cards = usePlanCards(id, meCard);
   const refreshCards = cards.refresh;
   const planList = cards.state.order.map(planId => cards.state.plans[planId]!.server);
-  const activePlans = planList.filter(p => !["cancelled", "expired", "declined", "self_serve"].includes(p.status) && (p.status !== "booked" || p.preferred_windows.some(window => new Date(window.end).getTime() > Date.now())));
+  // Upcoming plans first, then plans still being organised (plan policy). Hidden behind the "Active plans" button.
+  const stripList = stripPlans(planList);
+  const [showPlans, setShowPlans] = useState(false);
 
   const [messages, setMessages] = useState<ChatMessage[] | null>(null);
   const [pending, setPending] = useState<ChatMessage[]>([]);
@@ -608,7 +611,14 @@ export default function ChatScreen() {
       />
       <View style={styles.planStrip}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.planStripContent}>
-          {activePlans.map(plan => <Pressable key={plan.id} accessibilityRole="button"
+          {stripList.length > 0 && <Pressable accessibilityRole="button" accessibilityState={{ expanded: showPlans }}
+            accessibilityLabel={showPlans ? "Hide active plans" : `Show ${stripList.length} active ${stripList.length === 1 ? "plan" : "plans"}`}
+            style={styles.planChip} onPress={() => setShowPlans(v => !v)}>
+            <Ionicons name="calendar-outline" size={16} color={t.violet} />
+            <Text style={styles.planChipTitle}>{`Active plans · ${stripList.length}`}</Text>
+            <Ionicons name={showPlans ? "chevron-up" : "chevron-down"} size={14} color={t.dim} />
+          </Pressable>}
+          {showPlans && stripList.map(plan => <Pressable key={plan.id} accessibilityRole="button"
             accessibilityLabel={`Show plan ${plan.title} in the chat`} style={styles.planChip}
             onPress={() => { scrollTarget.current = { planId: plan.id, olderPages: 0, awaitUntil: 0 }; revealPlan(plan.id, items); }}>
             <Ionicons name="calendar-outline" size={16} color={t.violet} />
@@ -620,7 +630,7 @@ export default function ChatScreen() {
           {!group.data?.archived_at && <Pressable accessibilityRole="button" accessibilityLabel="Create another plan"
             style={styles.planChip} onPress={() => router.push(`/groups/${id}/plan`)}>
             <Ionicons name="add-circle-outline" size={18} color={t.violet} />
-            <Text style={styles.planChipTitle}>{activePlans.length ? "New plan" : "Plan something"}</Text>
+            <Text style={styles.planChipTitle}>{stripList.length ? "New plan" : "Plan something"}</Text>
           </Pressable>}
         </ScrollView>
       </View>
