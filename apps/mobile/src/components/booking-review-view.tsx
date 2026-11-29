@@ -4,7 +4,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { bookingFitNote, type BookingFitNote, type BookingReview, type BookingReviewCardMeta, type SuggestionSet, type SuggestionRanking } from "@wibez/core";
 import { api } from "@/lib/session";
 import { BOOKING_COPY, fitNoteText, isStale, moneyRows, taxesLine, rankedOrder } from "@/lib/booking-review";
-import { optionView, visibleOptions, directionsUrl } from "@/lib/plan-suggestions";
+import { isDemoContent, optionView, visibleOptions, directionsUrl } from "@/lib/plan-suggestions";
 import { PlanOptionPreview, activityCover } from "./plan-option-preview";
 import { ByW, DirectionsLink, Inline, OptionBody, UncheckedTerms } from "./suggestion-parts";
 import { Touchable } from "./ui";
@@ -35,20 +35,21 @@ export function BookingReviewBody({ review, fitNote }: { review: BookingReview; 
   const s = useStyles();
   const { t } = useTheme();
   const rows = review.money ? moneyRows(review.money) : [];
+  const demo = isDemoContent(review.venue_name, review.sources.map(source => source.url));
   const fit = fitNote ? fitNoteText(fitNote) : null;
   const fitColor = fit?.tone === "bad" ? t.red : fit?.tone === "warn" ? t.amber : fit?.tone === "good" ? t.green : t.muted;
   const fitBg = fit?.tone === "bad" ? t.redSoft : fit?.tone === "warn" ? t.amberSoft : fit?.tone === "good" ? t.greenSoft : t.surfaceAlt;
 
   return (
     <View style={s.body}>
-      <View style={s.badge} accessible accessibilityLabel={`${BOOKING_COPY.cloudBadge}. Checked by cloud Gemini.`}>
-        <Ionicons name="cloud-outline" size={14} color={t.blue} />
-        <Text style={s.badgeText}>{BOOKING_COPY.cloudBadge}</Text>
+      <View style={s.badge} accessible accessibilityLabel={demo ? "Illustrative demo data. No live venue check." : `${BOOKING_COPY.cloudBadge}. Checked by cloud Gemini.`}>
+        <Ionicons name={demo ? "flask-outline" : "cloud-outline"} size={14} color={t.blue} />
+        <Text style={s.badgeText}>{demo ? "Demo · sample prices and terms" : BOOKING_COPY.cloudBadge}</Text>
       </View>
 
       {review.money && (
         <View style={s.section}>
-          <Text style={s.sectionLabel}>{BOOKING_COPY.money}</Text>
+          <Text style={s.sectionLabel}>{demo ? "Sample costs" : BOOKING_COPY.money}</Text>
           {rows.map((r) => (
             <View key={r.label} style={s.moneyRow}>
               <Text style={s.moneyLabel}>{r.label}</Text>
@@ -70,7 +71,7 @@ export function BookingReviewBody({ review, fitNote }: { review: BookingReview; 
       )}
 
       <View style={s.section}>
-        <Text style={s.sectionLabel}>{BOOKING_COPY.terms}</Text>
+        <Text style={s.sectionLabel}>{demo ? "Sample booking terms" : BOOKING_COPY.terms}</Text>
         {review.terms.map((term) => (
           <View key={term.key} style={s.term}>
             <Text style={s.termLabel}>{term.label}</Text>
@@ -83,7 +84,7 @@ export function BookingReviewBody({ review, fitNote }: { review: BookingReview; 
 
       <DirectionsLink url={directionsUrl(review.venue_name, null)} venue={review.venue_name} />
 
-      {review.sources.length > 0 && (
+      {demo ? <Text style={s.small}>Fictional venue. These sample amounts and policies are for testing, not a live booking offer.</Text> : review.sources.length > 0 && (
         <View style={s.sources}>
           <Text style={s.small}>{BOOKING_COPY.sources}</Text>
           {review.sources.map((src) => (
@@ -115,6 +116,7 @@ export function BookingReviewCard({ meta }: { meta: BookingReviewCardMeta }) {
     return () => { live = false; };
   }, [meta.review_id, meta.set_id]);
   const fitNote = useMyFitNote(review?.group_id ?? null, review?.money?.per_head_cents ?? null);
+  const demo = !!review && isDemoContent(review.venue_name, review.sources.map(source => source.url));
 
   const options = shortlist ? rankedOrder(visibleOptions(shortlist), ranking).slice(0, 3) : [];
   return (
@@ -131,14 +133,14 @@ export function BookingReviewCard({ meta }: { meta: BookingReviewCardMeta }) {
           </View>
         </View>
       )}
-      {review && !review.request_sent && isStale(review, Date.now()) && <Inline tone="info">{BOOKING_COPY.staleNote}</Inline>}
+      {demo ? <Inline tone="info">Demo plans · fictional venues and sample figures.</Inline> : review && !review.request_sent && isStale(review, Date.now()) && <Inline tone="info">{BOOKING_COPY.staleNote}</Inline>}
       {review && review.status === "ready" && (options.length ? <>
         <Text style={s.small}>Pick a possibility. Open the details before you decide.</Text>
         {options.map((option, index) => <View key={option.id} style={s.option}><PlanOptionPreview option={option} index={index} detailContent={<>
           <OptionBody view={optionView(option, Date.now())} variant="full" showHeading={false} budgetTag="Above the plan budget" />
-          {option.id === review.suggestion_id ? <BookingReviewBody review={review} fitNote={fitNote} /> : <UncheckedTerms />}
+          {option.id === review.suggestion_id ? <BookingReviewBody review={review} fitNote={fitNote} /> : <UncheckedTerms demo={isDemoContent(option.title, [option.source_url])} />}
         </>} /></View>)}
-        <Text style={s.small}>Covers are AI illustrations. Prices and terms come from the linked sources; demo entries are fictional.</Text>
+        <Text style={s.small}>Covers are AI illustrations, not venue photos. Demo entries use fictional venues and sample prices and terms.</Text>
       </> : <>
         <Image source={activityCover(review.venue_name)} resizeMode="cover" style={{ width: "100%", height: 160, borderRadius: 16 }} accessibilityLabel="AI activity illustration, not a venue photo" />
         <Text style={s.small}>AI illustration</Text>

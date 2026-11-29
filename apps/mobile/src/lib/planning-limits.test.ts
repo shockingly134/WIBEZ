@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ApiClientError, type MemberPlanningConstraints } from "@wibez/core";
 import {
   DEFAULT_LIMITS_FORM, PRIORITY_CHOICES, TRAVEL_PRESETS, centsToInput, describeLimitsError,
@@ -176,7 +176,10 @@ describe("describeLimitsError", () => {
 
 describe("planningLimitsEnabled", () => {
   it("is on only for exactly \"true\"", () => {
+    // `undefined` falls back to the real env var; blank it so a developer's own .env cannot flip this test.
+    vi.stubEnv("EXPO_PUBLIC_PLANNING_LIMITS_ENABLED", "");
     expect(planningLimitsEnabled("true")).toBe(true);
     for (const v of [undefined, "", "false", "1", "TRUE", "yes"]) expect(planningLimitsEnabled(v as string | undefined)).toBe(false);
+    vi.unstubAllEnvs();
   });
 });

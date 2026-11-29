@@ -15,7 +15,7 @@ const draftSpec: TaskSpec<unknown> = {
 const fitSpec: TaskSpec<unknown> = {
   task: "fit_check", system: "s", prompt: "note: no seafood", schema: FIT_VERDICT_RESPONSE_SCHEMA, parse: FitVerdictModelOutputSchema, fieldsSent: ["note"],
 };
-const composeSpec: TaskSpec<unknown> = { ...draftSpec, task: "compose_options", fieldsSent: ["activity", "dates"] };
+const composeSpec: TaskSpec<unknown> = { ...draftSpec, task: "compose_options", fieldsSent: ["plan fields", "search results"] };
 
 function deps(generate: Generate, over: Partial<RunDeps> = {}) {
   const ledger: LedgerEntry[] = [];
@@ -65,7 +65,7 @@ describe("runTask", () => {
     const r = await runTask(composeSpec, d);
     expect(r).toMatchObject({ status: "ok", source: "in_cloud" });
     expect(gen.mock.calls[2]![0].mode).toBe(MODE.ONLY_IN_CLOUD);
-    expect(ledger.at(-1)).toMatchObject({ fieldsSent: ["activity", "dates"], charsSent: composeSpec.system.length + composeSpec.prompt.length });
+    expect(ledger.at(-1)).toMatchObject({ fieldsSent: ["plan fields", "search results"], charsSent: composeSpec.system.length + composeSpec.prompt.length });
     expect(ledger).toHaveLength(3);
   });
 
@@ -76,7 +76,7 @@ describe("runTask", () => {
     expect(await runTask(spec, d)).toMatchObject({ status: "fallback", error: "unusable_answer" });
     expect(gen).toHaveBeenCalledTimes(2);
     expect(ledger).toHaveLength(2);
-    expect(ledger.every(e => e.source === "in_cloud" && e.fieldsSent.join() === "activity,dates")).toBe(true);
+    expect(ledger.every(e => e.source === "in_cloud" && e.fieldsSent.join() === "plan fields,search results")).toBe(true);
     expect(ledgerTotals(ledger)).toMatchObject({ inCloud: 2, manual: 0, unknown: 0, charsSent: 2 * (spec.system.length + spec.prompt.length) });
   });
 
@@ -94,7 +94,7 @@ describe("runTask", () => {
     const gen = vi.fn<Generate>(async () => { throw new Error("Response interrupted after request"); });
     const { deps: d, ledger } = deps(gen);
     expect(await runTask(composeSpec, d)).toMatchObject({ status: "fallback", error: "model_error" });
-    expect(ledger).toEqual([expect.objectContaining({ source: "unknown", route: "model", cloudAttempted: true, fieldsSent: ["activity", "dates"], charsSent: composeSpec.system.length + composeSpec.prompt.length })]);
+    expect(ledger).toEqual([expect.objectContaining({ source: "unknown", route: "model", cloudAttempted: true, fieldsSent: ["plan fields", "search results"], charsSent: composeSpec.system.length + composeSpec.prompt.length })]);
     expect(ledgerTotals(ledger)).toMatchObject({ unknown: 1, manual: 0, inCloud: 0 });
     expect(JSON.stringify(ledger)).not.toContain(composeSpec.prompt);
   });
@@ -135,5 +135,29 @@ describe("runTask", () => {
     expect(gen).not.toHaveBeenCalled();
     expect(ledger[0]).toMatchObject({ source: null, charsSent: 0 });
   });
-});
 
+  describe("cloud field check", () => {
+    it("refuses a cloud call that would send a field not on the task's list, and sends nothing", async () => {
+      const gen = vi.fn<Generate>();
+      const { deps: d, ledger } = deps(gen);
+      const leaky = { ...composeSpec, fieldsSent: ["plan fields", "chat"] };
+      expect(await runTask(leaky, d)).toMatchObject({ status: "fallback", error: "field_blocked" });
+      expect(gen).not.toHaveBeenCalled();
+      expect(ledger[0]).toMatchObject({ source: null, charsSent: 0, fieldsSent: [] });
+    });
+
+    it("treats prefer_on_device as a possible cloud call, since Firebase may fall back to the cloud", async () => {
+      const gen = vi.fn<Generate>(async () => ({ text: JSON.stringify({ line: "hi" }), source: "on_device" }));
+      const { deps: d } = deps(gen);
+      const note = { ...composeSpec, task: "share_note" as const, fieldsSent: ["option titles", "member names"] };
+      expect(await runTask(note, d)).toMatchObject({ status: "fallback", error: "field_blocked" });
+      expect(gen).not.toHaveBeenCalled();
+    });
+
+    it("does not apply on the device: a device-only task reads the chat and sends nothing", async () => {
+      const gen = vi.fn<Generate>(async () => ({ text: JSON.stringify(brief), source: "on_device" }));
+      const { deps: d } = deps(gen);
+      expect(await runTask(draftSpec, d)).toMatchObject({ status: "ok" });
+    });
+  });
+});

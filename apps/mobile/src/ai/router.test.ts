@@ -29,7 +29,7 @@ describe("the privacy boundary", () => {
       expect(mayUseCloud(route), JSON.stringify({ input, route })).toBe(false);
       checked++;
     }
-    expect(checked).toBe(2 * 2 * 4 * 4 * 2 * 2); // two device-only tasks, every combination
+    expect(checked).toBe(3 * 2 * 4 * 4 * 2 * 2); // three device-only tasks, every combination
   });
 
   it("a device-only task with no local model falls back to manual, not the cloud", () => {

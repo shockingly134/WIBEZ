@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import type { SuggestionReaction, SuggestionSet } from "@wibez/core";
 import { api, onSessionChange } from "./session";
-import { clearPendingVenueGenerations, completeVenueSuggestions, withVenueDeadline, VENUE_SUGGESTIONS_SCHEMA } from "../ai/venue-suggestions";
-import { MODE } from "../ai/router";
+import { clearPendingVenueGenerations, completeVenueSuggestions, runVenueModel, withVenueDeadline } from "../ai/venue-suggestions";
+import { deviceModelStatus } from "../ai/device-model";
 import { useMotionActive } from "./motion";
 import {
   CARD_REFRESH_MS, SUGGESTION_COPY, errorCode, initialReactions, pollDecision, reactionsReducer, suggestionErrorText, visibleOptions,
@@ -48,11 +48,11 @@ export function useSuggestionPolling(setId: string | undefined) {
             if (isCurrent()) setStage("generating");
             return withVenueDeadline(async () => {
               const firebase = await import("../ai/firebase-ai");
-              const config = await firebase.initHybrid();
+              if (!firebase.hybridSupported) throw new Error("Gemini cannot run here.");
+              const [config, device] = await Promise.all([firebase.initHybrid(), deviceModelStatus()]);
               if (!isCurrent()) throw new Error("The suggestion screen or signed-in account changed.");
-              if (!config.aiEnabled || !config.cloudEnabled || !firebase.hybridSupported) throw new Error("Cloud Gemini cannot run here.");
-              const output = await firebase.generate({ mode: MODE.ONLY_IN_CLOUD, system: input.system, prompt: input.prompt, schema: VENUE_SUGGESTIONS_SCHEMA, cloudModel: input.model });
-              return output.text;
+              // runTask routes, guards, field-checks and writes the Privacy ledger row: plan fields and search results only, never chat.
+              return runVenueModel(input, { generate: firebase.generate, config, device, online: typeof navigator === "undefined" || navigator.onLine !== false });
             });
           });
           if (!isCurrent()) return;

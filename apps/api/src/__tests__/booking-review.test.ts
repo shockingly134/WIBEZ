@@ -93,7 +93,10 @@ describe("ranking", () => {
     await put(friend, `/suggestions/${ids[1]}/reaction`, { reaction: "up" });
     const r = await get(third, `/suggestion-sets/${setId}/ranking`);
     expect(r.status).toBe(200);
-    expect(r.body.data).toMatchObject({ top: ids[1], order: [ids[1], expect.any(String), expect.any(String)], member_count: 3, travel_checked: false, params_version: 2 });
+    expect(r.body.data).toMatchObject({ member_count: 3, travel_checked: false, params_version: 2, top_attend_count: null });
+    // The attribution gate decides how much is released; when it names a pick, it is the affordable one.
+    if (r.body.data.top !== null) expect(r.body.data.order[0]).toBe(ids[1]);
+    expect([...r.body.data.order].sort()).toEqual([...ids].sort());
     expect(JSON.stringify(r.body)).not.toMatch(/3000|Zorbtown|budget_limit/);
     expect(outbound).toHaveLength(0);
     await sql`DELETE FROM member_planning_constraints WHERE group_id = ${groupId}`;

@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
-import {
-  Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView,
-  Text, TextInput, View,
-} from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { notify } from "@/lib/dialog";
 import { router } from "expo-router";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
@@ -57,7 +55,7 @@ export default function EditProfileScreen() {
       });
       router.back();
     } catch (e) {
-      Alert.alert("Couldn't save that", e instanceof Error ? e.message : "Try again");
+      notify("Couldn't save that", e instanceof Error ? e.message : "Try again");
     } finally {
       setBusy(false);
     }

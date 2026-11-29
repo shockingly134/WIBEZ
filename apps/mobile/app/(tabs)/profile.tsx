@@ -183,6 +183,18 @@ export default function ProfileScreen() {
             <Ionicons name="chevron-forward" size={20} color={t.violet} />
           </Touchable>
         )}
+        <Touchable
+          accessibilityLabel="See what left your device"
+          onPress={() => router.push("/settings/privacy")}
+          style={s.notice}
+        >
+          <Ionicons name="shield-checkmark-outline" size={25} color={t.violet} />
+          <View style={{ flex: 1 }}>
+            <Text style={s.name}>What left your device</Text>
+            <Text style={s.meta}>Every AI action, where it ran and what was sent</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={t.violet} />
+        </Touchable>
         {!!p.interests.length && (
           <View style={s.wrap}>
             {p.interests.map((interest) => (

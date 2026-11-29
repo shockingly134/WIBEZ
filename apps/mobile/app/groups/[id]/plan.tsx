@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, Text, View } from "react-native";
 import * as Crypto from "expo-crypto";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
+import { DraftFromChat } from "@/components/draft-from-chat";
+import { applyBrief } from "@/ai/draft-from-chat";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
@@ -170,6 +172,9 @@ export default function PlanScreen() {
 
         <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
           <StepTransition step={step} direction={direction}>
+            {step === 1 && !group.data?.archived_at && (
+              <DraftFromChat groupId={id!} onBrief={(brief) => edit((c) => applyBrief(c, brief, Date.now()))} />
+            )}
             {step === 1 && (
               <StepWhat state={state} issue={issue} reg={reg} onSubmit={next}
                 onPick={(a) => edit((c) => chooseActivity(c, a))}

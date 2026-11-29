@@ -83,7 +83,7 @@ export function scoreOption(
     funVoters: votes.length,
     fun,
     fit,
-    score: optionScore(fun, fit, params),
+    score: optionScore(fun, fit, params) * (option.travelSpreadUneven === true ? params.travelSpreadPenalty : 1),
     inclusive: attendable.length === members.length,
     majorityViable: attendable.length > members.length / 2,
   };

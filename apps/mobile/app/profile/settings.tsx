@@ -1,4 +1,4 @@
-import { Alert, Platform, Pressable, ScrollView, Share, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, Share, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { api , signOut } from "@/lib/session";
@@ -6,7 +6,7 @@ import { useApi } from "@/lib/use-api";
 import { Button, Card, Loading, Screen } from "@/components/ui";
 import { makeStyles, radius, space, type, useTheme, type ThemeMode } from "@/components/theme";
 import { DevAccountSwitcher } from "@/components/dev-switcher";
-import { notify } from "@/lib/dialog";
+import { confirmAction, notify } from "@/lib/dialog";
 
 export default function SettingsScreen() {
   const { t, mode, scheme, setMode } = useTheme();
@@ -39,25 +39,21 @@ export default function SettingsScreen() {
   }
 
   function confirmDelete() {
-    Alert.alert(
+    confirmAction(
       "Delete your account?",
       "Your profile and posts go. Records of activities you attended stay, because they " +
         "are part of other people's history too. This cannot be undone.",
-      [
-        { text: "Keep it", style: "cancel" },
-        {
-          text: "Delete", style: "destructive",
-          onPress: async () => {
-            try {
-              await api.deleteMyAccount();
-              Alert.alert("Account deleted", "Sorry to see you go.");
-              router.replace("/(tabs)/groups");
-            } catch (e) {
-              Alert.alert("Could not delete", e instanceof Error ? e.message : "Try again");
-            }
-          },
-        },
-      ],
+      async () => {
+        try {
+          await api.deleteMyAccount();
+          notify("Account deleted", "Sorry to see you go.");
+          router.replace("/(tabs)/groups");
+        } catch (e) {
+          notify("Could not delete", e instanceof Error ? e.message : "Try again");
+        }
+      },
+      "Delete",
+      { dismissLabel: "Keep it" },
     );
   }
 
