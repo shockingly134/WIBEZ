@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { CONFIRMED_STATUSES } from "@wibez/core";
 import { sql } from "../db";
 import type postgres from "postgres";
 import { badRequest, conflict, forbidden, HttpError, notFound } from "../http";
@@ -14,7 +15,6 @@ async function withCalendarOperation<T>(userId:string,fn:(db:postgres.Transactio
     return fn(db);
   }) as Promise<T>;
 }
-const CONFIRMED = new Set(["accepted", "booked", "self_serve"]);
 function encryptionKey() {
   const value = process.env.INTEGRATION_ENCRYPTION_KEY ?? "";
   const key = /^[a-f\d]{64}$/i.test(value) ? Buffer.from(value, "hex") : Buffer.from(value, "base64");
@@ -139,7 +139,7 @@ export async function calendarConflicts(userId: string, start: string, end: stri
 }
 export const managedGoogleEventId = (userId: string, requestId: string) => createHash("sha256").update(`wibez:${userId}:${requestId}`).digest("hex").slice(0,48);
 export function canonicalCalendarEvent(plan: { id: string; title: string; group_name: string; description: string | null; venue_preference: string | null; preferred_windows: unknown; selected_window_index?: number; status: string }) {
-  if (!CONFIRMED.has(plan.status)) throw conflict("plan_not_confirmed","Only a plan finalised by its organiser can be added to your calendar.");
+  if (!CONFIRMED_STATUSES.has(plan.status)) throw conflict("plan_not_confirmed","Only a plan finalised by its organiser can be added to your calendar.");
   const window = (plan.preferred_windows as {start:string;end:string}[])?.[plan.selected_window_index ?? 0];
   if (!window || !Number.isFinite(Date.parse(window.start)) || !Number.isFinite(Date.parse(window.end)) || Date.parse(window.end)<=Date.parse(window.start)) throw badRequest("plan_time_missing","The organiser needs to confirm a start and end time first.");
   return { status:"confirmed",summary: plan.title, description: `${plan.group_name} · WIBEZ\n${plan.description ?? ""}\nThis event follows the WIBEZ plan. Changes in Google Calendar do not edit the group plan.`, location: plan.venue_preference ?? "", start: {dateTime:window.start,timeZone:"Asia/Singapore"}, end: {dateTime:window.end,timeZone:"Asia/Singapore"}, extendedProperties: { private: { wibez_request_id:plan.id } } };
@@ -208,7 +208,7 @@ export async function syncChangedCalendarEvents() {
   const rows = await sql`SELECT m.user_id,m.request_id,r.status,r.title,r.group_id,r.updated_at AS plan_updated_at,gm.left_at FROM calendar_managed_events m JOIN calendar_connections c ON c.user_id=m.user_id JOIN activity_requests r ON r.id=m.request_id LEFT JOIN group_members gm ON gm.group_id=r.group_id AND gm.user_id=m.user_id WHERE m.sync_status <> 'removed' AND (m.synced_plan_updated_at IS NULL OR r.updated_at > m.synced_plan_updated_at OR gm.left_at IS NOT NULL OR gm.user_id IS NULL) AND (m.sync_status <> 'error' OR m.updated_at < now()-interval '5 minutes') ORDER BY m.updated_at LIMIT 25`;
   for (const row of rows) {
     try {
-      if (!CONFIRMED.has(row.status as string) || row.left_at || !await loadCalendarPlan(row.user_id as string,row.request_id as string).catch(()=>null)) await removePlanCalendar(row.user_id as string,row.request_id as string);
+      if (!CONFIRMED_STATUSES.has(row.status as string) || row.left_at || !await loadCalendarPlan(row.user_id as string,row.request_id as string).catch(()=>null)) await removePlanCalendar(row.user_id as string,row.request_id as string);
       else {
         const actor={id:row.user_id as string,role:"member" as const,firebase_uid:"",display_name:""};
         const preview=await previewPlanCalendar(actor,row.request_id as string);

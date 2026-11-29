@@ -50,9 +50,12 @@ describe("private plan clashes", () => {
     await plan([{ start: "2099-03-20T08:00:00Z", end: "2099-03-20T09:30:00Z", preference: 1 }]);
     expect((await get(member, path())).body.data.clashes).toHaveLength(1);
   });
-  it("defaults the proposed duration to three hours and handles timezone offsets", async () => {
-    await plan([{ start: "2099-03-20T13:00:00Z", end: "2099-03-20T14:00:00Z", preference: 1 }]);
+  it("defaults the proposed duration to the shared two hours and handles timezone offsets", async () => {
+    // 18:00 SGT is 10:00Z; two hours plus the 30-minute buffer reaches 12:30Z.
+    await plan([{ start: "2099-03-20T12:15:00Z", end: "2099-03-20T13:00:00Z", preference: 1 }]);
     expect((await get(member, path({ start: "2099-03-20T18:00:00+08:00" }))).body.data.clashes).toHaveLength(1);
+    // The old three-hour default would have reached a plan at 13:00Z; two hours does not.
+    expect((await get(member, path({ start: "2099-03-20T17:00:00+08:00" }))).body.data.clashes).toEqual([]);
   });
   it("ignores maybe/out votes and silence, including an organiser who voted out", async () => {
     const id = await plan();
@@ -99,12 +102,12 @@ describe("private plan clashes", () => {
       expect((await get(member, `/me/plan-clashes?${query}`)).status).toBe(400);
     }
   });
-  it("uses a three-hour duration for legacy stored windows with no end", async () => {
+  it("uses the shared two-hour duration for legacy stored windows with no end", async () => {
     const id = await plan();
     await sql`UPDATE activity_requests SET preferred_windows=${JSON.stringify([{ start, preference: 1 }])}::jsonb WHERE id=${id}`;
     expect((await post(member, `/requests/${id}/votes`, { vote: "in" })).status).toBe(200);
-    const result = await get(member, path({ start: "2099-03-20T12:30:00Z", end: "2099-03-20T13:30:00Z" }));
-    expect(result.body.data.clashes[0].end).toBe("2099-03-20T13:00:00.000Z");
+    const result = await get(member, path({ start: "2099-03-20T11:30:00Z", end: "2099-03-20T12:30:00Z" }));
+    expect(result.body.data.clashes[0].end).toBe("2099-03-20T12:00:00.000Z");
   });
   it("does not count old consent after a material plan edit", async () => {
     const id = await plan();

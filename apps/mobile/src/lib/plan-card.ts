@@ -1,4 +1,4 @@
-import type { GroupPlanCards, PlanCard, PlanCardVote, RequestStatus, Vote } from "@wibez/core";
+import { VOTABLE_STATUSES, canEditPlan, canVote, chosenTime, type GroupPlanCards, type PlanCard, type PlanCardVote, type RequestStatus, type Vote } from "@wibez/core";
 import { REQUEST_STATUS_COPY, sgCompactRange, sgTime } from "./format";
 
 /**
@@ -8,27 +8,24 @@ import { REQUEST_STATUS_COPY, sgCompactRange, sgTime } from "./format";
  */
 
 /**
- * Statuses where a member's vote is accepted. Mirrors `VOTABLE` in
- * apps/api/src/routes/requests.ts — the API is the authority and refuses a vote
- * outside these with `voting_closed`; this copy only decides whether the chips
- * are offered. Keep the two in step.
+ * Who may vote, change times or treat a time as chosen comes from the shared
+ * plan policy (packages/core/src/plan-policy.ts), the same rules the API
+ * enforces. The API stays the authority: it refuses a vote outside these with
+ * `voting_closed`, so these only decide which controls the card offers.
  */
-export const VOTABLE_STATUSES: ReadonlySet<string> = new Set(["draft", "voting", "queued", "info_needed"]);
-
+export { VOTABLE_STATUSES };
+export const isVotable = canVote;
 /** While the group is still choosing, a member's preferred times can change. */
-const CHOOSING_STATUSES: ReadonlySet<string> = new Set(["draft", "voting"]);
+export const canChangeTimes = canEditPlan;
 
-/** Statuses where one time option has been settled on and should show as chosen. */
-const SETTLED_STATUSES: ReadonlySet<string> = new Set([
-  "queued", "under_review", "info_needed", "quoted", "accepted", "booked", "self_serve", "held",
-]);
-
-export const isVotable = (status: string) => VOTABLE_STATUSES.has(status);
-export const canChangeTimes = (status: string) => CHOOSING_STATUSES.has(status);
-
-/** Index of the settled time, or null while the group is still choosing (or the plan ended). */
-export function settledWindow(plan: Pick<PlanCard, "status" | "selected_window_index" | "preferred_windows">): number | null {
-  if (!SETTLED_STATUSES.has(plan.status)) return null;
+/**
+ * Index of the chosen time, or null while the group is still choosing (or the
+ * time is unreadable). A time is chosen once the organiser confirmed it or the
+ * plan is accepted, booked or needs no booking; selected_window_index alone
+ * means nothing, because it defaults to 0.
+ */
+export function settledWindow(plan: Pick<PlanCard, "status" | "selected_window_index" | "preferred_windows" | "decided_at">): number | null {
+  if (!chosenTime(plan)) return null;
   const index = plan.selected_window_index ?? 0;
   return index < plan.preferred_windows.length ? index : null;
 }

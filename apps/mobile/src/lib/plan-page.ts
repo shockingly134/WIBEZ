@@ -1,4 +1,4 @@
-import type { PlanCardVote, RequestStatus } from "@wibez/core";
+import { CANCELLABLE_STATUSES, REBOOKABLE_STATUSES, canCancel, canEditPlan, isStewardRole, type PlanCardVote, type RequestStatus } from "@wibez/core";
 
 /**
  * Pure logic behind the plan page: where a plan is in its life, what happens
@@ -207,16 +207,11 @@ export type ActionInput = {
 };
 
 /**
- * Statuses the API lets a plan be cancelled from: every `cancelled` row in
- * `request_transitions` whose actor_scope is `member`. A booked plan can only
- * be cancelled by a WIBEZ admin (refund path), so the app never offers it.
+ * Cancel, finalise, rebook and who may steward a plan come from the shared plan
+ * policy (packages/core/src/plan-policy.ts), the rules the API enforces. A booked
+ * plan can only be cancelled by a WIBEZ admin, so the app never offers it.
  */
-export const CANCELLABLE_STATUSES: ReadonlySet<RequestStatus> = new Set<RequestStatus>([
-  "draft", "voting", "queued", "under_review", "info_needed", "held", "quoted", "accepted", "self_serve",
-]);
-
-/** Statuses where finalising is possible (the API's `/decide`). */
-const FINALISABLE: ReadonlySet<RequestStatus> = new Set<RequestStatus>(["draft", "voting"]);
+export { CANCELLABLE_STATUSES, REBOOKABLE_STATUSES };
 
 export type PlanActions = { primary: PlanActionKind | null; secondary: PlanActionKind[] };
 
@@ -228,23 +223,19 @@ export type PlanActions = { primary: PlanActionKind | null; secondary: PlanActio
  */
 export function planActions({ status, isOrganiser, role, archived, hasOtherMembers = true }: ActionInput): PlanActions {
   if (archived) return { primary: null, secondary: [] };
-  const steward = isOrganiser || role === "owner" || role === "admin";
+  const steward = isStewardRole({ isOrganiser, role });
   const primary: PlanActionKind | null =
-    FINALISABLE.has(status) && isOrganiser ? "finalise"
+    canEditPlan(status) && isOrganiser ? "finalise"
     : status === "quoted" && steward ? "accept_quote"
     : null;
   const secondary: PlanActionKind[] = [];
   if (isOrganiser && !isEnded(status) && hasOtherMembers) secondary.push("transfer_organiser");
-  if (steward && CANCELLABLE_STATUSES.has(status)) secondary.push("cancel");
+  if (steward && canCancel(status)) secondary.push("cancel");
   return { primary, secondary };
 }
 
 export const hasActions = (a: PlanActions): boolean => a.primary !== null || a.secondary.length > 0;
 
-/** Statuses where "Do it again" is offered, as the page already did. */
-export const REBOOKABLE_STATUSES: ReadonlySet<string> = new Set([
-  "booked", "declined", "expired", "cancelled", "self_serve",
-]);
 
 export const CANCEL_CONFIRM = {
   title: "Cancel this plan?",

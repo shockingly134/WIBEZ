@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { PLAN_DEFAULT_DURATION_MS } from "./plan-policy";
 
 export const PLAN_CLASH_BUFFER_MS = 30 * 60_000;
-export const PLAN_CLASH_DEFAULT_DURATION_MS = 3 * 60 * 60_000;
+/** One default length for a time with no end (docs/PLAN-LIFECYCLE.md); was 3 hours here. */
+export const PLAN_CLASH_DEFAULT_DURATION_MS = PLAN_DEFAULT_DURATION_MS;
 export const PlanClashQuerySchema = z.object({
   start: z.string().datetime({ offset: true }),
   end: z.string().datetime({ offset: true }).optional(),

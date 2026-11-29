@@ -49,6 +49,8 @@ export const ActivityRequestSchema = z.object({
   queued_at:             z.string().datetime({ offset: true }).nullable(),
   first_touched_at:      z.string().datetime({ offset: true }).nullable(),
   resolved_at:           z.string().datetime({ offset: true }).nullable(),
+  /** Set when the organiser confirmed the time (/decide). Without it a plan has no chosen time. */
+  decided_at:            z.string().datetime({ offset: true }).nullable().optional(),
   updated_at:            z.string().datetime({ offset: true }),
   /** Finalises this plan; independent of group ownership. */
   organiser_id:          z.string().uuid(),

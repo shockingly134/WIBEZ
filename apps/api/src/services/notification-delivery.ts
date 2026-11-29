@@ -1,4 +1,4 @@
-import { type NotificationCategory, type NotificationSettings } from "@wibez/core";
+import { CONFIRMED_STATUSES, type NotificationCategory, type NotificationSettings } from "@wibez/core";
 import { sql } from "../db";
 import { enqueueJob, registerJobHandler } from "./jobs";
 import { nextDigest, notificationAllowed, pushCopy, quietUntil, settingsOrDefault, singaporeDay } from "./notification-policy";
@@ -120,7 +120,7 @@ async function deliverNotification(id: string) {
   }
   if (row.request_id && row.dedupe_key.startsWith("plan-reminder:")) {
     const [request] = await sql`SELECT r.id,r.preferred_windows,r.selected_window_index FROM activity_requests r JOIN request_votes v ON v.request_id=r.id
-      WHERE r.id=${row.request_id} AND v.user_id=${row.user_id} AND v.vote='in' AND r.status IN ('accepted','booked','self_serve')`;
+      WHERE r.id=${row.request_id} AND v.user_id=${row.user_id} AND v.vote='in' AND r.status::text = ANY(${[...CONFIRMED_STATUSES]}::text[])`;
     const first = Array.isArray(request?.preferred_windows) ? request.preferred_windows[request.selected_window_index ?? 0] as { start?: string } | undefined : undefined;
     if (!request || !first?.start || new Date(first.start).getTime() <= Date.now()) return;
   }
@@ -149,7 +149,7 @@ export function registerNotificationJobs() {
       AND (n.group_id IS NULL OR EXISTS(SELECT 1 FROM group_members gm WHERE gm.group_id=n.group_id AND gm.user_id=n.user_id AND gm.left_at IS NULL AND NOT gm.notifications_muted))
       AND (n.category<>'chat' OR n.dedupe_key NOT LIKE 'chat:%' OR EXISTS(SELECT 1 FROM dev_messages m WHERE m.id::text=split_part(n.dedupe_key,':',2) AND m.deleted_at IS NULL
         AND NOT EXISTS(SELECT 1 FROM blocks b WHERE(b.blocker_id=${userId} AND b.blocked_id=m.author_id) OR(b.blocked_id=${userId} AND b.blocker_id=m.author_id))))
-      AND (n.request_id IS NULL OR n.dedupe_key NOT LIKE 'plan-reminder:%' OR EXISTS(SELECT 1 FROM activity_requests r JOIN request_votes v ON v.request_id=r.id WHERE r.id=n.request_id AND r.status IN('accepted','booked','self_serve') AND v.user_id=n.user_id AND v.vote='in'))
+      AND (n.request_id IS NULL OR n.dedupe_key NOT LIKE 'plan-reminder:%' OR EXISTS(SELECT 1 FROM activity_requests r JOIN request_votes v ON v.request_id=r.id WHERE r.id=n.request_id AND r.status::text = ANY(${[...CONFIRMED_STATUSES]}::text[]) AND v.user_id=n.user_id AND v.vote='in'))
       ORDER BY n.created_at LIMIT 1000`;
     if (!rows.length) return;
     const eligible = rows.filter(row => !quietUntil(settings, row.category, new Date()));

@@ -98,12 +98,18 @@ describe("settled window", () => {
     expect(settledWindow(plan("a", { status: "voting", selected_window_index: 1 }))).toBeNull();
     expect(settledWindow(plan("a", { status: "cancelled", selected_window_index: 1 }))).toBeNull();
   });
-  it("is the selected index once the plan has moved on", () => {
-    expect(settledWindow(plan("a", { status: "queued", selected_window_index: 2 }))).toBe(2);
+  it("is the selected index once the organiser confirmed the time, or the plan is booked", () => {
+    expect(settledWindow(plan("a", { status: "queued", selected_window_index: 2, decided_at: "2026-11-30T00:00:00.000Z" }))).toBe(2);
     expect(settledWindow(plan("a", { status: "booked", selected_window_index: 0 }))).toBe(0);
   });
+  it("is null for a plan queued without the organiser confirming a time (index 0 is only a default)", () => {
+    expect(settledWindow(plan("a", { status: "queued", selected_window_index: 0, decided_at: null }))).toBeNull();
+  });
+  it("is null once the plan is closed, even after a confirmed time", () => {
+    expect(settledWindow(plan("a", { status: "cancelled", selected_window_index: 1, decided_at: "2026-11-30T00:00:00.000Z" }))).toBeNull();
+  });
   it("ignores an index the plan has no window for", () => {
-    expect(settledWindow(plan("a", { status: "queued", preferred_windows: [], selected_window_index: 0 }))).toBeNull();
+    expect(settledWindow(plan("a", { status: "queued", preferred_windows: [], selected_window_index: 0, decided_at: "2026-11-30T00:00:00.000Z" }))).toBeNull();
   });
 });
 
