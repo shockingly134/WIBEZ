@@ -8,6 +8,15 @@ on:
   workflow_dispatch:
 
 jobs:
+  container-runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build API image
+        run: docker build --target api -t wibez-ci-api .
+      - name: Resolve pinned pnpm as non-root without network
+        run: test "$(docker run --rm --network none wibez-ci-api pnpm --version)" = "9.14.4"
+
   test:
     runs-on: ubuntu-latest
 

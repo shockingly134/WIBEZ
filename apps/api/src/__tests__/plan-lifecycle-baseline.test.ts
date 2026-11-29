@@ -160,7 +160,8 @@ describe("future guarantees (written in steps 2 and 3, once operations share one
   it.todo("create: a failure after the INSERT leaves no plan and no stale priority");
   it.todo("vote: a failure after the vote leaves the headcount and priority unchanged");
   it.todo("rebook: a failure partway leaves no new plan and no orphan vote");
-  it.todo("choose a suggestion: a failure after creating the plan leaves no plan without the chooser's vote");
+  // Covered by plan-suggestions.test.ts: failed vote rolls back plan/audit,
+  // preserves the ready set and allows the same choice to be retried.
   it.todo("submit and finalise: headcount, priority and status change commit together or not at all");
   it.todo("assistant plan actions: the host_actions record commits in the same transaction as the change");
 });
