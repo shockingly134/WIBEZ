@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { CONFIRMED_STATUSES } from "@wibez/core";
 import { sql } from "../db";
 import { enqueueNotification, getNotificationSettings } from "./notification-delivery";
 
@@ -13,7 +14,7 @@ export async function schedulePlanReminders(requestId: string) {
   const eligible = await Promise.all(voters.map(async voter => ({ id: voter.user_id as string, muted: !!voter.notifications_muted, settings: await getNotificationSettings(voter.user_id) })));
   const first = Array.isArray(plan.preferred_windows) ? plan.preferred_windows[plan.selected_window_index ?? 0] as { start?: string } | undefined : undefined;
   const start = first?.start ? new Date(first.start) : null;
-  const confirmed = ["accepted", "booked", "self_serve"].includes(plan.status) && start && Number.isFinite(start.getTime()) && start.getTime() > Date.now();
+  const confirmed = CONFIRMED_STATUSES.has(plan.status) && start && Number.isFinite(start.getTime()) && start.getTime() > Date.now();
   const signature = createHash("sha256").update(JSON.stringify({ status: plan.status, first, voters: eligible.map(person => [person.id, person.muted, person.settings.reminder_minutes, person.settings.categories.plan]) })).digest("hex");
   const [old] = await sql`SELECT signature FROM plan_reminder_snapshots WHERE request_id=${requestId}`;
   if (old?.signature === signature) return;
@@ -36,7 +37,7 @@ export async function refreshPlanReminders() {
     const [lock] = await tx`SELECT pg_try_advisory_xact_lock(18459373) AS acquired`;
     if (!lock?.acquired) return;
     const plans = await tx`SELECT r.id FROM activity_requests r LEFT JOIN plan_reminder_snapshots s ON s.request_id=r.id
-      WHERE r.status IN ('accepted','booked','self_serve') OR s.request_id IS NOT NULL ORDER BY r.updated_at DESC LIMIT 1000`;
+      WHERE r.status::text = ANY(${[...CONFIRMED_STATUSES]}::text[]) OR s.request_id IS NOT NULL ORDER BY r.updated_at DESC LIMIT 1000`;
     for (const plan of plans) await schedulePlanReminders(plan.id);
   });
 }

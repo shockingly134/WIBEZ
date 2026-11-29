@@ -1,3 +1,4 @@
+import { isActivePlan } from "@wibez/core";
 import { RefreshControl, ScrollView, Share, Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -44,12 +45,8 @@ export default function GroupProfileScreen() {
       </Screen>
     );
   const g = group.data;
-  const active = (requests.data ?? []).filter(
-    (p) =>
-      !["declined", "expired", "cancelled", "self_serve", "booked"].includes(
-        p.status,
-      ),
-  );
+  // Still being organised (plan policy): Proposed, Review, Quote, or paid but not yet booked.
+  const active = (requests.data ?? []).filter((p) => isActivePlan(p));
   const history = (requests.data ?? []).filter((p) => !active.includes(p));
   const canEdit =
     (g.my_role === "owner" || g.my_role === "admin") && !g.archived_at;

@@ -5,6 +5,9 @@ import {
   CreateActivityRequestSchema,
   UpdateActivityRequestSchema,
   MIN_GROUP_SIZE,
+  VOTABLE_STATUSES,
+  canEditPlan,
+  canVote,
 } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, conflict, forbidden, notFound, ok } from "../http";
@@ -69,8 +72,6 @@ async function requireOrganiserOrGroupAdmin(request: Record<string, unknown>, ac
     throw forbidden("plan_organiser_required", "Only this plan's organiser or a group owner or admin can do that");
 }
 
-/** Statuses where the group can still change its mind about who is coming. */
-const VOTABLE = new Set(["draft", "voting", "queued", "info_needed"]);
 
 /**
  * A matched group's first meet — PRODUCT §8.
@@ -272,7 +273,7 @@ const NEEDS_VOTE_LIMIT = 10;
  */
 requestRoutes.get("/me/plans-needing-vote", async (c) => {
   const actor = c.get("actor");
-  const votable = [...VOTABLE];
+  const votable = [...VOTABLE_STATUSES];
   const rows = await sql`
     WITH waiting AS (
       SELECT r.id, r.title, r.version, r.group_id, g.name AS group_name,
@@ -354,14 +355,13 @@ requestRoutes.get("/requests/:id", async (c) => {
  * already committed to, so it is a typed 409 — not a silent no-op, and not a
  * partial write that leaves the request describing an evening nobody agreed to.
  */
-const EDITABLE = new Set(["draft", "voting"]);
 
 requestRoutes.patch("/requests/:id", async (c) => {
   const actor = c.get("actor");
   const req = await loadRequest(c.req.param("id"));
   await requireOrganiser(req, actor);
 
-  if (!EDITABLE.has(req.status as string)) {
+  if (!canEditPlan(req.status as string)) {
     throw conflict(
       "request_not_editable",
       `This request is ${req.status} — it can only be edited while it is a draft or in voting`,
@@ -424,7 +424,7 @@ export async function castPlanVote(actor: Actor, requestId: string, body: unknow
 
   // Voting on a cancelled or already-quoted request would silently move the
   // confirmed headcount out from under a price the admin has already given.
-  if (!VOTABLE.has(req.status as string)) {
+  if (!canVote(req.status as string)) {
     throw badRequest("voting_closed", `Voting is closed on a ${req.status} request`);
   }
 
