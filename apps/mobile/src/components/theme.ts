@@ -163,14 +163,14 @@ export const type = {
  * with the one accent that means "act on this".
  */
 const AVATAR_GRADIENTS: readonly (readonly [string, string])[] = [
-  ["#6B5A4A", "#5C4C3E"],
-  ["#4F6470", "#425660"],
-  ["#4A6B50", "#3E5C44"],
-  ["#8A6A2E", "#765A24"],
-  ["#5B6E8A", "#4D5F78"],
-  ["#8A5848", "#764A3C"],
-  ["#6A5B73", "#5A4C62"],
-  ["#4C6E6A", "#405E5A"],
+  ["#A75463", "#9A4858"],
+  ["#86700A", "#786300"],
+  ["#4C8141", "#417437"],
+  ["#00866E", "#007762"],
+  ["#008295", "#007486"],
+  ["#3077AD", "#246A9E"],
+  ["#6669B0", "#5A5DA2"],
+  ["#8E5B99", "#814F8C"],
 ];
 
 /** Initials on the avatar tones above: all are dark enough for white (Lc ≥ 60). */
@@ -241,6 +241,32 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     applyBrowserTheme({ focus: value.t.focus, text: value.t.text, surfaceAlt: value.t.surfaceAlt, violetSoft: value.t.violetSoft }, value.scheme);
   }, [value.t, value.scheme]);
 
+  return createElement(ThemeContext.Provider, { value }, children);
+}
+
+/**
+ * The group chat's own light palette: a pale sky surface, so a conversation
+ * feels lighter than the rest of the app. Only the surfaces and the greys that
+ * sit on them change; text, the orange and status colours stay the same.
+ * Dark mode keeps the app's palette. Defined once so stylesheets cache it.
+ */
+const skyLight: Palette = {
+  ...palettes.light,
+  bg: "#E3F2FF",
+  surfaceAlt: "#D2E6F8",
+  border: "#C8DAEA",
+  muted: "#4F5D68",
+  dim: "#56636E",
+  violetSoft: "#D2E6F8",
+};
+const skyLightElevation = elevationFor(skyLight);
+
+export function ChatPalette({ children }: { children: ReactNode }) {
+  const parent = useTheme();
+  const value = useMemo<ThemeValue>(
+    () => parent.scheme === "light" ? { ...parent, t: skyLight, elevation: skyLightElevation } : parent,
+    [parent],
+  );
   return createElement(ThemeContext.Provider, { value }, children);
 }
 
