@@ -9,11 +9,14 @@ import {
   UPCOMING_STATUSES,
   VOTABLE_STATUSES,
   canEditPlan,
+  canRebook,
   canVote,
+  countsCurrentMembers,
   chosenTime,
   isStewardRole,
   isUpcoming,
   withDefaultEnd,
+  type PlanFacts,
 } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, conflict, forbidden, notFound, ok as rawOk } from "../http";
@@ -24,6 +27,7 @@ import { transitionRequest, toQueueError } from "../services/request-queue";
 import type { DatabaseSql } from "@wibez/db";
 
 import { plansForViewer } from "../services/plan-privacy";
+import { syncHeadcount } from "../services/plan-headcount";
 import { requireQuoteTime } from "../services/quote-workflow";
 import { addToBookingNote, withdrawOpenSuggestions } from "../services/plan-conversation";
 import { paymentSummaries } from "../services/plan-payments";
@@ -118,24 +122,16 @@ async function assertFirstMeetIsSafe(groupId: string, request: Record<string, un
   }
 }
 
-/** Confirmed headcount is derived from the votes, never sent by the client. */
-async function syncHeadcount(requestId: string, connection: DatabaseSql = sql) {
-  await connection`
-    UPDATE activity_requests SET headcount_confirmed = (
-      SELECT count(*)::int FROM request_votes
-      WHERE request_id = ${requestId}::uuid AND vote = 'in'
-    ), updated_at = NOW()
-    WHERE id = ${requestId}::uuid`;
-}
-
 /**
- * Per-window tallies and the confirmed headcount, derived from the votes that
- * were already fetched.
+ * Per-window and per-answer tallies, derived from the votes that were already
+ * fetched.
  *
  * Counted here rather than in SQL because it is arithmetic over rows the
  * request has in hand: a second query for it would be a round trip to count
  * what is already in memory. `headcount_confirmed` is still the column — the
  * screen and the priority score must never disagree about who is coming.
+ *
+ * Only current members are counted; a leaver's vote stays in the list.
  */
 function tally(
   votes: readonly Record<string, unknown>[],
@@ -147,6 +143,7 @@ function tally(
   const totals = { in: 0, maybe: 0, out: 0 };
 
   for (const v of votes) {
+    if (v.current_member === false) continue;
     const vote = v.vote as "in" | "maybe" | "out";
     totals[vote] += 1;
     // 'out' is a statement about the plan, not about a time. Counting their
@@ -158,12 +155,7 @@ function tally(
     }
   }
 
-  return {
-    window_tallies: windows,
-    vote_tally: totals,
-    /** Derived identically to the stored column, and asserted equal in tests. */
-    confirmed: totals.in,
-  };
+  return { window_tallies: windows, vote_tally: totals };
 }
 
 /**
@@ -389,7 +381,11 @@ requestRoutes.get("/requests/:id", async (c) => {
   const isOrganiser = (req.organiser_id ?? req.created_by) === actor.id;
 
   const votes = await sql`
-    SELECT v.user_id, v.vote, v.window_prefs, v.voted_at, u.display_name
+    SELECT v.user_id, v.vote, v.window_prefs, v.voted_at, u.display_name,
+           EXISTS (
+             SELECT 1 FROM group_members gm
+             WHERE gm.group_id = ${req.group_id} AND gm.user_id = v.user_id AND gm.left_at IS NULL
+           ) AS current_member
     FROM request_votes v JOIN users u ON u.id = v.user_id
     WHERE v.request_id = ${req.id} ORDER BY v.voted_at`;
   const [quote] = await sql`
@@ -402,12 +398,15 @@ requestRoutes.get("/requests/:id", async (c) => {
     SELECT * FROM bookings WHERE request_id = ${req.id} ORDER BY created_at DESC LIMIT 1`;
 
   const payment = (await paymentSummaries(sql, [req.id as string])).get(req.id as string);
+  const counted = tally(votes, ((req.preferred_windows ?? []) as unknown[]).length);
 
   return ok(c, {
     ...req,
     ...payment,
     votes,
-    ...tally(votes, ((req.preferred_windows ?? []) as unknown[]).length),
+    ...counted,
+    // A plan no longer being organised reports the number it kept, not who is left.
+    confirmed: countsCurrentMembers(req.status as string) ? counted.vote_tally.in : Number(req.headcount_confirmed),
     quote: quote ?? null,
     booking: booking ?? null,
     refunds: await planRefunds(sql, req.id as string),
@@ -547,7 +546,9 @@ requestRoutes.post("/requests/:id/submit", async (c) => {
   const req = await loadRequest(c.req.param("id"));
   await requireOrganiser(req, actor);
 
-  await syncHeadcount(req.id as string);
+  // Both /submit and /decide get here before checking the status, and must not
+  // rewrite the number a booked or closed plan kept.
+  if (countsCurrentMembers(req.status as string)) await syncHeadcount(req.id as string);
   await assertFirstMeetIsSafe(req.group_id as string, await loadRequest(req.id as string));
 
   const priority = await recomputePriority(req.id as string);
@@ -602,7 +603,7 @@ requestRoutes.post("/requests/:id/decide", async (c) => {
   if (!parsed.success) throw badRequest("invalid_body", "Send the time, the number of people and an optional note");
   const note = parsed.data.note?.trim() || null;
   if (note && note.length > BOOKING_NOTE_MAX) throw badRequest("note_too_long", `Keep the note under ${BOOKING_NOTE_MAX} characters`);
-  await syncHeadcount(req.id as string);
+  if (countsCurrentMembers(req.status as string)) await syncHeadcount(req.id as string);
   await assertFirstMeetIsSafe(req.group_id as string, await loadRequest(req.id as string));
   const priority = await recomputePriority(req.id as string);
   const rule = priority?.override?.rule;
@@ -732,6 +733,9 @@ requestRoutes.post("/requests/:id/nudge", async (c) => {
  * and it costs the admin nothing either — a repeat is a known vendor at a known
  * price, which is the cheapest request in the queue to clear.
  *
+ * Only a completed or cancelled plan (declined and expired included) can be done
+ * again, so a plan still happening is never duplicated (DECISIONS 2026-11-27).
+ *
  * Copies the shape and rolls the windows forward to the same weekdays. Starts
  * in draft with the requester already in, because someone asking to do it again
  * is obviously coming.
@@ -744,6 +748,9 @@ requestRoutes.post("/requests/:id/rebook", async (c) => {
   const [group] = await sql`
     SELECT archived_at FROM groups WHERE id = ${source.group_id}`;
   if (group?.archived_at) throw forbidden("group_archived", "That group has been archived");
+  if (!canRebook(source as unknown as PlanFacts)) {
+    throw conflict("plan_not_finished", "Only a completed or cancelled plan can be done again");
+  }
 
   const windows = (source.preferred_windows ?? []) as { start: string; end: string }[];
   if (windows.length === 0) {

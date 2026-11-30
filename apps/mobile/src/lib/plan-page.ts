@@ -1,4 +1,4 @@
-import { CANCELLABLE_STATUSES, REBOOKABLE_STATUSES, canCancel, isStewardRole, planStage, type PaymentSummary, type PlanFacts, type PlanCardVote, type RequestStatus } from "@wibez/core";
+import { CANCELLABLE_STATUSES, canCancel, canRebook, isStewardRole, planStage, type PaymentSummary, type PlanFacts, type PlanCardVote, type RequestStatus } from "@wibez/core";
 
 /**
  * Pure logic behind the plan page: where a plan is in its life, what happens
@@ -206,7 +206,7 @@ export type ActionInput = {
  * policy (packages/core/src/plan-policy.ts), the rules the API enforces. A booked
  * plan can only be cancelled by a WIBEZ admin, so the app never offers it.
  */
-export { CANCELLABLE_STATUSES, REBOOKABLE_STATUSES };
+export { CANCELLABLE_STATUSES, canRebook };
 
 export type PlanActions = { primary: PlanActionKind | null; secondary: PlanActionKind[] };
 

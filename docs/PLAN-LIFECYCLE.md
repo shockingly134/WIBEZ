@@ -29,6 +29,9 @@ Plans with no booking: Plan → Review → Confirmed → Completed.
 - If the "in" count does not match, the organiser sees "Are you sure this is the exact number?" with **Yes** / **No, let me change it** and **Don't show this again** (a per-organiser setting, reversible in Profile).
 - An optional booking note (about 500 characters) goes to the admin with the request. Only the admin and the organiser can see it.
 - The organiser can send a change request for a different number or other changes (see Change suggestions).
+- **The "in" count (`headcount_confirmed`) counts current members only.** Leaving, being removed, deleting an account and rejoining recount that person's plans that are still being organised (Plan through Finalised, before Booked). Votes are kept. Booked, no-booking and closed plans keep their number as history. The organiser's stated number, the quote, payments, shares and refunds never move because someone left.
+- **Per-member collection** splits the accepted quote among the "in" voters who are current members when it starts. Shares already issued are not redrawn.
+- Plans last counted before this rule keep their old number until their next vote, Review step or membership change; no backfill was run.
 
 ### Review confirmation contract (PR 2a)
 
@@ -160,10 +163,12 @@ All follow each person's notification settings.
 | Take the venue's alternative, or decline and cancel | Organiser | Booked, when the venue fell through |
 | Add to calendar | Each "in" member, privately | Booked |
 | Clash warning | Each "in" member, privately | Quote sent (or confirmed, with no booking) |
-| Rebook | Any member | Completed or Cancelled |
+| Rebook | Any member | Completed or Cancelled (declined and expired included) |
 | Review, ask for info, hold, quote, decline, book, offer alternatives, record attendance | Platform admin | The admin stages |
 
 ## Order of work
+
+As of 30 Nov 2026: steps 0 and 1 are on `main`. Steps 2 to 4, 6 and 7 are built with automated tests on stacked branches that are not on `main` or deployed. Most screens have not been checked in a browser or on a device.
 
 0. Catch `refactor/plan-lifecycle` up with main.
 1. Read-only plan policy module, this document and the glossary; replace duplicated status lists. Then the screens: chosen time, home Upcoming, the "Active plans" button. No behaviour change beyond the agreed display fixes.

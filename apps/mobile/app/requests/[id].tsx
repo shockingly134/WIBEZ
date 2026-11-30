@@ -11,7 +11,7 @@ import { money, sgTime as sgDate } from "@/lib/format";
 import { displayVotes, optionCounts, windowLabel, type Me } from "@/lib/plan-card";
 import { usePlanCards } from "@/lib/use-plan-cards";
 import {
-  REBOOKABLE_STATUSES, attendanceGroups, attendanceSections, hasActions, nextStep,
+  attendanceGroups, attendanceSections, canRebook, hasActions, nextStep,
   planActions, planTimeline, popularWindow, type GroupRole, type PlanActionKind,
 } from "@/lib/plan-page";
 import {
@@ -147,7 +147,7 @@ export default function RequestScreen() {
   const counts = optionCounts(votes, windows.length);
   const finalWindow = Math.min(chosenWindow ?? popularWindow(counts), Math.max(0, windows.length - 1));
   const picksFinalTime = isOrganiser && !archived && (r.status === "voting" || (!r.decided_at && ["queued", "under_review", "info_needed", "held"].includes(r.status)));
-  const canRebook = REBOOKABLE_STATUSES.has(r.status) && !archived;
+  const rebookable = canRebook(r) && !archived;
 
   async function run(kind: PlanActionKind, work: () => Promise<void>, failed: string, onError = setBarError) {
     if (busy) return;
@@ -415,7 +415,7 @@ export default function RequestScreen() {
         )}
 
         <View style={{ gap: space.sm }}>
-          {canRebook && (
+          {rebookable && (
             <Button
               label="Do it again"
               onPress={rebook}

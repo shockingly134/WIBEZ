@@ -134,6 +134,9 @@ paymentRoutes.get("/requests/:id/paynow", async (c) => {
  * because the alternative for a group with no obvious payer is worse, not
  * because the cost went away.
  *
+ * Shares are drawn up once, among the "in" voters who are still in the group.
+ * Someone leaving later changes no share already issued.
+ *
  * What it writes:
  *
  *   - one `collected_by = 'wibez'` expense, with no payer. Nobody in the group
@@ -177,8 +180,9 @@ paymentRoutes.post("/requests/:id/collect-per-member", async (c) => {
   // headcount stops being a number: `quotes.per_head_cents` divides by a figure
   // the admin may have overridden, which can match no set of people at all.
   const voters = await sql`
-    SELECT user_id FROM request_votes
-    WHERE request_id = ${id}::uuid AND vote = 'in' ORDER BY user_id`;
+    SELECT v.user_id FROM request_votes v
+    JOIN group_members m ON m.group_id = ${request.group_id} AND m.user_id = v.user_id AND m.left_at IS NULL
+    WHERE v.request_id = ${id}::uuid AND v.vote = 'in' ORDER BY v.user_id`;
   const participants = voters.map((v) => v.user_id as string);
   if (participants.length === 0) {
     throw badRequest("nobody_confirmed", "Nobody has said they are coming yet");

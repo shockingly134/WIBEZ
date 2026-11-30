@@ -10,6 +10,7 @@ import { purgeAccountPrivateData } from "../services/account-privacy";
 import { revokeDeletedCalendarGrant } from "../services/calendar";
 import { deleteOwnPlanningProfile, readOwnPlanningProfile, upsertOwnPlanningProfile } from "../services/planning-profile";
 import { planningLimitsEnabled } from "../env";
+import { lockPlansForRecount, recountPlans, rescorePlans } from "../services/plan-headcount";
 
 export const profileRoutes = new Hono();
 profileRoutes.use("*", requireAuth);
@@ -450,10 +451,12 @@ profileRoutes.delete("/me", async (c) => {
     );
   }
 
+  let recounted: string[] = [];
   const privacy=await sql.begin(async (tx) => {
     // Same lock order as Google mutations: calendar operation, then account.
     // A callback cannot attach another grant while deletion is committing.
     await tx`SELECT pg_advisory_xact_lock(hashtext(${`calendar:${actor.id}`}))`;
+    const plans=await lockPlansForRecount(tx,actor.id);
     const [account]=await tx`SELECT email FROM users WHERE id=${actor.id} AND deleted_at IS NULL FOR UPDATE`;
     if(!account)throw forbidden("account_unavailable","This account is already unavailable.");
     await tx`SELECT group_id FROM group_members WHERE user_id=${actor.id} AND left_at IS NULL FOR UPDATE`;
@@ -482,6 +485,8 @@ profileRoutes.delete("/me", async (c) => {
              WHERE user_id = ${actor.id} AND deleted_at IS NULL`;
     await tx`UPDATE group_members SET left_at = NOW()
              WHERE user_id = ${actor.id} AND left_at IS NULL`;
+    await recountPlans(tx,plans);
+    recounted=plans;
     await tx`DELETE FROM match_pool WHERE user_id = ${actor.id}`;
     await tx`UPDATE user_stories SET deleted_at=NOW() WHERE author_id=${actor.id} AND deleted_at IS NULL`;
     await tx`DELETE FROM social_images WHERE owner_id=${actor.id}`;
@@ -489,6 +494,7 @@ profileRoutes.delete("/me", async (c) => {
     await tx`DELETE FROM user_connections WHERE requester_id=${actor.id} OR recipient_id=${actor.id}`;
     return removed;
   });
+  await rescorePlans(recounted);
   await revokeDeletedCalendarGrant(actor.id,privacy.googleTokenCipher);
 
   return ok(c, { deleted: true, attendance_retained: true });
