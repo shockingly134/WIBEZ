@@ -1,19 +1,20 @@
-import { cert, getApps, initializeApp } from "firebase-admin/app";
+import { getApps, initializeApp } from "firebase-admin/app";
 import { getAuth, type DecodedIdToken } from "firebase-admin/auth";
 import { looksLikeEmail, normaliseEmail } from "@wibez/core";
 import { env, firebaseConfigured } from "../env";
 import { conflict, forbidden, unauthorized } from "../http";
 import { sql } from "../db";
+import { firebaseAdminOptions } from "./firebase-admin-options";
 
 /** The Admin SDK validates signature, issuer/project, expiry, revocation and disabled users. */
 export async function verifyFirebaseIdentity(token: string): Promise<DecodedIdToken> {
   if (!token || token.length > 8192) throw unauthorized("Invalid or expired token");
   if (!firebaseConfigured()) throw unauthorized("Firebase is not configured on this server");
   const name = "wibez-api-auth";
-  const app = getApps().find(app => app.name === name) ?? initializeApp({
-    credential: cert({ projectId: env.FIREBASE_PROJECT_ID, clientEmail: env.FIREBASE_CLIENT_EMAIL, privateKey: env.FIREBASE_PRIVATE_KEY }),
-    projectId: env.FIREBASE_PROJECT_ID,
-  }, name);
+  const app = getApps().find(app => app.name === name) ?? initializeApp(firebaseAdminOptions({
+    projectId: env.FIREBASE_PROJECT_ID, mode: env.FIREBASE_AUTH_CREDENTIAL_MODE,
+    clientEmail: env.FIREBASE_CLIENT_EMAIL, privateKey: env.FIREBASE_PRIVATE_KEY,
+  }), name);
   const identity = await getAuth(app).verifyIdToken(token, true).catch(() => null);
   if (!identity || !identity.uid || identity.uid.length > 128) throw unauthorized("Invalid or expired token");
   if (identity.email_verified !== true || !identity.email || !looksLikeEmail(identity.email)) {

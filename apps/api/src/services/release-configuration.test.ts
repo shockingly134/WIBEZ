@@ -12,6 +12,18 @@ const ready = () => ({ NODE_ENV: "production", DATABASE_URL: "postgresql://synth
 const failures = (values: Record<string, string | undefined>) => checkReleaseConfiguration(values, projects).filter(c => c.status === "fail").map(c => c.code);
 
 describe("offline release configuration", () => {
+  const adc = () => ({ ...ready(), FIREBASE_AUTH_CREDENTIAL_MODE: "adc", FIREBASE_CLIENT_EMAIL: "", FIREBASE_PRIVATE_KEY: "",
+    FIREBASE_RUNTIME_SERVICE_ACCOUNT: "wibez-api@wibezhackathon.iam.gserviceaccount.com" });
+  it("accepts keyless Cloud Run preparation while distinguishing it from verified runtime identity", () => {
+    expect(failures(adc())).toEqual([]);
+    expect(checkReleaseConfiguration(adc(), projects)).toContainEqual(expect.objectContaining({ code: "adc_attachment", status: "warn" }));
+  });
+  it("rejects old certificates, credential-file overrides and wrong ADC service accounts", () => {
+    expect(failures({ ...adc(), FIREBASE_PRIVATE_KEY: "old-key" })).toContain("adc_no_legacy_key");
+    expect(failures({ ...adc(), GOOGLE_APPLICATION_CREDENTIALS: "/synthetic/old-project.json" })).toContain("adc_no_key_file");
+    expect(failures({ ...adc(), FIREBASE_RUNTIME_SERVICE_ACCOUNT: "api@old-project.iam.gserviceaccount.com" })).toContain("runtime_service_account");
+    expect(failures({ ...adc(), FIREBASE_AUTH_CREDENTIAL_MODE: "typo" })).toContain("admin_credential_mode");
+  });
   it("accepts a consistent snapshot but still requires explicit live acceptance", () => {
     expect(failures(ready())).toEqual([]);
     expect(checkReleaseConfiguration(ready(), projects)).toContainEqual(expect.objectContaining({ code: "live_acceptance", status: "warn" }));

@@ -1,3 +1,5 @@
+> 30 November update: explicit keyless ADC support is prepared in this change. Use the [current identity handoff](CLOUD-RUN-IDENTITY-PREPARATION.md#30-november-release-handoff); earlier local certificate observations below are historical, not the intended Cloud Run configuration. Production DB/origins, IAM and hosted acceptance remain unresolved.
+
 # 28 November release runbook
 
 Status refreshed on 28 November 2026. See the [backend follow-up](BACKEND-RELEASE-HANDOFF-2026-11-28.md)
@@ -93,7 +95,7 @@ this audit. The Railway continuous-worker alternative remains documented in
 | `NODE_ENV=production`, `ALLOW_DEV_AUTH=false` | Never accept development impersonation. |
 | `DATABASE_URL` | Separate staging/production target, TLS/network access appropriate to provider; inject as secret. |
 | `CORS_ORIGINS` | Exact deployed client origin(s), comma-separated, no trailing slash. Empty production list denies cross-origin browser access. |
-| `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` | Actual matching Admin configuration when enabling Bearer API auth; never relabel credentials. See [auth guide](FIREBASE-API-AUTH.md). |
+| `FIREBASE_PROJECT_ID`, `FIREBASE_AUTH_CREDENTIAL_MODE` | Cloud Run: select `adc`, attach the reviewed runtime identity, and omit legacy email/private-key/file overrides. Certificate mode remains supported with complete matching credentials. See [identity preparation](CLOUD-RUN-IDENTITY-PREPARATION.md) and [auth guide](FIREBASE-API-AUTH.md). |
 | Auth ticket/session/mail variables | Follow [authentication](AUTHENTICATION.md); verify registration/recovery on the hosted origin. Do not log secrets or real email bodies. |
 | `PLAN_SUGGESTIONS_ENABLED=true`, `PLANNING_LIMITS_ENABLED=true` | Enable only the paths reviewed for the demo. Group `host_enabled` must also permit suggestions. |
 | `TAVILY_API_KEY`, `TAVILY_MONTHLY_CREDIT_LIMIT` | Server-only key and conservative explicit cap; `0` stops live retrieval. Accounting is per key and database, not provider-wide billing. |
