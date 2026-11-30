@@ -1,5 +1,5 @@
 import { adminApi, formatCentsSGD, sgTime } from "@/lib/api";
-import type { ChangeSuggestion, PlanConversationState, PlanMessage } from "@wibez/core";
+import { changeAdviceHeadline, type ChangeAdvice, type ChangeSuggestion, type PlanConversationState, type PlanMessage } from "@wibez/core";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +18,7 @@ type Detail = {
   conversation: PlanConversationState | null;
   messages: PlanMessage[];
   change_suggestions: ChangeSuggestion[];
+  change_advice: ChangeAdvice[];
   requotes: { used: number; limit: number; remaining: number };
 };
 
@@ -36,6 +37,47 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
     <div className="flex justify-between py-2 border-b border-neutral-800/60 text-sm">
       <span className="text-neutral-500">{label}</span>
       <span className="text-right">{children}</span>
+    </div>
+  );
+}
+
+const PLAN_FIELD_LABEL: Record<string, string> = {
+  venue_name: "Venue", activity_type: "Activity", chosen_window: "Time", headcount: "Number of people",
+};
+
+/** Advice only: the approve and refuse buttons never depend on it. */
+function Advice({ advice }: { advice: ChangeAdvice }) {
+  const concern = advice.state === "concern_verified" || advice.state === "concern_unverified";
+  return (
+    <div className="rounded-lg bg-neutral-900 p-3 space-y-1">
+      <p className={concern ? "text-amber-300" : "text-neutral-300"}>{changeAdviceHeadline(advice, Date.now())}</p>
+      {advice.reason && <p className="text-neutral-400">W’s reading (not checked): {advice.reason}</p>}
+      {advice.citations.map((c, i) => (
+        <p key={i} className="text-neutral-400">
+          “{c.quote}”{" "}
+          {c.kind === "source"
+            ? <a href={c.url} target="_blank" rel="noreferrer noopener" className="underline break-all">{c.url}</a>
+            : <span>From the plan: {PLAN_FIELD_LABEL[c.field] ?? c.field}</span>}
+          <span className="block text-xs text-neutral-500">Checked {sgTime(c.checked_at)}</span>
+        </p>
+      ))}
+      {advice.state === "concern_verified" && (
+        <p className="text-xs text-neutral-500">The quote was matched word for word. Whether it applies is your call.</p>
+      )}
+      {advice.sources.length > 0 && (
+        <p className="text-xs text-neutral-500">
+          Pages fetched:{" "}
+          {advice.sources.map((s, i) => (
+            <a key={s.url} href={s.url} target="_blank" rel="noreferrer noopener" className="underline mr-2">{s.title || `Page ${i + 1}`}</a>
+          ))}
+        </p>
+      )}
+      {advice.device_verdict && (
+        <p className="text-xs text-neutral-500">
+          Organiser’s device (unverified): {advice.device_verdict === "concern" ? "concern" : "looks possible"}
+          {advice.device_reason && `. ${advice.device_reason}`}
+        </p>
+      )}
     </div>
   );
 }
@@ -199,6 +241,7 @@ export default async function RequestDetailPage({
               </p>
               {d.change_suggestions.map((s) => {
                 const noteOnly = !s.proposed_window && s.proposed_headcount === null;
+                const advice = d.change_advice.find((a) => a.suggestion_id === s.id);
                 return (
                   <div key={s.id} className="space-y-2 border-t border-neutral-800/60 pt-3 text-sm">
                     <p className="text-neutral-400">{SUGGESTION_LABEL[s.status]} · sent {sgTime(s.created_at)}</p>
@@ -211,6 +254,7 @@ export default async function RequestDetailPage({
                     )}
                     {s.note && <p>Note: {s.note}</p>}
                     {s.admin_reason && <p className="text-neutral-500">Your reason: {s.admin_reason}</p>}
+                    {advice && s.status === "awaiting_admin" && <Advice advice={advice} />}
                     {s.status === "awaiting_admin" && (
                       <form action={`/admin/requests/${id}/suggestions/${s.id}`} method="post" className="space-y-2">
                         <div className="flex flex-wrap gap-2">

@@ -10,6 +10,7 @@ import { legalTransitions, toQueueError, transitionRequest } from "../services/r
 import { priorityInputFor, recomputeOpenRequests, recomputePriority } from "../services/priority";
 import { recomputeWibez } from "../services/wibez";
 import { cronTick } from "../services/cron";
+import { planAdvice } from "../services/change-check";
 import { plansForViewer } from "../services/plan-privacy";
 import {
   approveSuggestion, closeConversation, openConversation, readConversation, refuseSuggestion,
@@ -385,6 +386,7 @@ adminRoutes.get("/requests/:id", async (c) => {
     conversation: talk.conversation,
     messages: talk.messages,
     change_suggestions: talk.suggestions,
+    change_advice: await planAdvice(id),
     requotes: talk.requotes,
     open_reports: openReports,
     venues,

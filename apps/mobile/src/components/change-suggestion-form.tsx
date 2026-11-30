@@ -1,11 +1,31 @@
 import { useRef, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 import * as Crypto from "expo-crypto";
-import { SUGGESTION_NOTE_MAX, type ActivityRequest } from "@wibez/core";
+import { SUGGESTION_NOTE_MAX, chosenTime, withDefaultEnd, type ActivityRequest, type SubmittedChangeSuggestion } from "@wibez/core";
+import { startChangeAdvice } from "@/ai/change-check";
+import { deviceModelStatus } from "@/ai/device-model";
+import { generate, hybridSupported, initHybrid } from "@/ai/firebase-ai";
 import { api } from "@/lib/session";
-import { changeForm, readChangeForm, type ChangeForm } from "@/lib/change-suggestion";
+import { NOTE_PRIVACY, changeForm, readChangeForm, type ChangeForm } from "@/lib/change-suggestion";
 import { Button } from "./ui";
 import { makeStyles, radius, space, type, useTheme } from "./theme";
+
+/** W's advice for the admin. The request is already sent, so this is not awaited. */
+function adviseAdmin(plan: ActivityRequest, sent: SubmittedChangeSuggestion) {
+  const time = chosenTime(plan);
+  const window = time ? withDefaultEnd(time) : null;
+  void startChangeAdvice(api, sent.ai_check, {
+    suggestionId: sent.id, venue: plan.venue_preference, activity: plan.activity_type,
+    window: window ? { start: new Date(window.start).toISOString(), end: new Date(window.end).toISOString() } : null,
+    headcount: plan.headcount_requested, proposedWindow: sent.proposed_window, proposedHeadcount: sent.proposed_headcount, note: sent.note,
+  }, {
+    hybridSupported,
+    load: async () => {
+      const [config, device] = await Promise.all([initHybrid(), deviceModelStatus()]);
+      return { generate, config, device, online: typeof navigator === "undefined" || navigator.onLine !== false };
+    },
+  });
+}
 
 /** Ask the admin for a different time or number, or just tell them something. */
 export function ChangeSuggestionForm({ plan, changesUsed, onSent, onClose }: {
@@ -24,7 +44,7 @@ export function ChangeSuggestionForm({ plan, changesUsed, onSent, onClose }: {
     const { body, problem } = readChangeForm(plan, changesUsed, form, key.current);
     if (!body) { setError(problem ?? "Check the details."); return; }
     setBusy(true); setError(null);
-    try { await api.suggestChange(plan.id, body); key.current = Crypto.randomUUID(); await onSent(); onClose(); }
+    try { adviseAdmin(plan, await api.suggestChange(plan.id, body)); key.current = Crypto.randomUUID(); await onSent(); onClose(); }
     catch (e) { setError(e instanceof Error ? e.message : "Please try again."); }
     finally { setBusy(false); }
   }
@@ -42,7 +62,7 @@ export function ChangeSuggestionForm({ plan, changesUsed, onSent, onClose }: {
     {input("End · Singapore time", "end", { placeholder: "YYYY-MM-DD HH:mm" })}
     {input("Exact number of people", "headcount", { keyboardType: "number-pad" })}
     {input("Note to the admin (optional)", "note", { multiline: true, maxLength: SUGGESTION_NOTE_MAX, style: [s.input, { minHeight: 96 }] })}
-    <Text style={s.body}>{form.note.length}/{SUGGESTION_NOTE_MAX}. Your note goes to the WIBEZ admin only. Other members never see it.</Text>
+    <Text style={s.body}>{form.note.length}/{SUGGESTION_NOTE_MAX}. {NOTE_PRIVACY}</Text>
     <Text style={s.body}>An approved change of time or number uses one of this plan\u2019s three changes. A note on its own uses one only if the admin says it needs a new price.</Text>
     {error && <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={s.error}>{error}</Text>}
     <Button label={busy ? "Sending\u2026" : "Send to admin"} disabled={busy} onPress={() => void send()} />

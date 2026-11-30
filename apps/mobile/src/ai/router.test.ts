@@ -29,7 +29,7 @@ describe("the privacy boundary", () => {
       expect(mayUseCloud(route), JSON.stringify({ input, route })).toBe(false);
       checked++;
     }
-    expect(checked).toBe(3 * 2 * 4 * 4 * 2 * 2); // three device-only tasks, every combination
+    expect(checked).toBe(4 * 2 * 4 * 4 * 2 * 2); // four device-only tasks, every combination
   });
 
   it("a device-only task with no local model falls back to manual, not the cloud", () => {
@@ -129,11 +129,20 @@ describe("guardCall (pre-call decision matrix)", () => {
 });
 
 describe("cloud-only tasks", () => {
-  it("never route booking_review, quote_draft or refine_options to the device, in any combination", () => {
+  it("never route booking_review, quote_draft, refine_options or change_check to the device, in any combination", () => {
     for (const input of everyInput()) {
-      if (input.task !== "booking_review" && input.task !== "quote_draft" && input.task !== "refine_options") continue;
+      if (!["booking_review", "quote_draft", "refine_options", "change_check"].includes(input.task)) continue;
       const r = routeTask(input);
       if (r.kind === "model") expect(r.mode).toBe(MODE.ONLY_IN_CLOUD);
+    }
+  });
+});
+
+describe("change advice routing", () => {
+  it("never sends the on-device change check to the cloud, whatever the input", () => {
+    for (const input of everyInput()) {
+      if (input.task !== "change_precheck") continue;
+      expect(mayUseCloud(routeTask(input)), JSON.stringify(input)).toBe(false);
     }
   });
 });

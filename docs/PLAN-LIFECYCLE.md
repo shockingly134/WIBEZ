@@ -53,7 +53,9 @@ Plans with no booking: Plan → Review → Confirmed → Completed.
 - Postgres (migration 0043) enforces that the organiser replies only while the conversation is open (P0043), a request cannot be edited or re-decided (P0044), messages are append-only apart from redaction (P0045), and the booking note cannot change after Review (P0026).
 - Account deletion redacts that account's messages and request notes and withdraws its open request. The account export includes what the account wrote.
 
-Apply migrations `0040_graceful_random.sql`, `0041_cute_colonel_america.sql`, `0042_plan_carry_votes.sql` and `0043_plan_conversation.sql` before deploying the API and clients. Older clients that omit confirmation fields receive a validation error, and older clients that send a quote revision are told to suggest a change. The AI advice on change requests described below remains PR 2c work.
+- Advice (PR 2c, migration 0044, table `plan_change_advice`): `GET /change-suggestions/:sid/model-input`, `POST .../check-output`, `.../check-failed`, `.../device-check`, all for the organiser who sent the request. `GET /admin/requests/:id` returns `change_advice`. Postgres holds no state that rejects, and refuses a verified concern without a citation.
+
+Apply migrations `0040_graceful_random.sql`, `0041_cute_colonel_america.sql`, `0042_plan_carry_votes.sql`, `0043_plan_conversation.sql` and `0044_change_advice.sql` before deploying the API and clients. Older clients that omit confirmation fields receive a validation error, and older clients that send a quote revision are told to suggest a change.
 
 ## Money
 
@@ -76,9 +78,13 @@ Apply migrations `0040_graceful_random.sql`, `0041_cute_colonel_america.sql`, `0
 
 1. The organiser sends a request: a different time, a different number of people, a note, or any mix. A note on its own is enough, because the admin may never open the chat. A request with neither a change nor a note is refused.
 2. **Code** (not AI) refuses what is impossible on its face: a past time, under 24 hours away, zero people, the wrong stage, or a fourth change of time or number. One request can be open per plan.
-3. **AI advises, and never blocks or rejects** (PR 2c). On-device and cloud AI may each give the admin advice. Every request that passes the code checks reaches the admin, with the advice when there is one.
-   - A concern is shown as verified only with accurate evidence: a quote found word for word in a fetched public page, with its link and the time it was checked, or a fact already on the plan. Otherwise it is labelled unverified.
-   - AI never says something is possible or available; at most "looks possible". Unavailable AI delays nothing for long: the admin sees the request with no advice.
+3. **AI advises, and never blocks or rejects.** The request is with the admin the moment it is sent; advice is attached beside it afterwards, if at all, and only the admin sees it.
+   - **No status waits on AI.** The admin can approve or refuse while a check is running, has failed or never started. A late answer is dropped.
+   - **On device first** (web, where Chrome has the model): a first read of the change. It is shown to the admin as unverified.
+   - **Cloud second:** the server fetches public pages about the venue (never searching with the organiser's words), the organiser's browser asks cloud Gemini, and the server checks the answer.
+   - A concern is shown as verified only when every citation is a quote found word for word in a fetched page, with its link and check time, or a fact on the plan (venue, activity, time, number). Otherwise it is labelled unverified and the citations are dropped. A verified quote shows the words are on the page, not that they apply; the model's reason is always marked unchecked.
+   - AI never says something is possible or available; at most "looks possible", which code writes. AI text using those words, or "booked", "reserved" or "confirmed", is removed.
+   - No advice when W is off (service or group), on a phone app, offline, when no page is found, when the answer is unusable, or after 10 checks per organiser per Singapore day. The console shows a check that has not answered after 10 minutes as unfinished.
 4. **The admin** approves or refuses.
    - **Nothing changes until approval.** The sent quote stays live and can be accepted, which withdraws the open request. So does cancelling or declining the plan.
    - **Approving a change of time or number** withdraws the quote, returns the plan to Review, applies the change keeping everyone's votes, and opens the next quote revision for the admin to price. A plan never priced is only updated and uses no change.
@@ -86,7 +92,7 @@ Apply migrations `0040_graceful_random.sql`, `0041_cute_colonel_america.sql`, `0
    - **Whenever the quote stays live** after a decision and has under 12 hours left, it gets another 24 hours. The expiry cron skips plans with an open request.
 
 - **At most 3 changes per plan.** A quote revision that was waiting and never sent still counts. After that no more are approved and the group plans again from the start; a note on its own can still be sent.
-- The organiser's note will reach cloud AI only through the advice step (PR 2c); the note box and the privacy screen must say so then.
+- The organiser's change note reaches cloud AI only through the advice step; the note box and the privacy screen say so. The booking note never does.
 
 ## After the quote is accepted
 
@@ -133,7 +139,7 @@ All follow each person's notification settings.
 2. Review, in three PRs:
    - 2a: required date/time and number at confirmation, the booking note hidden from other members, the "Are you sure?" prompt with its saved setting, quotes locked to the confirmed time and number.
    - 2b: the organiser–admin conversation, change suggestions, quote withdrawal on approval, the 3-change limit.
-   - 2c: on-device and cloud AI advice, and the privacy wording. Admin-proposed changes after payment move to 4.
+   - 2c: on-device and cloud AI advice (never blocking), and the privacy wording. Admin-proposed changes after payment move to 4.
 3. Payment before booking.
 4. Cancellation fee, refunds and the no-show deposit (migration; money tests required).
 5. (Folded into 2b.)

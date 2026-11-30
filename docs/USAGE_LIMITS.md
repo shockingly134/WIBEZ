@@ -175,6 +175,12 @@ Set environment variable `TAVILY_MONTHLY_CREDIT_LIMIT=<number>` (read on every r
 
 ---
 
+## Change Request Advice
+
+**10 AI checks per organiser per Singapore day** (`CHANGE_CHECK_DAILY_LIMIT`). Each check costs 1 Tavily credit, or 2 when reading the chosen page fails and a search follows, taken from the monthly budget above. Over the limit, or with the budget spent, the change request is still sent to the admin; it carries no advice. The cloud model call is not counted by `CLOUD_AI_DAILY_LIMIT`, which nothing enforces yet.
+
+---
+
 ## 6. Review Step Workflow Constraints
 
 ### Plan Lifecycle Stages

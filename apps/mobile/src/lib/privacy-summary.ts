@@ -39,6 +39,7 @@ export const PRIVACY_BRANCHES: readonly PrivacyBranch[] = [
       "Plan options: the activity, dates, headcount and group budget cap the organiser confirmed, plus public web search results",
       "Before we book: the venue's public pages, the date and the headcount",
       "A share note: the option titles, only when this device can't write it",
+      "A change request: the time and number you ask for and your note (whatever you write in it), with the plan's venue, activity, time and number and the venue's public pages. W only advises the admin. Where Chrome supports it, W reads it on your device first and passes what it noticed to the admin.",
     ],
   },
   {

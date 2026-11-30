@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { ok } from "../http";
 import { requireAuth } from "../middleware/auth";
+import { changeCheckModelInput, failChangeCheck, submitChangeCheck, submitDeviceCheck } from "../services/change-check";
 import { readConversation, sendOrganiserMessage, submitSuggestion, withdrawSuggestion } from "../services/plan-conversation";
 
 /** The organiser's side of the private conversation; the admin's side is in routes/admin.ts. */
@@ -19,3 +20,17 @@ planConversationRoutes.post("/requests/:id/change-suggestions", async (c) => {
 });
 planConversationRoutes.post("/requests/:id/change-suggestions/:suggestionId/withdraw", async (c) =>
   ok(c, await withdrawSuggestion(c.get("actor"), c.req.param("id"), c.req.param("suggestionId"))));
+
+/** W's advice, run by the organiser's browser. None of these changes the request's status. */
+planConversationRoutes.use("/change-suggestions/:suggestionId/*", requireAuth, async (c, next) => {
+  c.header("Cache-Control", "no-store");
+  await next();
+});
+planConversationRoutes.get("/change-suggestions/:suggestionId/model-input", async (c) =>
+  ok(c, await changeCheckModelInput(c.req.param("suggestionId"), c.get("actor"))));
+planConversationRoutes.post("/change-suggestions/:suggestionId/check-output", async (c) =>
+  ok(c, await submitChangeCheck(c.req.param("suggestionId"), c.get("actor"), await body(c))));
+planConversationRoutes.post("/change-suggestions/:suggestionId/check-failed", async (c) =>
+  ok(c, await failChangeCheck(c.req.param("suggestionId"), c.get("actor"), await body(c))));
+planConversationRoutes.post("/change-suggestions/:suggestionId/device-check", async (c) =>
+  ok(c, await submitDeviceCheck(c.req.param("suggestionId"), c.get("actor"), await body(c))));

@@ -15,6 +15,7 @@ import type { DatabaseSql } from "@wibez/db";
 import { sql } from "../db";
 import { HttpError, badRequest, conflict, forbidden, notFound } from "../http";
 import type { Actor } from "../middleware/auth";
+import { createAdvice } from "./change-check";
 import { requireGroupWritable, requireMember } from "./groups";
 import { enqueueNotification } from "./notification-delivery";
 import { recomputePriority } from "./priority";
@@ -174,7 +175,9 @@ export async function submitSuggestion(actor: Actor, id: string, raw: unknown) {
     const [replay] = await tx`SELECT * FROM plan_change_suggestions WHERE author_id=${actor.id} AND idempotency_key=${input.idempotency_key}::uuid`;
     if (replay) {
       if (replay.request_id !== id || replay.input_hash !== hash) throw conflict("suggestion_intent_reused", "Use a new request for different details");
-      return { suggestion: suggestionDto(replay), created: false };
+      const [advice] = await tx`SELECT state FROM plan_change_advice WHERE suggestion_id=${replay.id}`;
+      const aiCheck = replay.status === "awaiting_admin" && advice?.state === "pending";
+      return { suggestion: { ...suggestionDto(replay), ai_check: aiCheck }, created: false };
     }
     const facts = plan as unknown as SuggestionPlanFacts;
     const revision = await latestRevision(tx, id);
@@ -194,7 +197,9 @@ export async function submitSuggestion(actor: Actor, id: string, raw: unknown) {
         ${changes.chosen_window ? JSON.stringify(changes.chosen_window) : null},${changes.headcount ?? null},${note},${JSON.stringify(base)})
       RETURNING *`;
     await addPlanLine(tx, { planId: id, authorId: actor.id, role: "organiser", kind: "suggestion", body: requestBody(changes, note), suggestionId: row!.id });
-    return { suggestion: suggestionDto(row!), created: true };
+    // It is already with the admin: W's advice is attached later, if at all, and nothing waits for it.
+    const aiCheck = await createAdvice(tx, row!.id as string, plan.group_id as string);
+    return { suggestion: { ...suggestionDto(row!), ai_check: aiCheck }, created: true };
   }).catch((error) => { throw toQueueError(error); });
 }
 

@@ -13,6 +13,8 @@ const TASK_LABEL: Record<string, string> = {
   compose_options: "Write options", refine_options: "Refine options", booking_review: "Booking review",
   quote_draft: "Prepare quote for admin review",
   limits_from_note: "Fill limits from my words",
+  change_precheck: "First read of your change request (on device)",
+  change_check: "Advice to the admin on your change request",
 };
 
 /**

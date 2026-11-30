@@ -3,6 +3,7 @@ import type { RequestQuoteInput, QuoteRequest, QuoteWorkflow } from "./quote-wor
 import type { QuoteDraftFailed, QuoteDraftGenerationState, QuoteDraftModelInput, QuoteDraftSubmit } from "./quote-draft";
 import type { UpcomingPlans } from "./plan-policy";
 import type { ChangeSuggestion, ChangeSuggestionInput, PlanConversation, PlanConversationState, PlanMessage, SuggestionApproval } from "./change-suggestions";
+import type { ChangeCheckFailed, ChangeCheckModelInput, ChangeCheckSubmit, DeviceCheck, SubmittedChangeSuggestion } from "./change-advice";
 import { PlanClashQuerySchema, type PlanClashQuery, type PlanClashResult } from "./plan-clashes";
 /**
  * Typed API client — one place that knows the shape of every endpoint, so the
@@ -334,7 +335,12 @@ export function createClient(opts: ClientOptions) {
     /** The private organiser and admin conversation, with the change requests. */
     planConversation: (id: string) => request<PlanConversation>("GET", `/requests/${id}/conversation`),
     sendPlanMessage: (id: string, body: string) => request<PlanMessage>("POST", `/requests/${id}/conversation/messages`, { body }),
-    suggestChange: (id: string, body: ChangeSuggestionInput) => request<ChangeSuggestion>("POST", `/requests/${id}/change-suggestions`, body),
+    suggestChange: (id: string, body: ChangeSuggestionInput) => request<SubmittedChangeSuggestion>("POST", `/requests/${id}/change-suggestions`, body),
+    /** W's advice on a change request. None of these changes the request itself. */
+    changeCheckModelInput: (suggestionId: string) => request<ChangeCheckModelInput>("GET", `/change-suggestions/${suggestionId}/model-input`),
+    submitChangeCheck: (suggestionId: string, body: ChangeCheckSubmit) => request<unknown>("POST", `/change-suggestions/${suggestionId}/check-output`, body),
+    failChangeCheck: (suggestionId: string, body: ChangeCheckFailed) => request<unknown>("POST", `/change-suggestions/${suggestionId}/check-failed`, body),
+    submitDeviceCheck: (suggestionId: string, body: DeviceCheck) => request<unknown>("POST", `/change-suggestions/${suggestionId}/device-check`, body),
     withdrawSuggestion: (id: string, suggestionId: string) =>
       request<ChangeSuggestion>("POST", `/requests/${id}/change-suggestions/${suggestionId}/withdraw`),
     reviewRequest: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/review`),

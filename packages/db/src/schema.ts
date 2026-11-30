@@ -517,6 +517,26 @@ export const planChangeSuggestions = pgTable("plan_change_suggestions", {
   one_open:   uniqueIndex("plan_change_suggestions_one_open").on(t.request_id).where(sql`${t.status} = 'awaiting_admin'`),
 }));
 
+/** AI advice attached to a change request, for the admin only. Nothing reads it to decide the request's status. */
+export const planChangeAdvice = pgTable("plan_change_advice", {
+  suggestion_id:       uuid("suggestion_id").primaryKey().references(() => planChangeSuggestions.id, { onDelete: "cascade" }),
+  state:               text("state").notNull().default("pending"),
+  error:               text("error"),
+  claim:               uuid("claim"),
+  claimed_at:          timestamp("claimed_at", { withTimezone: true }),
+  /** Fetched public pages: [{ id, url, title, content }] */
+  evidence:            jsonb("evidence"),
+  evidence_fetched_at: timestamp("evidence_fetched_at", { withTimezone: true }),
+  reason:              text("reason"),
+  citations:           jsonb("citations").notNull().default([]),
+  model_name:          text("model_name"),
+  checked_at:          timestamp("checked_at", { withTimezone: true }),
+  device_verdict:      text("device_verdict"),
+  device_reason:       text("device_reason"),
+  created_at:          timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updated_at:          timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const planMessages = pgTable("plan_messages", {
   id:            uuid("id").primaryKey().defaultRandom(),
   request_id:    uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),

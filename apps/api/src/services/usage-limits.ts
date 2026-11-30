@@ -66,6 +66,17 @@ export const QUOTE_REVISION_LIMIT = 3;
 export const QUOTE_REJECTION_DAILY_LIMIT = 5;
 
 // ============================================================================
+// CHANGE REQUEST ADVICE
+// ============================================================================
+
+/**
+ * AI checks on change requests per organiser per Singapore day. Each fetches
+ * public pages (1 or 2 Tavily credits). Over the limit a request is still sent
+ * to the admin; it just carries no advice.
+ */
+export const CHANGE_CHECK_DAILY_LIMIT = 10;
+
+// ============================================================================
 // PLAN CREATION LIMITS
 // ============================================================================
 

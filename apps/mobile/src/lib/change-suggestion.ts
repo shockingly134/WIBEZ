@@ -23,6 +23,12 @@ export const SUGGESTION_STATUS_LABEL: Record<SuggestionStatus, string> = {
   withdrawn: "Withdrawn",
 };
 
+/** Shown under the note box. A claim about where the note goes, so it is pinned by a test. */
+export const NOTE_PRIVACY =
+  "Only you and the WIBEZ admin see your note here. Other members never see it. When W is on and you use WIBEZ on the web, "
+  + "W reads your note on this device first (where Chrome supports it) and passes what it noticed to the admin, then sends your note to Gemini in the cloud (Google, through Firebase AI Logic) "
+  + "to compare your change with the venue's public pages. W only advises the admin, who decides.";
+
 export type ChangeForm = { start: string; end: string; headcount: string; note: string };
 
 /** Prefilled with the confirmed time and number, so only an edit counts as a change. */

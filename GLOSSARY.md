@@ -38,6 +38,8 @@ The words WIBEZ uses in code, docs and conversation. When a word here names a mo
 
 **Change request (change suggestion).** The organiser asking the admin, after Review and before accepting a quote, for a different time or number, or just sending a note. Only the admin's approval changes the plan.
 
+**W's advice (change request).** What on-device and cloud AI tell the admin about a change request. It never blocks, rejects or delays one. A concern is "verified" only when its quote was found on a fetched page or matches a plan fact.
+
 **Plan conversation.** The private, append-only messages between a plan's organiser and the admin.
 
 **Change.** One of the three revisions a plan's quote can have. The app says "changes".

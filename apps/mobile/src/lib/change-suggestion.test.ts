@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SUGGESTION_COPY, changeForm, readChangeForm } from "./change-suggestion";
+import { SUGGESTION_COPY, NOTE_PRIVACY, changeForm, readChangeForm } from "./change-suggestion";
 
 const NOW = Date.parse("2026-12-01T04:00:00Z");
 const plan = {
@@ -33,5 +33,18 @@ describe("change request form", () => {
     expect(read({ start: "tomorrow" }).problem).toBe("Use YYYY-MM-DD HH:mm in Singapore time.");
     expect(read({ headcount: "6" }, 3).problem).toBe("This plan has used its three changes. Start a new plan with your group.");
     expect(read({ note: "Still allowed" }, 3).body).toBeDefined();
+  });
+});
+
+describe("the note box", () => {
+  it("says who sees the note and which AI reads it", () => {
+    expect(NOTE_PRIVACY).toMatch(/WIBEZ admin/);
+    expect(NOTE_PRIVACY).toMatch(/on this device/);
+    expect(NOTE_PRIVACY).toMatch(/Gemini in the cloud \(Google, through Firebase AI Logic\)/);
+    expect(NOTE_PRIVACY).toMatch(/venue's public pages/);
+    expect(NOTE_PRIVACY).toMatch(/only advises/);
+    expect(NOTE_PRIVACY).toMatch(/passes what it noticed to the admin/);
+    expect(NOTE_PRIVACY).toMatch(/Other members never see it/);
+    expect(NOTE_PRIVACY).not.toMatch(/admin only/);
   });
 });

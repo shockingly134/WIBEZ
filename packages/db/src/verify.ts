@@ -76,6 +76,7 @@ const CONSTRAINTS = [
   "suggestions_price_valid", "suggestions_over_budget_needs_price", "suggestions_availability_known",
   "suggestions_hours_snippet_shape", "suggestions_no_booking_claims", "suggestion_reactions_value_known",
   "plan_change_suggestions_status_known", "plan_change_suggestions_not_empty", "plan_messages_body_present",
+  "plan_change_advice_state_known", "plan_change_advice_verified_has_evidence",
 ];
 
 const UNIQUE_INDEXES = [
