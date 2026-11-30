@@ -19,6 +19,13 @@ The SDK rejects Firebase tokens revoked in Firebase. WIBEZ's `/auth/logout-every
 
 ## Configuration and verification
 
+Cloud Run can now explicitly select `FIREBASE_AUTH_CREDENTIAL_MODE=adc` and
+`FIREBASE_PROJECT_ID=wibezhackathon`, using its attached service identity
+without a private key. Leave `FIREBASE_CLIENT_EMAIL`/`FIREBASE_PRIVATE_KEY`
+unset; mixed certificate/ADC config fails closed. The default remains
+`certificate` for existing setups. See [keyless preparation](CLOUD-RUN-IDENTITY-PREPARATION.md)
+for the non-secret template, owner IAM steps, deferred values and verification limits.
+
 The agreed project is `wibezhackathon`. Configure backend `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL` and `FIREBASE_PRIVATE_KEY` from that project's authorised service account using Secret Manager in deployment. Do not merely change the project id on credentials from another project. Align the client's Firebase Auth configuration with the same project. AI/App Check configuration is a separate integration concern; registering a debug token does not complete Auth setup.
 
 No remote Firebase settings or local credentials are modified by this change. Tests mock the Admin SDK boundary and use the separate test database. Live token validation and first-sign-in remain to be checked after project access and client integration are ready.
