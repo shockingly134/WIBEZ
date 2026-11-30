@@ -1,17 +1,17 @@
-Someone says, ‘Saturday?’ You paste the chat into AI, get a list, and paste it back. ‘Too expensive.’ ‘Too far.’ More prompts use more quota, and we still haven’t agreed on a plan.
+Someone says, ‘Saturday?’ The chat fills with ideas. ‘Too expensive.’ ‘Too far.’ We paste it into AI, then paste another list back. We still haven’t agreed on a plan.
 
-What would you have to share to get a better suggestion? WIBEZ uses hybrid inference through Firebase AI Logic, splitting work between Gemini Nano on the device and Gemini in the cloud.
+WIBEZ helps friends choose a plan together. Firebase AI Logic splits the work between Gemini Nano on the device and Gemini in the cloud.
 
-At the privacy and data-ownership boundary, raw chat stays out of cloud AI prompts. Draft from chat runs device-only with Gemini Nano. I review the extracted public plan before it’s used for venue research. My private fit check runs on this device too.
+I tap Draft from chat. Nano reads the conversation on this device, keeping it out of cloud AI. I review the activity, date and budget before searching. My personal-note fit check also runs locally; only I see its answer.
 
-Public venue research uses source-grounded cloud Gemini. Small public share notes prefer the device. When public search prompts exceed our device budget, routing becomes cloud-only. The group compares options and votes in the same chat.
+Cloud Gemini turns the reviewed public plan and retrieved venue evidence into options. Short public share notes prefer the device. Larger public prompts go cloud-only. We compare the sources and vote, right in the group chat.
 
-The token and cost boundary avoids repeated work. One option set serves the group. ‘Show more’ reveals already-fetched choices without another model or search call. Trying a different budget uses deterministic code.
+We reuse the same results instead of asking again. ‘Show more’ reveals choices we already fetched, without another search or model call. Trying a different budget is just code; it changes no saved limit.
 
-The latency and availability boundary checks whether the device and connection can do the job. If Nano isn’t ready for a private task, WIBEZ offers a manual form. It never escalates that task to cloud AI.
+What if Nano isn’t ready? WIBEZ explains why and leaves a manual form. A private task never falls back to cloud AI. The surrounding app still needs a connection to load group data.
 
-At the reasoning and verification boundary, models read public booking terms; code checks the totals. Bill scanning is a separate Google Document AI service, used with consent. We review its extraction, assign the split and track who owes what.
+Before booking, we review source-backed terms and estimated totals. This creates a request, not a confirmed booking. After the outing, we review the bill and assign each share. Code reconciles the totals in cents.
 
-At the accuracy and transparency boundary, few-shot prompting gives Nano examples of Singlish. Code validates structured answers before using them. The privacy ledger records the inference route and declared cloud fields, so we can inspect how these hybrid actions were handled.
+Nano gets examples of Singlish, and code validates its structured answers before using them. ‘What left your device’ shows the route and declared cloud fields for these hybrid tasks. It helps us inspect each action; it isn’t a complete network or billing audit.
 
-Privacy sets the rules. Cost, capacity and verification work within them. WIBEZ brings those decisions into a plan your group can use.
+Less back-and-forth. Clearer choices. Private notes stay out of cloud AI, and friends get a plan they can act on. That’s WIBEZ.
