@@ -144,6 +144,14 @@ export function isActivePlan(plan: PlanFacts, now: number = Date.now()): boolean
 }
 
 /** One row of Home's Upcoming list (GET /me/upcoming-plans). Times are ISO strings; an unknown end uses the default. */
-export type UpcomingPlan = { id: string; title: string; status: string; group_id: string; group_name: string; start: string; end: string };
+export type UpcomingPlan = {
+  id: string; title: string; status: string; group_id: string; group_name: string; start: string; end: string;
+  activity_type: string;
+  /** The booked venue, else the confirmed venue; null when neither is known. */
+  location: string | null;
+  /** Current members who said "in", and the first few of them for avatars. */
+  going_count: number;
+  going: { id: string; display_name: string; avatar_url: string | null }[];
+};
 export type UpcomingPlans = { plans: UpcomingPlan[] };
 

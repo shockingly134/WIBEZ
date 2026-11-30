@@ -1,5 +1,5 @@
 import { isActivePlan, isUpcoming, chosenTime, type PlanFacts } from "@wibez/core";
-import { sgCompactRange } from "./format";
+import { sgClock, sgCompactRange, sgParts } from "./format";
 
 /**
  * Pure helpers for where plans show (docs/PLAN-LIFECYCLE.md): Home's Upcoming
@@ -32,3 +32,29 @@ export function stripPlans<T extends PlanFacts & { id: string }>(plans: readonly
   const active = plans.filter((p) => isActivePlan(p, now));
   return [...upcoming, ...active];
 }
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+
+/** The Upcoming card's date tile ("Dec" over 5) and the weekday with the times, all in Singapore time. */
+export function dateTile(time: { start: string; end: string }): { month: string; day: number; when: string } {
+  const a = sgParts(time.start), b = sgParts(time.end);
+  return { month: MONTHS[a.month - 1]!, day: a.day, when: `${WEEKDAYS[a.weekday]}, ${sgClock(a)}–${sgClock(b)}` };
+}
+
+export type ActivityCoverKey = "cafe" | "dinner" | "bowling" | "karaoke";
+
+/**
+ * Which activity photo fits a plan, or null when none does. There are only a
+ * few photos, so a plan with no good match gets none rather than a wrong one.
+ */
+export function activityCoverKey(title: string, activity = ""): ActivityCoverKey | null {
+  const text = `${title} ${activity}`.toLowerCase();
+  if (/bowl/.test(text)) return "bowling";
+  if (/karaoke|ktv|sing/.test(text)) return "karaoke";
+  if (/dinner|dining|food|omakase|kaiseki|restaurant|hawker|supper/.test(text)) return "dinner";
+  if (/board.?game|meeple|cafe|coffee|brunch/.test(text)) return "cafe";
+  return null;
+}
+
+export const goingLabel = (count: number) => `${count} going`;

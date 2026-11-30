@@ -6,7 +6,7 @@ import {
   CreateActivityRequestSchema,
   UpdateActivityRequestSchema,
   MIN_GROUP_SIZE,
-  UPCOMING_STATUSES,
+  UPCOMING_STATUSES, type UpcomingPlan,
   VOTABLE_STATUSES,
   canEditPlan,
   canRebook,
@@ -347,8 +347,23 @@ const UPCOMING_LIMIT = 20;
 requestRoutes.get("/me/upcoming-plans", async (c) => {
   const actor = c.get("actor");
   const rows = await sql`
-    SELECT r.id, r.title, r.status, r.group_id, g.name AS group_name,
-           r.preferred_windows, r.selected_window_index, r.decided_at
+    SELECT r.id, r.title, r.status, r.group_id, g.name AS group_name, r.activity_type,
+           r.preferred_windows, r.selected_window_index, r.decided_at,
+           -- Where it is: the booked venue when there is one, else the confirmed venue.
+           nullif(btrim(coalesce(
+             (SELECT coalesce(vn.name, b.vendor) FROM bookings b LEFT JOIN venues vn ON vn.id = b.venue_id
+               WHERE b.request_id = r.id AND b.status = 'confirmed' ORDER BY b.booked_at DESC LIMIT 1),
+             r.venue_preference)), '') AS location,
+           -- Who is going: "in" votes from current members only.
+           (SELECT count(*)::int FROM request_votes gv
+              JOIN group_members gm ON gm.group_id = r.group_id AND gm.user_id = gv.user_id AND gm.left_at IS NULL
+             WHERE gv.request_id = r.id AND gv.vote = 'in') AS going_count,
+           (SELECT coalesce(json_agg(json_build_object('id', u.id, 'display_name', u.display_name, 'avatar_url', u.avatar_url)
+                     ORDER BY gv.voted_at), '[]'::json)
+              FROM (SELECT gv.user_id, gv.voted_at FROM request_votes gv
+                      JOIN group_members gm ON gm.group_id = r.group_id AND gm.user_id = gv.user_id AND gm.left_at IS NULL
+                     WHERE gv.request_id = r.id AND gv.vote = 'in' ORDER BY gv.voted_at LIMIT 4) gv
+              JOIN users u ON u.id = gv.user_id) AS going
     FROM activity_requests r
     JOIN groups g ON g.id = r.group_id AND g.archived_at IS NULL
     JOIN group_members me ON me.group_id = r.group_id
@@ -366,6 +381,8 @@ requestRoutes.get("/me/upcoming-plans", async (c) => {
         id: row.id as string, title: row.title as string, status: row.status as string,
         group_id: row.group_id as string, group_name: row.group_name as string,
         start: new Date(start).toISOString(), end: new Date(end).toISOString(),
+        activity_type: row.activity_type as string, location: (row.location as string | null) ?? null,
+        going_count: Number(row.going_count), going: row.going as UpcomingPlan["going"],
       };
     })
     .filter((plan): plan is NonNullable<typeof plan> => plan !== null)
