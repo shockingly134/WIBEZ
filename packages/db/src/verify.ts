@@ -46,6 +46,10 @@ const TRIGGERS: [table: string, trigger: string][] = [
   ["suggestion_reactions", "suggestion_reaction_live_member"],
   ["group_members", "group_member_departure_purges_suggestion_drafts"],
   ["group_members", "group_member_departure_purges_suggestion_sources"],
+  // 0043: the private conversation, change requests and the frozen booking note.
+  ["plan_messages", "plan_message_guard"],
+  ["plan_change_suggestions", "change_suggestion_guard"],
+  ["activity_requests", "plan_booking_note_guard"],
 ];
 
 const FUNCTIONS = [
@@ -71,12 +75,14 @@ const CONSTRAINTS = [
   "suggestion_sets_budget_nonnegative", "suggestion_sets_failed_has_reason",
   "suggestions_price_valid", "suggestions_over_budget_needs_price", "suggestions_availability_known",
   "suggestions_hours_snippet_shape", "suggestions_no_booking_claims", "suggestion_reactions_value_known",
+  "plan_change_suggestions_status_known", "plan_change_suggestions_not_empty", "plan_messages_body_present",
 ];
 
 const UNIQUE_INDEXES = [
   "group_members_one_owner", "expenses_one_revision", "dev_messages_client_nonce_key",
   "activity_requests_intent_key", "host_runs_idempotency_key", "payments_reference_key",
   "waitlist_signups_email_key", "suggestion_sets_client_nonce_key", "suggestions_set_version_position_key",
+  "plan_change_suggestions_one_open",
 ];
 
 type Result = { check: string; ok: boolean; detail?: string };

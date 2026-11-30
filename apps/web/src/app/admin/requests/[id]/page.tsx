@@ -1,4 +1,5 @@
 import { adminApi, formatCentsSGD, sgTime } from "@/lib/api";
+import type { ChangeSuggestion, PlanConversationState, PlanMessage } from "@wibez/core";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +15,17 @@ type Detail = {
   open_reports: Record<string, any>[];
   venues: { id: string; name: string; address: string; bookable: boolean }[];
   actions: { to_status: string; actor_scope: string; note: string | null }[];
+  conversation: PlanConversationState | null;
+  messages: PlanMessage[];
+  change_suggestions: ChangeSuggestion[];
+  requotes: { used: number; limit: number; remaining: number };
 };
+
+const SUGGESTION_LABEL: Record<ChangeSuggestion["status"], string> = {
+  awaiting_admin: "Waiting for you", approved: "Approved", refused: "Not approved", withdrawn: "Withdrawn",
+};
+const BUTTON = "bg-neutral-800 hover:bg-neutral-700 transition text-white px-3 py-2 rounded-lg text-sm";
+const FIELD = "w-full rounded-lg border border-neutral-800 bg-transparent p-2 text-sm";
 
 const VOTE_STYLE: Record<string, string> = {
   in: "text-emerald-400", out: "text-neutral-600", maybe: "text-amber-400",
@@ -30,9 +41,10 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 }
 
 export default async function RequestDetailPage({
-  params,
-}: { params: Promise<{ id: string }> }) {
+  params, searchParams,
+}: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string }> }) {
   const { id } = await params;
+  const { error } = await searchParams;
 
   let d: Detail;
   try {
@@ -104,6 +116,10 @@ export default async function RequestDetailPage({
         </div>
       )}
 
+      {error && (
+        <p role="alert" className="mb-6 rounded-lg border border-red-900/50 bg-red-950/30 p-4 text-sm text-red-300">{error}</p>
+      )}
+
       <div className="grid grid-cols-3 gap-6">
         <div className="col-span-2 space-y-6">
           <section>
@@ -118,7 +134,7 @@ export default async function RequestDetailPage({
             <Row label="Venue preference">{r.venue_preference ?? "—"}</Row>
             <Row label="Needs booking">{r.needs_booking ? "Yes" : "No — self-serve"}</Row>
             <Row label="Queued">{r.queued_at ? sgTime(r.queued_at) : "not yet"}</Row>
-            {r.notes && <Row label="Notes">{r.notes}</Row>}
+            {r.notes && <Row label="Booking note">{r.notes}</Row>}
           </section>
 
           <section>
@@ -175,6 +191,49 @@ export default async function RequestDetailPage({
             {d.quote_draft && <><p className="text-sm">{d.quote_draft.snapshot.venue_name} · {d.quote_draft.snapshot.activity_type} · {d.quote_draft.snapshot.headcount} people</p><p className="text-sm text-neutral-400">{sgTime(d.quote_draft.snapshot.chosen_window.start)} – {sgTime(d.quote_draft.snapshot.chosen_window.end)}</p></>}
           </section>
 
+          {d.change_suggestions.length > 0 && (
+            <section className="rounded-lg border border-neutral-800 p-4 space-y-4">
+              <h2 className="font-semibold">Change requests</h2>
+              <p className="text-sm text-neutral-400">
+                {d.requotes.used} of {d.requotes.limit} changes used. The quote stays live until you approve one that needs a new price.
+              </p>
+              {d.change_suggestions.map((s) => {
+                const noteOnly = !s.proposed_window && s.proposed_headcount === null;
+                return (
+                  <div key={s.id} className="space-y-2 border-t border-neutral-800/60 pt-3 text-sm">
+                    <p className="text-neutral-400">{SUGGESTION_LABEL[s.status]} · sent {sgTime(s.created_at)}</p>
+                    {s.proposed_window && (
+                      <p>Time: {sgTime(s.proposed_window.start)} – {sgTime(s.proposed_window.end)}
+                        {s.base.chosen_window && <span className="text-neutral-500"> (was {sgTime(s.base.chosen_window.start)})</span>}</p>
+                    )}
+                    {s.proposed_headcount !== null && (
+                      <p>Number: {s.proposed_headcount} people <span className="text-neutral-500">(was {s.base.headcount})</span></p>
+                    )}
+                    {s.note && <p>Note: {s.note}</p>}
+                    {s.admin_reason && <p className="text-neutral-500">Your reason: {s.admin_reason}</p>}
+                    {s.status === "awaiting_admin" && (
+                      <form action={`/admin/requests/${id}/suggestions/${s.id}`} method="post" className="space-y-2">
+                        <div className="flex flex-wrap gap-2">
+                          {noteOnly ? (
+                            <>
+                              <button type="submit" name="action" value="approve_keep_quote" className={BUTTON}>Approve, keep the quote</button>
+                              <button type="submit" name="action" value="approve_new_price" className={BUTTON}>Approve, needs a new price</button>
+                            </>
+                          ) : (
+                            <button type="submit" name="action" value="approve" className={BUTTON}>Approve and withdraw the quote</button>
+                          )}
+                        </div>
+                        <textarea name="reason" maxLength={500} rows={2} aria-label="Reason for not approving"
+                          placeholder="Reason for not approving (the organiser sees it)" className={FIELD} />
+                        <button type="submit" name="action" value="refuse" className={BUTTON}>Do not approve</button>
+                      </form>
+                    )}
+                  </div>
+                );
+              })}
+            </section>
+          )}
+
           {latest && (
             <section>
               <h2 className="text-sm font-semibold text-neutral-400 uppercase tracking-wide mb-2">
@@ -205,6 +264,38 @@ export default async function RequestDetailPage({
             </ul>
           </section>
 
+          {!["draft", "voting"].includes(r.status) && (
+            <section className="rounded-lg border border-neutral-800 p-4 space-y-3">
+              <h2 className="text-sm font-semibold">Organiser conversation</h2>
+              <p className="text-xs text-neutral-500">
+                Private to the organiser and admins. {d.conversation?.status === "open"
+                  ? "Open: the organiser can reply." : "Closed: sending a message opens it."}
+              </p>
+              <ul className="space-y-2 text-sm">
+                {d.messages.map((m) => (
+                  <li key={m.id}>
+                    <span className="block text-xs text-neutral-500">
+                      {m.author_name ?? "WIBEZ"} · {m.author_role} · {sgTime(m.created_at)}
+                    </span>
+                    <span className="whitespace-pre-wrap">{m.redacted ? "Message removed" : m.body}</span>
+                  </li>
+                ))}
+                {d.messages.length === 0 && <li className="text-neutral-500">No messages yet.</li>}
+              </ul>
+              <form action={`/admin/requests/${id}/conversation`} method="post" className="space-y-2">
+                <input type="hidden" name="action" value="message" />
+                <textarea name="body" required maxLength={2000} rows={3} aria-label="Message to the organiser" className={FIELD} />
+                <button type="submit" className={BUTTON}>Send to organiser</button>
+              </form>
+              <form action={`/admin/requests/${id}/conversation`} method="post">
+                <input type="hidden" name="action" value={d.conversation?.status === "open" ? "close" : "open"} />
+                <button type="submit" className={BUTTON}>
+                  {d.conversation?.status === "open" ? "Close the case" : "Open without a message"}
+                </button>
+              </form>
+            </section>
+          )}
+
           <section className="rounded-lg border border-neutral-800 p-4">
             <h2 className="text-sm font-semibold mb-1">Actions</h2>
             <p className="text-xs text-neutral-500 mb-3">
@@ -217,7 +308,7 @@ export default async function RequestDetailPage({
                   Review AI draft and approve quote
                 </a>
               )}
-              {d.actions.filter((a) => a.to_status !== "quoted").map((a) => (
+              {d.actions.filter((a) => !["quoted", "accepted", "booked"].includes(a.to_status)).map((a) => (
                 <form key={a.to_status} action={`/admin/requests/${id}/transition`} method="post">
                   <input type="hidden" name="to" value={a.to_status} />
                   <button type="submit"

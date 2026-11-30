@@ -67,14 +67,16 @@ async function quoted() {
 }
 
 /** The organiser asks for a quote, and gets back the request the admin must price. */
-const askQuote = (id: string, revision?: unknown) =>
-  post(organiserOf.get(id)!, `/requests/${id}/quote-requests`, { idempotency_key: randomUUID(), ...(revision ? { revision } : {}) });
+const askQuote = (id: string) =>
+  post(organiserOf.get(id)!, `/requests/${id}/quote-requests`, { idempotency_key: randomUUID() });
 
-/** A second price for a plan already quoted goes through a quote change (a new headcount). */
+/** A second price for a plan already quoted goes through an approved change request (a new headcount). */
 async function requote(id: string, line_items: { label: string; qty: number; unit_cents: number }[]) {
-  const change = await askQuote(id, { chosen_window: WINDOW, headcount: 3 });
+  const sent = await post(organiserOf.get(id)!, `/requests/${id}/change-suggestions`, { idempotency_key: randomUUID(), headcount: 3 });
+  const approved = await post(admin, `/admin/change-suggestions/${sent.body.data.id}/approve`, {});
+  const change = approved.body.data.quote_request;
   return post(admin, `/admin/requests/${id}/quote`, {
-    line_items, chosen_window: change.body.data.snapshot.chosen_window, quote_request_id: change.body.data.id,
+    line_items, chosen_window: change.snapshot.chosen_window, quote_request_id: change.id,
   });
 }
 

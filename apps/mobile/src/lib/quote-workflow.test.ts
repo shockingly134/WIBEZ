@@ -17,14 +17,11 @@ describe("quote request controls", () => {
     expect(quoteRequestControls(plan, workflow(null, 0)).initial).toBe(false);
     expect(quoteRequestControls(plan, workflow("failed", 0)).resume).toBe(true);
   });
-  it("a rejected quote does not restore a daily allowance and still needs revision capacity", () => {
-    expect(quoteRequestControls(plan, workflow("rejected", 0)).revise).toBe(false);
-    expect(quoteRequestControls(plan, workflow("rejected", 9, 0)).revise).toBe(false);
-    expect(quoteRequestControls(plan, workflow("rejected", 9, 3)).revise).toBe(true);
+  it("never offers a direct change: that is a change request to the admin", () => {
+    expect(quoteRequestControls(plan, workflow("rejected", 9, 3))).toEqual({ pending: false, initial: false, resume: false });
   });
-  it("prevents another request while preparing or awaiting admin, and revisions after acceptance", () => {
-    for (const status of ["preparing", "awaiting_model", "awaiting_admin"] as const) expect(quoteRequestControls(plan, workflow(status))).toMatchObject({ pending: true, initial: false, revise: false });
-    expect(quoteRequestControls({ ...plan, status: "accepted" }, workflow("approved")).revise).toBe(false);
+  it("prevents another request while preparing or awaiting admin", () => {
+    for (const status of ["preparing", "awaiting_model", "awaiting_admin"] as const) expect(quoteRequestControls(plan, workflow(status))).toMatchObject({ pending: true, initial: false });
   });
 });
 describe("Singapore quote change times", () => {

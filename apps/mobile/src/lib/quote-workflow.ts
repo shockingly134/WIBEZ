@@ -7,8 +7,6 @@ export function quoteRequestControls(plan: Pick<ActivityRequest, "status" | "dec
   return {
     pending,
     initial: !!plan.decided_at && stageAllows && !workflow.latest && workflow.usage.remaining > 0,
-    revise: !!plan.decided_at && stageAllows && !!workflow.latest && ["approved", "rejected"].includes(workflow.latest.status)
-      && workflow.usage.remaining > 0 && workflow.revisions.remaining > 0,
     resume: !!plan.decided_at && stageAllows && !!workflow.latest && ["preparing", "awaiting_model", "failed"].includes(workflow.latest.status),
   };
 }

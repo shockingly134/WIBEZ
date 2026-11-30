@@ -1,7 +1,7 @@
 /**
  * Quote requests (docs/PLAN-LIFECYCLE.md, "Change suggestions" and USAGE_LIMITS.md):
  * the organiser asks for a quote once the booking is confirmed, the admin prices
- * it, and the organiser may reject it or ask for at most three changes. AI drafting
+ * it, and the organiser may reject it or send a change request (change-suggestions.test.ts). AI drafting
  * helps but never gates: with AI off the request goes straight to the admin.
  */
 import { randomUUID } from "node:crypto";
@@ -37,8 +37,8 @@ async function confirmedPlan(opts: { decide?: boolean; venue?: string | null } =
   if (opts.decide !== false) expect((await post(owner, `/requests/${id}/decide`, { window_index: 0, headcount: 4 })).status).toBe(200);
   return id;
 }
-const ask = (user: string, id: string, revision?: unknown) =>
-  post(user, `/requests/${id}/quote-requests`, { idempotency_key: randomUUID(), ...(revision ? { revision } : {}) });
+const ask = (user: string, id: string) =>
+  post(user, `/requests/${id}/quote-requests`, { idempotency_key: randomUUID() });
 
 describe("asking for a quote", () => {
   it("goes straight to the admin when AI is off, and the admin can price it by hand", async () => {
@@ -96,45 +96,6 @@ describe("rejecting and changing a quote", () => {
     expect(row!.status).toBe("rejected");
   });
 
-  it("allows three changes, then asks the group to plan again", async () => {
-    const id = await confirmedPlan();
-    expect((await quotePlan(owner, admin, id, lines)).status).toBe(201);
-    for (let n = 1; n <= 3; n++) {
-      const change = await ask(owner, id, { chosen_window: { start: daysFromNow(6 + n), end: daysFromNow(6.1 + n) }, headcount: 4 + n });
-      expect(change.status).toBe(201);
-      expect(change.body.data.revision_number).toBe(n);
-      const q = await post(admin, `/admin/requests/${id}/quote`, { ...lines, chosen_window: change.body.data.snapshot.chosen_window, quote_request_id: change.body.data.id });
-      expect(q.status).toBe(201);
-    }
-    const plan = (await get(owner, `/requests/${id}`)).body.data;
-    expect(plan.headcount_requested).toBe(7);
-    const fourth = await ask(owner, id, { chosen_window: { start: daysFromNow(12), end: daysFromNow(12.1) }, headcount: 4 });
-    expect(fourth.status).toBe(409);
-    expect(fourth.body.error.code).toBe("quote_revision_limit");
-  });
-
-  it("keeps everyone's votes when the quote changes the time and number", async () => {
-    const id = await confirmedPlan();
-    await quotePlan(owner, admin, id, lines);
-    const before = (await get(owner, `/requests/${id}`)).body.data;
-    expect(before.votes).toHaveLength(2);
-    const change = await ask(owner, id, { chosen_window: { start: daysFromNow(8), end: daysFromNow(8.1) }, headcount: 5 });
-    expect(change.status).toBe(201);
-    const after = (await get(owner, `/requests/${id}`)).body.data;
-    expect(after.votes.map((v: { vote: string }) => v.vote)).toEqual(["in", "in"]);
-    expect(after.headcount_confirmed).toBe(2);
-    // The change is still on record as a new revision of the plan.
-    expect(after.version).toBe(before.version + 1);
-    const [rev] = await sql`SELECT snapshot FROM plan_revisions WHERE request_id = ${id} AND version = ${after.version}`;
-    expect(rev!.snapshot.preferred_windows[0].start).toBe(change.body.data.snapshot.chosen_window.start);
-  });
-
-  it("refuses a change that changes nothing, or is under 24 hours away", async () => {
-    const id = await confirmedPlan();
-    const first = await quotePlan(owner, admin, id, lines);
-    const same = first.body.data.chosen_window;
-    expect((await ask(owner, id, { chosen_window: same, headcount: 4 })).body.error.code).toBe("quote_unchanged");
-    const soon = { start: new Date(Date.now() + 3_600_000).toISOString(), end: new Date(Date.now() + 7_200_000).toISOString() };
-    expect((await ask(owner, id, { chosen_window: soon, headcount: 4 })).body.error.code).toBe("quote_time_too_soon");
-  });
+  // Changes of time or number now go through a change request the admin approves:
+  // see change-suggestions.test.ts (limit, votes kept, unchanged and too-soon).
 });

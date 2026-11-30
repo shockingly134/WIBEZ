@@ -200,6 +200,15 @@ profileRoutes.get("/me/export", async (c) => {
            r.created_at
     FROM activity_requests r JOIN groups g ON g.id = r.group_id
     WHERE r.created_by = ${me} OR r.organiser_id = ${me} ORDER BY r.created_at`;
+  // Only what this account wrote in the private plan conversations.
+  const plan_messages = await sql`
+    SELECT r.title, m.kind, m.body, m.created_at, m.redacted_at
+    FROM plan_messages m JOIN activity_requests r ON r.id = m.request_id
+    WHERE m.author_id = ${me} ORDER BY m.created_at`;
+  const plan_change_suggestions = await sql`
+    SELECT r.title, s.status, s.proposed_window, s.proposed_headcount, s.note, s.created_at, s.decided_at
+    FROM plan_change_suggestions s JOIN activity_requests r ON r.id = s.request_id
+    WHERE s.author_id = ${me} ORDER BY s.created_at`;
   const votes = await sql`
     SELECT r.title, h.plan_version, h.vote, h.window_prefs, h.action, h.recorded_at
     FROM request_vote_history h JOIN activity_requests r ON r.id = h.request_id
@@ -294,7 +303,7 @@ profileRoutes.get("/me/export", async (c) => {
     personality: personality ?? null, match_pool: match_pool ?? null,
     payout_proxy: payout_proxy ?? null,
     groups, planning_constraints, planning_profile, invites_created, messages, reactions,
-    plans, votes, nudges, attendance,
+    plans, plan_messages, plan_change_suggestions, votes, nudges, attendance,
     payments, expenses, expense_shares, settlements,
     posts, comments, likes, event_interests,
     follows, connections, stories, photos,

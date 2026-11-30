@@ -77,42 +77,76 @@ export async function reserveQuoteRequest(actor: Actor, id: string, raw: unknown
     const venue = String(p.venue_preference ?? "").trim();
     if (!venue) throw conflict("quote_location_required", "Confirm the exact venue or location first");
     const [prior] = await tx`SELECT * FROM quote_requests WHERE request_id=${id}::uuid ORDER BY revision_number DESC LIMIT 1 FOR UPDATE`;
-    if (prior && !b.revision) throw conflict("quote_revision_required", "Request a change to this quote instead");
-    if (!prior && b.revision) throw conflict("quote_initial_required", "Request the first quote before changing it");
-    if (prior && ["preparing", "awaiting_model", "awaiting_admin"].includes(prior.status)) throw conflict("quote_in_progress", "This quote is still being prepared or checked");
-    const revision = prior ? Number(prior.revision_number) + 1 : 0;
-    if (revision > QUOTE_REVISION_LIMIT) throw conflict("quote_revision_limit", "This plan has used its three quote changes. Start a new plan.");
-    if (prior && (prior.snapshot.venue_name !== venue || prior.snapshot.activity_type !== p.activity_type))
-      throw conflict("quote_plan_changed", "A different place or activity needs a new plan");
+    // Changes go through a change request the admin approves (plan-conversation.ts).
+    if (b.revision) throw conflict("change_suggestion_required", "Suggest a change instead");
+    if (prior) throw conflict("quote_revision_required", "Suggest a change to this quote instead");
     const selected = chosenTime(p as unknown as PlanFacts);
     if (!selected) throw conflict("quote_confirmation_required", "Confirm a valid time first");
     const time = withDefaultEnd(selected);
-    const window = b.revision?.chosen_window ?? { start: new Date(time.start).toISOString(), end: new Date(time.end).toISOString() };
-    requireQuoteTime(window);
-    const canonicalWindow = { start: iso(window.start), end: iso(window.end) };
-    const headcount = b.revision?.headcount ?? Number(p.headcount_requested);
-    const note = b.revision ? b.revision.note?.trim() || null : p.notes;
-    if (prior && prior.snapshot.chosen_window.start === canonicalWindow.start && prior.snapshot.chosen_window.end === canonicalWindow.end
-      && prior.snapshot.headcount === headcount && (prior.admin_note ?? null) === note)
-      throw badRequest("quote_unchanged", "Change the time, number of people or booking requirements");
+    const canonicalWindow = { start: iso(new Date(time.start)), end: iso(new Date(time.end)) };
+    requireQuoteTime(canonicalWindow);
     const [usage] = await tx`SELECT count(*)::int AS n FROM quote_requests WHERE requested_by=${actor.id} AND created_at >= ${todayStartSingapore().toISOString()}::timestamptz`;
     if (Number(usage!.n) >= QUOTE_DAILY_LIMIT) throw new HttpError(429, "quote_daily_limit", "You have used all 10 quote requests for today. Try again after midnight Singapore time.");
-    const [source] = await tx`SELECT s.source_url FROM suggestion_sets ss JOIN suggestions s ON s.id=ss.chosen_suggestion_id WHERE ss.request_id=${id}::uuid LIMIT 1`;
-    const snapshot = { venue_name: venue, activity_type: p.activity_type, chosen_window: canonicalWindow, headcount,
-      source_url: source?.source_url ?? null, input_hash: intentHash };
-    if (b.revision) {
-      await tx`UPDATE quotes SET status='superseded' WHERE request_id=${id}::uuid AND status='sent'`;
-      if (p.status === "quoted") await tx`SELECT transition_request(${id}::uuid,'queued'::request_status,${actor.id}::uuid,NULL)`;
-      // A quote change of time or number keeps who said "in"; the revision still records it (migration 0042).
-      await tx`SELECT set_config('wibez.carry_votes','on',true)`;
-      await tx`UPDATE activity_requests SET preferred_windows=${JSON.stringify([{...canonicalWindow,preference:0}])},selected_window_index=0,
-        headcount_requested=${headcount},notes=${note},decided_at=now(),decided_by=${actor.id} WHERE id=${id}::uuid`;
-    }
+    const snapshot = await quoteSnapshot(tx, p, canonicalWindow, Number(p.headcount_requested), intentHash);
     const [row] = await tx`INSERT INTO quote_requests(request_id,requested_by,idempotency_key,revision_number,status,snapshot,admin_note)
-      VALUES(${id}::uuid,${actor.id},${b.idempotency_key}::uuid,${revision},${aiDraft ? "preparing" : "awaiting_admin"},
-        ${JSON.stringify(snapshot)},${note}) RETURNING *`;
+      VALUES(${id}::uuid,${actor.id},${b.idempotency_key}::uuid,0,${aiDraft ? "preparing" : "awaiting_admin"},
+        ${JSON.stringify(snapshot)},${p.notes}) RETURNING *`;
     return { row: row!, created: true };
   }).catch(error => { throw toQueueError(error); });
+}
+
+/** What a quote request freezes: the booking as it stands, plus the chosen venue page if there is one. */
+async function quoteSnapshot(tx: DatabaseSql, plan: Row, window: { start: string; end: string }, headcount: number, inputHash: string) {
+  const [source] = await tx`SELECT s.source_url FROM suggestion_sets ss JOIN suggestions s ON s.id=ss.chosen_suggestion_id WHERE ss.request_id=${plan.id} LIMIT 1`;
+  return { venue_name: String(plan.venue_preference ?? "").trim(), activity_type: plan.activity_type, chosen_window: window, headcount,
+    source_url: source?.source_url ?? null, input_hash: inputHash };
+}
+
+/**
+ * Apply a change the admin approved, inside their transaction with the plan
+ * already locked: withdraw the sent quote, return the plan to Review, update the
+ * time and number, and open the next quote revision for the admin to price. The
+ * booking note is never touched. A plan that was never priced is only updated,
+ * and uses none of its three changes.
+ */
+export async function applyConfirmedChange(
+  tx: DatabaseSql,
+  plan: Row,
+  change: { chosen_window?: { start: string; end: string }; headcount?: number },
+  { organiserId, adminId, intent }: { organiserId: string; adminId: string; intent: string },
+) {
+  const superseded = await tx`UPDATE quotes SET status='superseded' WHERE request_id=${plan.id} AND status='sent' RETURNING id`;
+  if (plan.status === "quoted") await tx`SELECT transition_request(${plan.id}::uuid,'queued'::request_status,${adminId}::uuid,NULL)`;
+  const [prior] = await tx`SELECT * FROM quote_requests WHERE request_id=${plan.id} ORDER BY revision_number DESC LIMIT 1 FOR UPDATE`;
+  // No earlier draft may be priced after this, including one for the same time and number.
+  await tx`UPDATE quote_requests SET status='rejected', error='superseded_by_change', updated_at=now()
+    WHERE request_id=${plan.id} AND status<>'rejected'`;
+
+  const headcount = change.headcount ?? Number(plan.headcount_requested);
+  const selected = chosenTime(plan as unknown as PlanFacts);
+  if (!selected) throw conflict("quote_confirmation_required", "Confirm a valid time first");
+  const current = withDefaultEnd(selected);
+  const window = change.chosen_window
+    ? { start: iso(change.chosen_window.start), end: iso(change.chosen_window.end) }
+    : { start: iso(new Date(current.start)), end: iso(new Date(current.end)) };
+
+  // A change of time or number keeps who said "in"; a new time still records a plan version (migration 0042).
+  await tx`SELECT set_config('wibez.carry_votes','on',true)`;
+  if (change.chosen_window) {
+    await tx`UPDATE activity_requests SET preferred_windows=${JSON.stringify([{ ...window, preference: 0 }])},selected_window_index=0 WHERE id=${plan.id}`;
+  }
+  await tx`UPDATE activity_requests SET headcount_requested=${headcount},decided_at=now(),decided_by=${organiserId},updated_at=now() WHERE id=${plan.id}`;
+
+  let quoteRequest: Row | null = null;
+  if (prior) {
+    const revision = Number(prior.revision_number) + 1;
+    if (revision > QUOTE_REVISION_LIMIT) throw conflict("quote_revision_limit", "This plan has used its three changes. Start a new plan.");
+    const snapshot = await quoteSnapshot(tx, plan, window, headcount, fingerprint(intent));
+    const [row] = await tx`INSERT INTO quote_requests(request_id,requested_by,idempotency_key,revision_number,status,snapshot,admin_note)
+      VALUES(${plan.id},${organiserId},gen_random_uuid(),${revision},'awaiting_admin',${JSON.stringify(snapshot)},${plan.notes}) RETURNING *`;
+    quoteRequest = row!;
+  }
+  return { quoteRequest, withdrewQuote: superseded.length > 0 };
 }
 
 export async function rejectQuote(actor: Actor, id: string, quoteId: string) {

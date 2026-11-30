@@ -2,6 +2,7 @@ import type { ConfirmPlanInput, PlanReviewSettings } from "./plan-review";
 import type { RequestQuoteInput, QuoteRequest, QuoteWorkflow } from "./quote-workflow";
 import type { QuoteDraftFailed, QuoteDraftGenerationState, QuoteDraftModelInput, QuoteDraftSubmit } from "./quote-draft";
 import type { UpcomingPlans } from "./plan-policy";
+import type { ChangeSuggestion, ChangeSuggestionInput, PlanConversation, PlanConversationState, PlanMessage, SuggestionApproval } from "./change-suggestions";
 import { PlanClashQuerySchema, type PlanClashQuery, type PlanClashResult } from "./plan-clashes";
 /**
  * Typed API client — one place that knows the shape of every endpoint, so the
@@ -111,7 +112,10 @@ export type QueueRow = {
   decided_at: string | null;
   group_id: string; group_name: string;
   neighbourhood: string | null; member_count: number; group_reliability: number | null;
-  is_bookable: boolean; hours_waiting: number;
+  is_bookable: boolean;
+  hours_waiting: number;
+  /** Change requests waiting for the admin. */
+  open_suggestions: number;
 };
 
 export type LineItem = { label: string; qty: number; unit_cents: number };
@@ -327,6 +331,12 @@ export function createClient(opts: ClientOptions) {
     cancelRequest: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/cancel`),
     acceptQuote: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/accept-quote`),
     rejectQuote: (id: string, quoteId: string) => request<ActivityRequest>("POST", `/requests/${id}/reject-quote`, { quote_id: quoteId }),
+    /** The private organiser and admin conversation, with the change requests. */
+    planConversation: (id: string) => request<PlanConversation>("GET", `/requests/${id}/conversation`),
+    sendPlanMessage: (id: string, body: string) => request<PlanMessage>("POST", `/requests/${id}/conversation/messages`, { body }),
+    suggestChange: (id: string, body: ChangeSuggestionInput) => request<ChangeSuggestion>("POST", `/requests/${id}/change-suggestions`, body),
+    withdrawSuggestion: (id: string, suggestionId: string) =>
+      request<ChangeSuggestion>("POST", `/requests/${id}/change-suggestions/${suggestionId}/withdraw`),
     reviewRequest: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/review`),
     quoteWorkflow: (id: string) => request<QuoteWorkflow>("GET", `/requests/${id}/quote-workflow`),
     requestQuote: (id: string, body: RequestQuoteInput) => request<QuoteRequest>("POST", `/requests/${id}/quote-requests`, body),
@@ -648,6 +658,15 @@ export function createClient(opts: ClientOptions) {
         chosen_window: { start: string; end: string };
         headcount?: number; ttl_hours?: number;
       }) => request<Record<string, unknown>>("POST", `/admin/requests/${id}/quote`, body),
+      sendConversationMessage: (id: string, body: string) =>
+        request<PlanMessage>("POST", `/admin/requests/${id}/conversation/messages`, { body }),
+      openConversation: (id: string) => request<PlanConversationState>("POST", `/admin/requests/${id}/conversation/open`, {}),
+      closeConversation: (id: string) => request<PlanConversationState | null>("POST", `/admin/requests/${id}/conversation/close`, {}),
+      approveSuggestion: (suggestionId: string, needsNewPrice?: boolean) =>
+        request<SuggestionApproval>("POST", `/admin/change-suggestions/${suggestionId}/approve`,
+          needsNewPrice === undefined ? {} : { needs_new_price: needsNewPrice }),
+      refuseSuggestion: (suggestionId: string, reason: string) =>
+        request<ChangeSuggestion>("POST", `/admin/change-suggestions/${suggestionId}/refuse`, { reason }),
       book: (id: string, body: { vendor: string; external_ref?: string; venue_id?: string }) =>
         request<Record<string, unknown>>("POST", `/admin/requests/${id}/book`, body),
       reports: () => request<Record<string, unknown>[]>("GET", "/admin/reports"),

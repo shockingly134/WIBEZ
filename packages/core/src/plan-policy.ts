@@ -9,7 +9,8 @@
  * loaded before the plan changed can still offer an action the server refuses.
  */
 
-export type PlanStage = "proposed" | "review" | "quote" | "confirmed" | "finalised" | "booked" | "completed" | "closed";
+/** Declined and expired plans fall under "cancelled"; screens keep their own labels for them. */
+export type PlanStage = "plan" | "review" | "confirmed" | "quote" | "finalised" | "booked" | "completed" | "cancelled";
 
 /** What the policy needs to know about a plan. Rows from the API or the app both fit. */
 export type PlanFacts = {
@@ -95,15 +96,15 @@ function hasEnded(plan: PlanFacts, now: number): boolean {
 
 export function planStage(plan: PlanFacts, now: number = Date.now()): PlanStage {
   const { status } = plan;
-  if (CLOSED.has(status)) return "closed";
+  if (CLOSED.has(status)) return "cancelled";
   if (status === "booked") return hasEnded(plan, now) ? "completed" : "booked";
   if (status === "self_serve") return hasEnded(plan, now) ? "completed" : "confirmed";
   if (status === "accepted") return "finalised";
   if (status === "quoted") return "quote";
   if (REVIEW.has(status)) return plan.decided_at ? "confirmed" : "review";
   if (status === "voting") return "review";
-  // draft, voting, and any status this module does not know yet: never assume commitment.
-  return "proposed";
+  // draft, and any status this module does not know yet: never assume commitment.
+  return "plan";
 }
 
 /** The only statuses a plan can be upcoming in. Lets a query narrow first; isUpcoming decides. */
@@ -121,7 +122,7 @@ export function isUpcoming(plan: PlanFacts, now: number = Date.now()): boolean {
  */
 export function isActivePlan(plan: PlanFacts, now: number = Date.now()): boolean {
   const stage = planStage(plan, now);
-  return stage === "proposed" || stage === "review" || stage === "quote" || stage === "finalised" || (stage === "confirmed" && plan.status !== "self_serve");
+  return stage === "plan" || stage === "review" || stage === "quote" || stage === "finalised" || (stage === "confirmed" && plan.status !== "self_serve");
 }
 
 /** One row of Home's Upcoming list (GET /me/upcoming-plans). Times are ISO strings; an unknown end uses the default. */

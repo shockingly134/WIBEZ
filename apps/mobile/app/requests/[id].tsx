@@ -19,6 +19,7 @@ import {
 } from "@/components/ui";
 import { PlanCard } from "@/components/plan-card";
 import { QuoteWorkflowPanel } from "@/components/quote-workflow-panel";
+import { PlanConversationPanel } from "@/components/plan-conversation";
 import { PlanTimeline } from "@/components/plan-timeline";
 import { PlanActionBar } from "@/components/plan-action-bar";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
@@ -54,6 +55,8 @@ export default function RequestScreen() {
   const entry = id ? cards.state.plans[id] : undefined;
 
   const reviewScroll = useRef<ScrollView>(null);
+  /** Bumped by pull to refresh and plan actions, so the private conversation reloads with the plan. */
+  const [talkKey, setTalkKey] = useState(0);
   const [nudged, setNudged] = useState<Set<string>>(new Set());
   const [nudgeError, setNudgeError] = useState<string | null>(null);
   const [chosenWindow, setChosenWindow] = useState<number | null>(null);
@@ -87,6 +90,7 @@ export default function RequestScreen() {
   }, [entryUpdated, dataUpdated]);
 
   const refreshAll = useCallback(async () => {
+    setTalkKey((n) => n + 1);
     await Promise.all([reload(), refreshCards(), pending.reload()]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reload, refreshCards, pending.reload]);
@@ -215,6 +219,8 @@ export default function RequestScreen() {
         <PlanTimeline timeline={timeline} next={sentence} />
 
         {isOrganiser && r.needs_booking && !archived && !["draft", "voting", "cancelled", "declined", "expired", "booked"].includes(r.status) && <QuoteWorkflowPanel plan={r} quoteId={quote?.id ?? null} onChanged={refreshAll} />}
+
+        {isOrganiser && !["draft", "voting"].includes(r.status) && <PlanConversationPanel plan={r} refreshKey={talkKey} onChanged={reload} />}
 
         <Card style={{ gap: space.md }}>
           <SectionLabel>{votable ? "Your answer" : "Answers"}</SectionLabel>

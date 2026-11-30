@@ -24,6 +24,7 @@ import type { DatabaseSql } from "@wibez/db";
 
 import { plansForViewer } from "../services/plan-privacy";
 import { requireQuoteTime } from "../services/quote-workflow";
+import { addToBookingNote, withdrawOpenSuggestions } from "../services/plan-conversation";
 
 const ok: typeof rawOk = (c, data, status) => rawOk(c, plansForViewer(data, c.get("actor")), status);
 
@@ -602,10 +603,15 @@ requestRoutes.post("/requests/:id/decide", async (c) => {
       if (current.needs_booking && !venue) throw badRequest("venue_required", "Confirm the exact venue or location before requesting a quote");
       const [count] = await tx`SELECT count(*)::int AS n FROM request_votes v JOIN group_members m ON m.group_id=${req.group_id} AND m.user_id=v.user_id AND m.left_at IS NULL WHERE v.request_id=${req.id} AND v.vote='in'`;
       if (!count?.n) throw badRequest("no_attendees", "At least one member must explicitly vote yes before finalising");
+      // A plan queued before confirmation existed keeps the note it already has;
+      // anything typed now is added to the private conversation instead.
+      const kept = legacy ? String(current.notes ?? "").trim() : "";
+      if (kept && note && note !== kept) await addToBookingNote(tx, current.id as string, actor.id, note);
+      const bookingNote = kept ? current.notes : note;
       // Naming the venue at confirmation is part of confirming, not a new plan: keep the votes (migration 0042).
       await tx`SELECT set_config('wibez.carry_votes','on',true)`;
       await tx`UPDATE activity_requests SET decided_by=${actor.id},decided_at=now(),headcount_confirmed=${count.n},selected_window_index=${parsed.data.window_index},
-        headcount_requested=${parsed.data.headcount},notes=${note},venue_preference=${venue || null} WHERE id=${req.id}`;
+        headcount_requested=${parsed.data.headcount},notes=${bookingNote},venue_preference=${venue || null} WHERE id=${req.id}`;
       if (!legacy) await tx`SELECT * FROM transition_request(${req.id}::uuid,${rule === "self_serve" ? "self_serve" : "queued"}::request_status,${actor.id}::uuid,NULL)`;
     });
     await recomputePriority(req.id as string);
@@ -769,7 +775,12 @@ requestRoutes.post("/requests/:id/cancel", async (c) => {
   const actor = c.get("actor");
   const req = await loadRequest(c.req.param("id"));
   await requireOrganiserOrGroupAdmin(req, actor);
-  const row = await transitionRequest(req.id as string, "cancelled", { actorId: actor.id });
+  const row = await sql.begin(async (tx) => {
+    const [cancelled] = await tx`SELECT * FROM transition_request(${req.id}::uuid,
+      'cancelled'::request_status, ${actor.id}::uuid, NULL)`;
+    await withdrawOpenSuggestions(tx, req.id as string, "The plan was cancelled, so the open change request was withdrawn.");
+    return cancelled!;
+  }).catch((error: unknown) => { throw toQueueError(error); });
   return ok(c, row);
 });
 
@@ -792,6 +803,7 @@ requestRoutes.post("/requests/:id/accept-quote", async (c) => {
     const [accepted] = await tx`SELECT * FROM transition_request(${req.id}::uuid,
       'accepted'::request_status, ${actor.id}::uuid, NULL)`;
     await tx`UPDATE quotes SET status = 'accepted' WHERE id = ${quote.id}`;
+    await withdrawOpenSuggestions(tx, req.id as string, "Quote accepted, so the open change request was withdrawn.");
     return accepted!;
   }).catch((error: unknown) => {
     if (error instanceof Error && "status" in error) throw error;

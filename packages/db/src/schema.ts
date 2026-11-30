@@ -482,6 +482,56 @@ export const quoteRequests = pgTable("quote_requests", {
   daily_idx: index("quote_requests_daily_idx").on(t.requested_by, t.created_at),
 }));
 
+/** The private organiser and admin conversation (migration 0043). Rows are append-only. */
+export const planConversations = pgTable("plan_conversations", {
+  request_id: uuid("request_id").primaryKey().references(() => activityRequests.id, { onDelete: "cascade" }),
+  status:     text("status").notNull().default("closed"),
+  opened_by:  uuid("opened_by").references(() => users.id),
+  opened_at:  timestamp("opened_at", { withTimezone: true }),
+  closed_by:  uuid("closed_by").references(() => users.id),
+  closed_at:  timestamp("closed_at", { withTimezone: true }),
+  updated_at: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Change requests from the organiser; only the status, decision and a note redaction may change. */
+export const planChangeSuggestions = pgTable("plan_change_suggestions", {
+  id:                 uuid("id").primaryKey().defaultRandom(),
+  request_id:         uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
+  author_id:          uuid("author_id").notNull().references(() => users.id),
+  idempotency_key:    uuid("idempotency_key").notNull(),
+  input_hash:         text("input_hash").notNull(),
+  status:             text("status").notNull().default("awaiting_admin"),
+  proposed_window:    jsonb("proposed_window"),
+  proposed_headcount: integer("proposed_headcount"),
+  note:               text("note"),
+  base:               jsonb("base").notNull(),
+  needs_new_price:    boolean("needs_new_price"),
+  admin_id:           uuid("admin_id").references(() => users.id),
+  admin_reason:       text("admin_reason"),
+  decided_at:         timestamp("decided_at", { withTimezone: true }),
+  quote_request_id:   uuid("quote_request_id").references(() => quoteRequests.id),
+  created_at:         timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updated_at:         timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  intent_key: unique("plan_change_suggestions_intent_key").on(t.author_id, t.idempotency_key),
+  one_open:   uniqueIndex("plan_change_suggestions_one_open").on(t.request_id).where(sql`${t.status} = 'awaiting_admin'`),
+}));
+
+export const planMessages = pgTable("plan_messages", {
+  id:            uuid("id").primaryKey().defaultRandom(),
+  request_id:    uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
+  /** null for lines the system wrote */
+  author_id:     uuid("author_id").references(() => users.id),
+  author_role:   text("author_role").notNull(),
+  kind:          text("kind").notNull(),
+  body:          text("body").notNull(),
+  suggestion_id: uuid("suggestion_id").references(() => planChangeSuggestions.id),
+  redacted_at:   timestamp("redacted_at", { withTimezone: true }),
+  created_at:    timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  request_idx: index("plan_messages_request_idx").on(t.request_id, t.created_at),
+}));
+
 export const quotes = pgTable("quotes", {
   id:                 uuid("id").primaryKey().defaultRandom(),
   request_id:         uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),

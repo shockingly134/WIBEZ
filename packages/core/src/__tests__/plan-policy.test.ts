@@ -16,10 +16,10 @@ const plan = (over: Record<string, unknown> = {}) => ({
 
 describe("stage: where a plan is in its life", () => {
   it.each([
-    ["draft", "proposed"], ["voting", "review"],
+    ["draft", "plan"], ["voting", "review"],
     ["queued", "review"], ["under_review", "review"], ["info_needed", "review"], ["held", "review"],
     ["quoted", "quote"],
-    ["cancelled", "closed"], ["declined", "closed"], ["expired", "closed"],
+    ["cancelled", "cancelled"], ["declined", "cancelled"], ["expired", "cancelled"],
   ])("%s is %s", (status, stage) => {
     expect(planStage(plan({ status }), NOW)).toBe(stage);
   });
@@ -47,7 +47,7 @@ describe("stage: where a plan is in its life", () => {
   });
 
   it("an unknown status is never silently treated as confirmed", () => {
-    expect(planStage(plan({ status: "something_new" }), NOW)).toBe("proposed");
+    expect(planStage(plan({ status: "something_new" }), NOW)).toBe("plan");
   });
 });
 

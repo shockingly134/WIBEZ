@@ -69,7 +69,7 @@ Multiple members may review the same venue for the same event.
 
 ### A. Quote Requests: **10 per user per day**
 
-Includes both initial requests and revisions.
+Includes both initial requests and revisions. A revision is now opened when the admin approves a change request; it counts toward the organiser's daily total but that approval is never refused with `quote_daily_limit`.
 
 **Example flow:**
 1. User requests initial quote (count: 1)
@@ -103,7 +103,8 @@ Maximum revisions per plan before requiring a new plan.
 
 **Implementation:**
 - Track via `quote_requests.revision_number`
-- Enforce in `reserveQuoteRequest()` transaction
+- Enforce when a change request is sent and again when the admin approves it (`services/plan-conversation.ts`)
+- A change request that is only a note uses a revision only if the admin says it needs a new price
 - Block with HTTP 409: `quote_revision_limit`
 
 ---

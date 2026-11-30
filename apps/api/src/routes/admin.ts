@@ -10,6 +10,11 @@ import { legalTransitions, toQueueError, transitionRequest } from "../services/r
 import { priorityInputFor, recomputeOpenRequests, recomputePriority } from "../services/priority";
 import { recomputeWibez } from "../services/wibez";
 import { cronTick } from "../services/cron";
+import { plansForViewer } from "../services/plan-privacy";
+import {
+  approveSuggestion, closeConversation, openConversation, readConversation, refuseSuggestion,
+  sendAdminMessage, withdrawOpenSuggestions,
+} from "../services/plan-conversation";
 
 /**
  * The console — CLAUDE.md rule 9. `requireAdmin` runs on every route in this
@@ -62,7 +67,9 @@ adminRoutes.get("/queue", requireAuth, requireAdmin, async (c) => {
            EXISTS (SELECT 1 FROM venues v
                     WHERE v.activity_type = r.activity_type AND v.bookable) AS is_bookable,
            (extract(epoch FROM (now() - coalesce(r.queued_at, r.created_at)))/3600)
-             ::float8 AS hours_waiting
+             ::float8 AS hours_waiting,
+           (SELECT count(*)::int FROM plan_change_suggestions s
+             WHERE s.request_id = r.id AND s.status = 'awaiting_admin') AS open_suggestions
     FROM activity_requests r
     JOIN groups g ON g.id = r.group_id
     WHERE r.status::text = ANY(${statuses})
@@ -335,6 +342,7 @@ adminRoutes.get("/requests/:id", async (c) => {
       AND rep.status IN ('open', 'investigating')`;
 
   const priority = await priorityInputFor(id);
+  const talk = await readConversation(c.get("actor"), id);
 
   /**
    * The last quote for this activity, so the builder can prefill. Most bookings
@@ -374,6 +382,10 @@ adminRoutes.get("/requests/:id", async (c) => {
     quote_draft: (await sql`SELECT * FROM quote_requests WHERE request_id=${id}::uuid ORDER BY revision_number DESC LIMIT 1`)[0] ?? null,
     members,
     quotes,
+    conversation: talk.conversation,
+    messages: talk.messages,
+    change_suggestions: talk.suggestions,
+    requotes: talk.requotes,
     open_reports: openReports,
     venues,
     /** what the console may offer as actions from here */
@@ -397,9 +409,28 @@ adminRoutes.post("/requests/:id/transition", async (c) => {
     actorId: actor.id,
     reason: parsed.data.reason ?? null,
   });
+  // A plan the admin closed has no change left to decide.
+  if (["declined", "cancelled", "expired"].includes(parsed.data.to)) {
+    await sql.begin((tx) => withdrawOpenSuggestions(tx, row.id as string, "The plan was closed, so the open change request was withdrawn."));
+  }
   await recomputePriority(row.id as string);
   return ok(c, row);
 });
+
+/** The admin's side of the private conversation and change requests (docs/PLAN-LIFECYCLE.md). */
+const jsonBody = (c: { req: { json: () => Promise<unknown> } }) => c.req.json().catch(() => ({}));
+adminRoutes.post("/requests/:id/conversation/messages", requireAuth, requireAdmin, async (c) =>
+  ok(c, await sendAdminMessage(c.get("actor"), c.req.param("id"), await jsonBody(c)), 201));
+adminRoutes.post("/requests/:id/conversation/open", requireAuth, requireAdmin, async (c) =>
+  ok(c, await openConversation(c.get("actor"), c.req.param("id"))));
+adminRoutes.post("/requests/:id/conversation/close", requireAuth, requireAdmin, async (c) =>
+  ok(c, await closeConversation(c.get("actor"), c.req.param("id"))));
+adminRoutes.post("/change-suggestions/:id/approve", requireAuth, requireAdmin, async (c) => {
+  const actor = c.get("actor");
+  return ok(c, plansForViewer(await approveSuggestion(actor, c.req.param("id"), await jsonBody(c)), actor));
+});
+adminRoutes.post("/change-suggestions/:id/refuse", requireAuth, requireAdmin, async (c) =>
+  ok(c, await refuseSuggestion(c.get("actor"), c.req.param("id"), await jsonBody(c))));
 
 const LineItem = z.object({
   label: text(120),
