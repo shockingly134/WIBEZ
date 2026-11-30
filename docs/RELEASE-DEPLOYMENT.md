@@ -1,10 +1,14 @@
-# 28 November release runbook
+# Firebase hybrid planning release runbook
 
-Status refreshed on 28 November 2026. See the [backend follow-up](BACKEND-RELEASE-HANDOFF-2026-11-28.md)
-for current-main/container checks and Chetan's remaining tasks. This is a preparation/acceptance runbook,
-not evidence of deployment. Nothing in this audit changed Firebase remotely,
-deployed a service, pushed a branch or called live Tavily/Gemini. See the
-[audit](RELEASE-READINESS-2026-11-27.md) for precise findings and validation.
+Instructions cross-checked against repository source on 30 November 2026.
+This is a preparation/acceptance runbook, not evidence of deployment. This
+documentation pass did not inspect private configuration, change Firebase
+remotely, deploy services or call live Tavily/Gemini. For dated prior checks,
+see the [27 November audit](RELEASE-READINESS-2026-11-27.md),
+[28 November backend follow-up](BACKEND-RELEASE-HANDOFF-2026-11-28.md) and
+[30 November judge handoff](hackathon/JUDGE-POLISH-2026-11-30.md).
+Start with [Firebase setup](FIREBASE-SETUP.md) for service provisioning and the
+default/Auth/AI/App Check/Remote Config project map.
 
 ## Release scope and project identity
 
@@ -12,21 +16,20 @@ Target **`wibezhackathon`**. `.firebaserc` now points there; always include the
 project explicitly in an owner-approved Firebase command. This alias selects
 a deployment destination, not credentials or runtime authentication.
 
-`packages/core/src/firebase-config.ts` now contains the complete public
-`wibezhackathon` web configuration, updated in merged hybrid work. The local
-Admin project and service-account email still identify a different project.
-Do not deploy with that mismatch. Obtain the actual target Admin configuration;
-never change a project label on another project's key or service account. No
-remote credentials/settings or live Auth were verified by the follow-up.
+`packages/core/src/firebase-config.ts` contains the public `wibezhackathon` web
+configuration. Verify that the intended server Admin project and credentials
+actually match it before release; never change a project label on another
+project's key or service account. The November audit recorded a mismatch in
+its then-local configuration. That is dated evidence, not a claim about the
+current operator environment, which this documentation pass did not inspect.
 
 API Bearer verification reads the Admin project's configured identity; email
 link verification reads the shared web config. Browser AI can select a named,
 separate app using its three AI-only variables. Remote Config still uses the
 default app. All of these paths must be intentional and tested together.
-The audit's value-suppressed local check confirmed the AI project matches the
-agreed target, while the configured Admin project does not. Local values were
-left untouched; obtain the actual target credentials rather than relabelling
-the existing ones.
+The generic `EXPO_PUBLIC_FIREBASE_*` and `NEXT_PUBLIC_FIREBASE_*` placeholders
+do not override the shared configuration. The current Admin verifier requires
+its explicit certificate tuple; Cloud Run identity alone does not configure it.
 
 The current frontend signs in with WIBEZ passwords/Postgres sessions after
 Firebase email-link registration. `setFirebaseToken` has no login/refresh
@@ -60,8 +63,9 @@ It loads missing values from local `.env`, so a credential-free test shell or
 clean checkout is preferable. The audit used a temporary PostgreSQL 16 cluster
 on localhost port 55439, blanked local variable values, and supplied synthetic
 PayNow details and the public Nebius base URL to tests whose fakes expect them.
-All provider responses remained mocks. Existing PR22 fixes some test defaults;
-do not duplicate them when integrating.
+All provider responses remained mocks. Treat those versions and counts as
+historical validation; record the revision and results of the candidate being
+released separately.
 
 ```sh
 pnpm typecheck
@@ -117,7 +121,7 @@ the mobile Docker target, the corresponding build args are now declared.
 | `EXPO_PUBLIC_AI_RECAPTCHA_SITE_KEY` | App Check site key for a separate AI app. |
 | `EXPO_PUBLIC_RECAPTCHA_SITE_KEY` | App Check site key when AI uses the default app. |
 | `EXPO_PUBLIC_APPCHECK_PROVIDER`, `EXPO_PUBLIC_APPCHECK_LIMITED_USE` | Match the actual App Check provider/replay-protection configuration; defaults must be verified on hosted origin. |
-| `EXPO_PUBLIC_AI_BACKEND` | Default Google AI backend; `agent` selects a different billed backend. Do not switch by accident. |
+| `EXPO_PUBLIC_AI_BACKEND` | Default `GoogleAIBackend`; exact value `agent` selects `AgentPlatformBackend`. Verify backend/model access and billing in the selected project. |
 | `EXPO_PUBLIC_PLANNING_LIMITS_ENABLED` | Match the API's planning-limits feature flag. |
 
 Docker forces dev auth/App Check debugging off. Never supply an App Check debug
@@ -132,10 +136,11 @@ This is local container evidence; hosted deployment remains unverified.
 
 These are future owner-authorized actions, not commands executed by this audit.
 
-1. PR22/25/26/27 are now merged. Review the backend follow-up before release.
-   Shan still owns fit-check evidence/error behavior, privacy display, the
-   private clash warning UI and final browser acceptance. Preserve fixture
-   labels and manual fallbacks.
+1. Record the actual candidate revision and review the dated handoffs above.
+   Recheck fit-check evidence/error behavior, privacy display, private clash
+   warnings and final browser acceptance against that revision. Old PR state
+   and an owner's prior task list do not establish current readiness. Preserve
+   fixture labels and manual fallbacks.
 2. Confirm target Firebase app/Auth configuration, authorized domains and
    App Check settings. Build from a clean context and record exact Git/image
    digests and public build inputs without secrets.
@@ -157,7 +162,18 @@ These are future owner-authorized actions, not commands executed by this audit.
    deployment authorization, use Hosting-only deployment to the explicit
    `wibezhackathon` project; do not use a blanket Firebase deploy that can also
    change Auth or Remote Config. First test a staging/preview origin with its
-   own exact CORS and authorized-domain settings.
+   own exact CORS and authorized-domain settings. From the root, after building
+   with the intended public inputs, the scoped command is:
+
+   ```sh
+   corepack pnpm@9.14.4 --filter @wibez/mobile build:web
+   firebase deploy --only hosting --project wibezhackathon
+   ```
+
+   Use the explicitly chosen staging project when preparing staging; the
+   command above names the agreed release project. Remote Config publication
+   is a separate reviewed operation against the default app's project. Hosting
+   deployment does not enable Auth providers or App Check enforcement.
 7. Run the full synthetic two-member journey: verify email, sign in/reload,
    create/join group, chat, compose, request options, await search, claim/run
    browser model, review sources, share, react, refine, reject stale work,
@@ -166,7 +182,10 @@ These are future owner-authorized actions, not commands executed by this audit.
 8. Shan verifies Chrome/Nano setup, explicit device-only private tasks, cloud
    mode labels, unsupported-browser manual fallback, narrow viewport, keyboard
    focus and screen-reader announcements. Only synthetic content in recordings.
-9. Replace judge URL placeholders after acceptance; distribute judge access
+9. Record the [Firebase evidence fields](FIREBASE-SETUP.md#6-verify-local-and-cloud-inference-independently)
+   for successful local and cloud tasks, including reported versus derived
+   source. A ledger badge, deterministic fit check or fixture is not model
+   execution proof. Replace judge URL placeholders after acceptance; distribute judge access
    securely. State which paths were live, mocked, unavailable or open-PR only.
    The 26 November App Check cloud-Gemini pass is one narrow live observation.
 
@@ -177,7 +196,7 @@ traffic. Stop/disable failing entry points or feature flags, pause scheduled
 work if it is causing damage, and restore the previous application revision
 and Hosting release through the owner's normal release process. Keep secret
 versions and project bindings consistent with that revision. Do not reset the
-database or run old migrations backwards. This branch adds no migration; for
-future incompatible schema changes, use a reviewed forward fix or tested backup
+database or run old migrations backwards. This documentation update adds no migration; for
+incompatible schema changes, use a reviewed forward fix or tested backup
 restore with an explicit data-loss/recovery decision. Recheck `/ready`, schema
 verification, sign-in and one synthetic group flow after rollback.

@@ -1,6 +1,6 @@
 # WIBEZ — Days 1–34 (full-time)
 
-> Historical schedule; use [the current team plan](TEAM-HACKATHON-PLAN-CURRENT.md) for active work and decisions.
+> Historical August/September schedule. Use the [documentation index](README.md), [architecture](ARCHITECTURE.md) and [Firebase hybrid specification](hackathon/HYBRID-INFERENCE.md) for the current implementation. The October team plans are historical too.
 
 **Day 1 = Tue 25 Aug 2026 · Beta = Sun 27 Sep 2026.**
 Three blocks a day: **AM** 4 hrs (hardest build task) · **PM** 3 hrs (second + third task) · **EVE** 1 hr (market — always).

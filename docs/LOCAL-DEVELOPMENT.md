@@ -1,6 +1,7 @@
 # Run WIBEZ locally
 
-Use `/Users/shananth/Documents/WIBEZ` on Shan's Mac. The old `/Users/shananth/LTA/WIBEZ` path points to the same checkout. Other teammates can clone the repository into their preferred folder.
+Clone the repository into your preferred folder. The launcher runs from this
+checkout; no teammate-specific absolute path is required.
 
 Install Node.js 20+ with Corepack and PostgreSQL. Make sure PostgreSQL is running. On macOS, `brew services list` shows the installed service; start that exact service with `brew services start postgresql@16` (substitute your installed version).
 
@@ -49,6 +50,30 @@ Each teammate's localhost database is separate. Sharing these local credentials 
 
 The new test admin starts with no group memberships. Create a group or join one by invite to exercise chat and plans.
 
+## Firebase and hybrid inference
+
+Local setup creates the application environment and development account; it
+does not provision Firebase, enable cloud APIs or download Gemini Nano.
+Manual planning and local account login are separate from a successful AI call.
+
+Follow [Firebase setup](FIREBASE-SETUP.md) for the actual configuration consumers,
+App Check, Remote Config and independent provider checks. The default Auth web
+configuration lives in `packages/core/src/firebase-config.ts`; the generic
+`EXPO_PUBLIC_FIREBASE_*` and `NEXT_PUBLIC_FIREBASE_*` placeholders do not override
+it. Optional `EXPO_PUBLIC_AI_FIREBASE_*` values select a separate AI app only;
+Remote Config remains on the default app.
+
+The hybrid adapter is implemented for Expo web in compatible desktop Chrome.
+Native builds use manual paths. Private task inputs do not fall back to a cloud
+model when Nano is unavailable. Chat and saved structured constraints still
+use the API/Postgres backend, so local inference is not whole-app offline mode.
+
+For search without provider calls, use [development fixtures](OFFLINE-SEARCH.md).
+For real provider diagnostics, enable `EXPO_PUBLIC_HYBRID_DEV=true` in a
+development build, restart Expo and open `/dev/hybrid-check`. Cloud Gemini and
+Tavily checks are separate real calls; neither by itself proves the complete
+suggestion journey. Never use live keys for routine automated tests.
+
 ## If startup fails
 
 - `pnpm: command not found`: use `./dev`; it calls the pinned package manager through Corepack.
@@ -63,6 +88,6 @@ The new test admin starts with no group memberships. Create a group or join one 
 
 ## Background work and tests
 
-The launcher also starts the worker on an internal local readiness port (3002). It processes assistant replies, receipt OCR, recurring drafts, calendar sync and notifications. It needs the same root `.env` as the API. See `docs/RAILWAY-DEPLOYMENT.md` for real provider setup.
+The launcher also starts the worker on an internal local readiness port (3002). It processes suggestion retrieval, assistant replies, receipt OCR, recurring drafts, calendar sync and notifications. It needs the same root `.env` as the API. The browser, rather than the worker, runs Firebase planning inference. See [Firebase setup](FIREBASE-SETUP.md) for planning and [Railway deployment](RAILWAY-DEPLOYMENT.md) for other provider setup.
 
 `corepack pnpm@9.14.4 test` prepares and migrates a separate local `wibez_test` database. API and database tests never use the application's `wibez_dev` data. Set `TEST_DATABASE_URL` for a custom test database whose name ends in `_test`; the local database user needs permission to create it on first run. Existing test databases are migrated without resetting them.

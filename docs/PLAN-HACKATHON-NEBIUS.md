@@ -1,6 +1,6 @@
 # WIBEZ: Nebius hackathon implementation and production plan
 
-> The current four-person execution plan is [TEAM-HACKATHON-PLAN.md](TEAM-HACKATHON-PLAN.md), with an [owned task backlog](TEAM-TASK-BACKLOG.csv) and [decision trees](TEAM-DECISION-TREES.md). Its dependency-based work packages supersede the dated task schedule below. Shan owns UI/UX/frontend, Naresh API/integration, Goks database, and Satwik AI/evaluation/deployment. Provider and credit research here remains applicable.
+> Historical October Nebius event plan and provider/credit research. Its schedule, scaffold status, Firebase/Firestore proposals and age gate do not describe the current beta. The active planning implementation uses Firebase hybrid inference; start with the [documentation index](README.md), [architecture](ARCHITECTURE.md) and [hybrid specification](hackathon/HYBRID-INFERENCE.md). The optional general assistant still has a separate Nebius path. The original research below is retained as dated evidence, not current provider pricing or eligibility advice.
 
 Prepared 5 October 2026. Planning only; the integrations and acceptance tests described below have not been implemented or passed.
 

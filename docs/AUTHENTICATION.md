@@ -2,6 +2,13 @@
 
 The beta uses email and password for existing accounts. Registration and password recovery verify email through Firebase email links before the user chooses a WIBEZ password. Date of birth is no longer collected or enforced; historical values remain nullable and private.
 
+This is the current client journey. The API also accepts verified Firebase ID
+tokens as an additive migration path, but the clients do not yet wire Firebase
+login, token refresh and sign-out into their application session lifecycle.
+See [Firebase API auth](FIREBASE-API-AUTH.md) for linking and revocation limits,
+and [Firebase setup](FIREBASE-SETUP.md) for project/App Check/AI configuration.
+Firebase AI Logic and App Check do not authenticate WIBEZ API requests.
+
 ## Client journeys
 
 - **Sign in:** email and password. Incorrect credentials and unknown addresses have the same error.
@@ -21,7 +28,12 @@ Registration and recovery tickets have separate purposes. Tickets are signed, ex
 
 ## Deployment and migration
 
-Apply `0013_password_auth.sql` through the migration runner before starting the new API. It adds password hashes, purpose tags, a consumed-ticket ledger and login attempt records; it preserves historical users and retires previously live OTP sign-in codes. Users with no password should choose **Forgot password**.
+Apply the registered migrations through `pnpm db:migrate` before starting the
+API; do not apply individual historical SQL files manually. The password-auth
+foundation, `0013_password_auth.sql`, added password hashes, purpose tags, a
+consumed-ticket ledger and login attempt records while preserving users and
+retiring then-live OTP sign-in codes. Users with no password should choose
+**Forgot password**.
 
 Set a strong `AUTH_SECRET`. The current Firebase link flow sends through Firebase; the mail transports below are only needed for clients still using the legacy `/auth/otp/*` endpoints:
 
@@ -35,6 +47,14 @@ Set `MAIL_PROVIDER` explicitly when both provider credentials remain in `.env`. 
 The current registration and password recovery screens send Firebase email sign-in links. The Firebase web configuration is public and stored in `packages/core/src/firebase-config.ts`; do not put a service-account private key there. Existing users still sign in through WIBEZ with email and password. After a link is opened, Firebase signs in the mailbox owner, the API checks the Firebase ID token and verified email against this project's Identity Toolkit account lookup, and WIBEZ issues a short-lived one-use registration or recovery ticket. The user then chooses a WIBEZ password. Historical `/auth/otp/*` endpoints remain for compatibility but are not used by the registration and recovery screens. The empty `NEXT_PUBLIC_FIREBASE_*` and `EXPO_PUBLIC_FIREBASE_*` placeholders in `.env.example` do not configure this link flow.
 
 In Firebase Console, enable **Authentication → Sign-in method → Email/Password** and **Email link**. Add `localhost` to **Authentication → Settings → Authorized domains** for local web testing. The main Expo app handles signup, verification, account creation, and password recovery at `/auth/complete` on its current browser origin (`http://localhost:8081` locally). New links do not switch to the Next.js website. Native builds need `EXPO_PUBLIC_AUTH_WEB_URL` set to the deployed HTTPS Expo web app; verification and password setup finish there, after which the user signs in on the device. Registration in the browser saves the new WIBEZ session and opens the main app automatically. Invite destinations are preserved. Links sent before this change still use their original callback; request a fresh email to use the new flow. Set up and test the deployed callback URL before inviting native users. Firebase's default email sender has quota limits; check current limits in Firebase Console.
+
+Email-link proof is checked using Identity Toolkit with the shared public
+project configuration. It is a different code path from the Admin SDK's
+Bearer-token middleware, which requires the server certificate variables.
+Configuring one path does not establish that the other works. Provider/domain
+instructions follow [Firebase's email-link guide](https://firebase.google.com/docs/auth/web/email-link-auth);
+real email delivery, callback handling and device completion need explicit
+runtime acceptance.
 
 `TRUST_PROXY=false` is the default. Enable it only if the trusted reverse proxy overwrites `X-Forwarded-For` and direct access to the API is blocked. Otherwise request limits use the connected socket address. A proxy deployment that leaves it disabled safely shares its IP allowance among clients, which can cause legitimate rate limits.
 

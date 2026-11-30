@@ -1,6 +1,6 @@
 # WIBEZ first milestone: groups, invites, chat, and a planning host
 
-> Updated 5 October 2026: [PLAN-HACKATHON-NEBIUS.md](PLAN-HACKATHON-NEBIUS.md) controls the implementation order and extends the host to sourced candidate plans and group voting. Its provider is NVIDIA Nemotron through Nebius Token Factory. The authentication, group, invite, and chat patterns below remain applicable.
+> Historical 4–5 October proposal. Its Firebase password/Firestore/age-gate assumptions and provider selection are superseded. Current chat uses the authenticated Postgres API, existing users use WIBEZ password sessions, and the invite beta has no DOB/age gate. For current contracts use [authentication](AUTHENTICATION.md), [architecture](ARCHITECTURE.md) and the [Firebase hybrid specification](hackathon/HYBRID-INFERENCE.md). The original proposal below remains historical context, not an implementation checklist.
 
 ## Decisions and outcome
 

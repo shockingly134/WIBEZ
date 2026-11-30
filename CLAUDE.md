@@ -1,8 +1,8 @@
 # WIBEZ
 
-**Group chat and activity planning for Singapore.** The beta includes groups/chat plus visible booking, payment and expense tools. AI planning, multiple-plan chat cards and generated receipts remain unfinished; preserve that distinction in UI copy and documentation.
+**Group chat and activity planning for Singapore.** The beta includes groups/chat, web-only Firebase hybrid planning tasks, source-gated suggestion cards and visible booking, payment and expense tools. The original group AI planning host (`/plan`), multiple-plan chat cards and generated receipts remain unfinished; preserve that distinction in UI copy and documentation.
 
-For the 28 November Firebase hybrid-AI submission, read `docs/RELEASE-READINESS-2026-11-27.md` and `docs/RELEASE-DEPLOYMENT.md`. Chetan owns API/backend, Tavily/cost controls, Firebase API auth, private clashes and deployment; Shan owns hybrid/frontend integration. `TEAM-HACKATHON-PLAN-CURRENT.md`, the older team plans and the October/Nebius schedule are historical evidence, not current execution instructions. Read `docs/PRODUCT.md` and `docs/ARCHITECTURE.md` for broader design, verifying claims against code.
+Start with `docs/README.md`, `docs/FIREBASE-SETUP.md` and `docs/hackathon/HYBRID-INFERENCE.md` for current Firebase setup, task routing and verification. `docs/PRODUCT.md` and `docs/ARCHITECTURE.md` describe the product and system. Dated release audits/handoffs record only their own checks; `TEAM-HACKATHON-PLAN-CURRENT.md`, older team plans and the October/Nebius schedule are historical. Verify live calls and hosted access before demo claims. Device-only means private model execution: chat and structured limits already use the API/Postgres backend; the separate general W assistant uses Nebius.
 
 ## Stack
 
@@ -16,12 +16,12 @@ For the 28 November Firebase hybrid-AI submission, read `docs/RELEASE-READINESS-
 - **Chat:** authenticated Postgres API with polling (current implementation)
 - **Push:** FCM via expo-notifications
 - **Payments:** Stripe — card pre-auth for deposits, PayNow for activity payments
-- **AI:** suggestion retrieval uses Tavily with conservative Postgres credit reservations, then browser Firebase AI Logic produces a gated answer. A separate server W assistant uses Nebius. Open PR #22 adds hybrid frontend tasks; do not describe unmerged work as main. Verify live calls before demo claims.
+- **AI:** suggestion retrieval uses Tavily with conservative Postgres credit reservations, then browser Firebase AI Logic produces a gated answer. A separate server W assistant uses Nebius. Hybrid browser tasks use the web adapter; native builds use manual paths. Verify live calls before demo claims.
 
 ## Layout
 
 ```
-apps/mobile   Expo — tabs: Groups (home), Feed, Discover, Profile
+apps/mobile   Expo — Chats, Explore, W Assistant, Wallet, You; hybrid AI is web-only
 apps/web      Next.js — landing, /join/[token], /feed, /admin console
 apps/api      Hono — the ONLY thing that talks to Postgres
 packages/core Zod schemas, domain types, API client, priority.ts
@@ -32,11 +32,11 @@ packages/ai   Suggestion prompts, evidence/output gates and tests
 
 ## The five surfaces
 
-1. **Groups** (home) — chat, current request preview, members and invites; AI and multiple-plan cards remain planned
+1. **Chats** (home) — groups/chat, source-gated suggestion cards, members and invites; original host and multiple-plan chat cards remain unfinished
 2. **The request queue** — invisible to users; the admin console at `/admin` is where it's worked
-3. **Feed** — recap posts and joinable open events
-4. **Discover** — two doors: create a group and invite friends, or find new people (matchmaking, **v0.2** — do not build it)
-5. **Profile** — Wibez meter, history, settings
+3. **Explore** — recap posts and joinable open events
+4. **W Assistant and Wallet** — separate optional server assistant; expense and settlement tools. Stranger matchmaking remains **v0.2** — do not build it
+5. **You** — profile, Wibez meter, history, settings and local hybrid-task metadata ledger
 
 ## Rules
 
@@ -75,7 +75,7 @@ pnpm dev --filter=api
 pnpm db:generate             # new Drizzle migration
 pnpm db:reset                # drop, migrate, seed — refuses a non-local database
 pnpm db:verify               # read-only: journal, guard triggers, constraints, invariants
-pnpm test                    # vitest; packages/ai currently has no evaluations
+pnpm test                    # vitest; provider boundaries mocked, isolated _test database
 pnpm typecheck
 pnpm lint
 ```

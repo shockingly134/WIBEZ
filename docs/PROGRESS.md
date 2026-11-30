@@ -1,5 +1,7 @@
 # Progress Log
 
+> Historical August–September observations. Test counts, provider blockers and completion statements below are not current status. See the [documentation index](README.md), [architecture](ARCHITECTURE.md) and dated November handoffs for later evidence.
+
 Updated by the daily 8pm task. One line per day: what got done, what's blocked.
 
 | Day | Date | Planned | Actually done | Blocked on |

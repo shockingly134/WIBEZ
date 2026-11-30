@@ -2,6 +2,12 @@
 
 Backend support for the Firebase sign-in migration is additive. Clients send `Authorization: Bearer <Firebase ID token>`. Existing WIBEZ sessions continue to work until the client sign-in migration is complete; this change does not remove the password/session or email-link verification routes.
 
+The current UI still obtains WIBEZ sessions through email/password. A stored
+Firebase email-link verification identity is not automatically the credential
+used by the application's API client. The missing client login/refresh/sign-out
+lifecycle must be implemented and tested before describing sign-in as a complete
+Firebase Auth migration. See [current auth journeys](AUTHENTICATION.md).
+
 The Admin SDK verifies the token with `verifyIdToken(token, true)`, including revocation and disabled-user checks. Signature, project/issuer and expiry validation remain owned by the SDK. Only identities with a verified, valid email are accepted. Invalid tokens return 401; unverified/missing emails return 403. An explicit Bearer token is validated even if the browser carries an older session cookie. Dev account switching retains its existing development flag gate.
 
 First sign-in uses a transaction with advisory locks for Firebase uid and normalized email:
@@ -21,6 +27,19 @@ The SDK rejects Firebase tokens revoked in Firebase. WIBEZ's `/auth/logout-every
 
 The agreed project is `wibezhackathon`. Configure backend `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL` and `FIREBASE_PRIVATE_KEY` from that project's authorised service account using Secret Manager in deployment. Do not merely change the project id on credentials from another project. Align the client's Firebase Auth configuration with the same project. AI/App Check configuration is a separate integration concern; registering a debug token does not complete Auth setup.
 
+The current verifier creates a named Admin app using `cert(...)` with those
+three variables. It does not select Application Default Credentials from a
+Cloud Run service identity or `GOOGLE_APPLICATION_CREDENTIALS`. That variable
+may configure a different integration such as Document AI; it is not an override
+for this verifier. Check the implementation before changing credential strategy.
+
+Default client/email-link configuration is shared source in
+`packages/core/src/firebase-config.ts`. Optional `EXPO_PUBLIC_AI_FIREBASE_*`
+variables configure only the AI app; generic client Firebase environment
+placeholders do not override the shared Auth config. See
+[Firebase setup](FIREBASE-SETUP.md) for the complete identity map.
+
 No remote Firebase settings or local credentials are modified by this change. Tests mock the Admin SDK boundary and use the separate test database. Live token validation and first-sign-in remain to be checked after project access and client integration are ready.
 
-References: https://firebase.google.com/docs/auth/admin/verify-id-tokens and https://firebase.google.com/docs/auth/admin/manage-sessions
+References: [verify ID tokens](https://firebase.google.com/docs/auth/admin/verify-id-tokens)
+and [manage sessions](https://firebase.google.com/docs/auth/admin/manage-sessions).
