@@ -1,8 +1,10 @@
 # Historical plan
 
 This October/Nebius/four-person plan is superseded for the 28 November Firebase
-hybrid-AI submission. Use [the 27 November release audit](RELEASE-READINESS-2026-11-27.md)
-for current owners, implemented code, open PRs, validation and blockers. The
+hybrid-AI submission. Use the [documentation index](README.md), [architecture](ARCHITECTURE.md) and
+[hybrid inference specification](hackathon/HYBRID-INFERENCE.md) for the current
+implementation. The [27 November release audit](RELEASE-READINESS-2026-11-27.md)
+records owners, code, PRs, validation and blockers at that date only. The
 original text below is retained as historical evidence.
 
 # WIBEZ hackathon team plan — current main app

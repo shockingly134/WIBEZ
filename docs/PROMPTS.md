@@ -1,5 +1,7 @@
 # WIBEZ — Claude Code Prompt Library (v2)
 
+> Historical build prompts, not current instructions or completion status. Some provider, authentication and age assumptions below are superseded. Use the [documentation index](README.md), [architecture](ARCHITECTURE.md) and [Firebase hybrid specification](hackathon/HYBRID-INFERENCE.md) for current work.
+
 Copy-paste prompts in build order. Each is roughly one 1–2 hour session.
 
 ## Working with Claude Code here

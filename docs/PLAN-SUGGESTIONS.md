@@ -1,16 +1,29 @@
 # Plan suggestions with browser inference
 
-Updated 21 November 2026. The API searches with Tavily and validates suggestions. The creator's browser runs Firebase AI Logic. No planning model call is made by the API worker. Start, refine, polling, review, sharing, reactions and choosing keep their existing paths. The merged review screen uses the claimed-generation protocol described below. Live model access and App Check still require environment validation.
+Source review: 30 November 2026. The API searches with Tavily and validates suggestions. The creator's browser runs Firebase AI Logic. No planning model call is made by the API worker. Start, refine, polling, review, sharing, reactions and choosing keep their existing paths. The review screen uses the claimed-generation protocol described first below. Live model access, App Check and hosted readiness still require environment validation. For routing, privacy and retry semantics see [hybrid inference](hackathon/HYBRID-INFERENCE.md); for project configuration see [Firebase setup](FIREBASE-SETUP.md). The separate Nebius assistant is outside this flow.
 
 ## Generation flow
 
 1. A live group member starts `POST /groups/:id/suggestion-sets` with `StartSuggestionSetSchema`. The API checks the global feature flag, group AI switch, archive state, search configuration and rate/daily caps. It creates the set, host run and durable job atomically. A repeated client nonce returns the existing set. The new version starts in `searching`.
 2. The job rechecks access and claims the run. It logs `web_search` before making up to three basic Tavily searches. Results are deduplicated, stripped of instruction-like sentences, limited to ten, and bounded to 1,500 characters each.
 3. The worker rechecks membership and group settings under transaction locks, stores the exact prepared sources in `suggestion_run_sources`, writes a dispatching `model_call` audit and hands the lease to `client:<set>:<version>` for 15 minutes. It sets `generating_stage = awaiting_model` and returns. A replayed job does not repeat searches during this stage.
-4. Polling `GET /suggestion-sets/:id` returns `needs_model: true` only to the creator while awaiting a model. Only that browser fetches `model-input`, executes Firebase AI Logic, and submits `model-output` or `model-failed`. The browser must guard execution by set/version (including repeated polls) so it does not start duplicate paid model calls. The API guarantees first completion wins; it cannot prevent a browser from independently making duplicate model calls.
+4. Polling `GET /suggestion-sets/:id` returns `needs_model: true` only to the creator while awaiting a model. The current UI claims `POST /suggestion-sets/:id/generation`, runs Firebase AI Logic through `runTask`, and submits `/generation/output`. A claim lasts two minutes; at most three claims are issued per version. The 15-minute handoff lease is a separate outer deadline. The API coordinates claims and first completion, but cannot prevent an independent browser from making duplicate provider calls.
 5. The API locks the set, rechecks access, switches, stage, version and lease, then validates against its own stored sources. Successful publication, run completion, audit updates, source deletion and replacement of a shared card's metadata are atomic. A failed refinement retains the old version and sets `last_error`.
 
-## Browser handoff contract
+## Current claimed-generation contract
+
+The current client uses these endpoints, with `{ data }` / `{ error: { code, message } }` envelopes and authenticated creator-only access:
+
+- `POST /suggestion-sets/:id/generation` returns `{ version, claim, model, system, prompt }`, or null when no generation is pending, another claim is active, or the claim-attempt cap is reached.
+- `POST /suggestion-sets/:id/generation/output` accepts `{ version, claim, raw?, failed? }`. `raw` is at most 30,000 characters; absent output requires `failed: true`. Expired/replaced/finished claims return 409 `suggestion_outdated`.
+
+The model label comes from `FIREBASE_SUGGESTION_MODEL` (checked-in default `gemini-3.5-flash-lite`), not Remote Config's general cloud-model key. This is a configured label, not proof of live access. The active `VENUE_SUGGESTIONS_SCHEMA` accepts numeric/nullable optional prices, area and hours, and up to eight suggestions. The local parser checks the outer array; the API applies the full strict option schema and evidence gate.
+
+`completeVenueSuggestions` caches output for transport retries by set/version, clears it on an identity change, and rejects late work from the old identity. `runVenueModel` uses public `compose_options` or `refine_options` policy with the task field declaration. Its runner may retry invalid output; a 60-second client deadline does not cancel a provider call already in flight. Three server claims are therefore not the same as three provider calls.
+
+The claimed output body does not report execution source. The server stores no verified inference location for this protocol. Browser ledger metadata also has source-reporting limits described in the hybrid guide.
+
+## Alternative explicit model-input contract
 
 All responses use `{ data }` or `{ error: { code, message } }`. Every endpoint requires authentication and the planning feature flag. Responses use `Cache-Control: no-store`.
 
@@ -51,9 +64,11 @@ The gate lives in `packages/ai/src/suggestions/gate.ts`. It is pure code with un
 | 2 | Venue name appears in that result | Case-insensitive, whitespace- and NFKC-normalised substring of the title and text. Otherwise the option is dropped (`venue_not_in_source`). The area is kept only if it also appears there. |
 | 3 | Prices only from the source | `extractSgdAmounts` reads S$, SGD, bare `$` (not US$, HK$ or A$), "dollars", decimals, ranges and "from $X" as integer cents. Each model figure must be a whole number of cents and appear in that result's text, otherwise both bounds become null ("price not found"). If a sourced minimum exceeds the cap, the option gets `over_budget: true`; it is not dropped. The DB enforces non-negative values, min ≤ max, and that `over_budget` needs a price. |
 | 4 | Availability never asserted | Allowed values are `not_checked` and `hours_listed`. The second requires a snippet of at most 200 characters that appears verbatim in the source. The DB has CHECKs for both values and the snippet shape. No `available` value exists. |
-| 5 | Free text is safe | `title` is capped at 80 characters and `why_it_fits` at 240. Any currency amount or clock time missing from the source, and any of booked/reserved/confirmed/available/availability, triggers a fallback: the title becomes the venue name and `why_it_fits` becomes a neutral line. A DB CHECK refuses those words in stored copy. |
-| 6 | Web text is data | The system prompt says so. Results are sent inside a delimited JSON block. Instruction-like sentences are removed from both what the model sees and what the gate checks, so an injected "$5" cannot back a price. Output must match the strict `ModelSuggestionsOutputSchema` (no unknown keys, at most 5 options); anything else fails the run. |
-| 7 | Nothing unverified stored | If zero options survive, the set fails with "We couldn't find options we could back up with a source." Suggestions are written only from gate output. |
+| 5 | Selected free-text hazards are neutralised | `title` is capped at 80 characters and `why_it_fits` at 240. Any currency amount or clock time missing from the source, and any of booked/reserved/confirmed/available/availability, triggers a fallback: the title becomes the venue name and `why_it_fits` becomes a neutral line. A DB CHECK refuses those words in stored copy. |
+| 6 | Web text is data | The system prompt says so. Results are sent inside a delimited JSON block. Instruction-like sentences are removed from both what the model sees and what the gate checks, so an injected "$5" cannot back a price. Output must match the strict `ModelSuggestionsOutputSchema` (no unknown keys, at most eight options); anything else fails the run. |
+| 7 | Only gate output is stored | If zero options survive, the set fails with "We couldn't find options we could back up with a source." Suggestions are written only from gate output. |
+
+These rules check selected fields against retrieved text, not the truth or freshness of every generated claim or the current availability of a venue. Instruction filtering is a bounded heuristic, not complete prompt-injection protection.
 
 Adversarial fixtures cover each rule: an injected price, a URL that was never returned, an invented price, an invented venue, booking words, an extra `availability` key, and prose instead of JSON.
 
@@ -76,25 +91,16 @@ A refinement of a shared set changes the existing message's version and count ra
 
 ## Flags and local testing
 
-`PLAN_SUGGESTIONS_ENABLED` defaults off. Generation requires `TAVILY_API_KEY`, group AI enabled and a writable group. It no longer requires `ASSISTANT_ENABLED`, `NEBIUS_API_KEY` or an assistant model setting. The legacy assistant remains separate from this change. Existing daily caps and the shared per-user rate limit still apply. Monthly Tavily credit accounting and fixture-mode configuration are separate follow-up work.
+`PLAN_SUGGESTIONS_ENABLED` defaults off. Live generation requires `TAVILY_API_KEY`, group AI enabled and a writable group; explicitly enabled development fixtures can satisfy search configuration without a key. It no longer requires `ASSISTANT_ENABLED`, `NEBIUS_API_KEY` or an assistant model setting. The legacy assistant remains separate from this change. Existing daily caps and the shared per-user rate limit still apply. Monthly Tavily credit reservations and dev-only fixture mode are implemented; see [Tavily usage](TAVILY-USAGE.md) and [offline search](OFFLINE-SEARCH.md). Accounting is scoped to a key/database, not all provider spending. Browser Gemini has no global API-enforced cost cap.
 
-Automated tests stub all outbound requests. The backend integration is testable without Shan's browser code: start a set, process its search job using fixtures, fetch model-input, and submit a synthetic answer. Never routinely run tests against the live Tavily key.
+Automated tests stub all outbound requests. The backend integration is testable without running a browser model: start a set, process its search job using fixtures, fetch model-input, and submit a synthetic answer. Never routinely run tests against the live Tavily key.
 
 ## Migration and deployment
 
-`0036_suggestion_model_handoff` is the next migration generated by the current journal (its numbering includes historical branches). It adds the stage column, backfills existing in-flight versions as `searching`, adds the stage/version CHECK and temporary source table, and adds departure cleanup. Do not create the document's duplicate `firebase_uid` column; Firebase auth work is separate.
+`0036_suggestion_model_handoff` is an existing registered migration (its numbering includes historical branches). It adds the stage column, backfills existing in-flight versions as `searching`, adds the stage/version CHECK and temporary source table, and adds departure cleanup. Firebase identity integration is separate from this migration.
 
-Apply migrations before deploying the new worker/API. Re-run `SELECT grant_app_role('wibez_app')` after migration, as described in the database runbook, if the API uses that role. The merged frontend uses the compatible claimed-generation endpoints below; validate live Firebase AI Logic and App Check before enabling planning suggestions for users. Model prompts are assembled from stored set fields and prepared sources; the existing truth gate remains authoritative.
-
-## Integrated browser protocol from main
-
-The review screen on main uses `POST /suggestion-sets/:id/generation` and `POST /suggestion-sets/:id/generation/output`. Both now share the same source table, generation stage, membership/version checks and publication transaction as model-input/model-output. Claim returns `{ version, claim, model, system, prompt }`, or null before search finishes or while another tab has an active claim. Claims last two minutes and permit at most three attempts per version. Only coordination metadata is stored on host_runs; prepared sources remain in suggestion_run_sources.
-
-The generation/output body remains `{ version, claim, raw?, failed? }`, with numeric/nullable output as expected by main's existing VENUE_SUGGESTIONS_SCHEMA. The string-based model-output endpoint retains its stricter separate wire schema. Expired/replaced/finished claims return 409 suggestion_outdated, prompting the screen to clear its cached response. No inference location is recorded for this compatibility body because the frontend does not report one. Both protocols are browser-only; PLAN_SUGGESTIONS_PROVIDER no longer selects a server Nebius path. FIREBASE_SUGGESTION_MODEL selects the claimed browser model label.
-
-The merged journal applies user-planning profiles (0033) before the handoff migration (0036). Both SQL migration files retain their published hashes; the latest snapshot includes both sets of schema changes.
-
+Apply migrations before deploying the new worker/API. Re-run `SELECT grant_app_role('wibez_app')` after migration, as described in the database runbook, if the API uses that role. The frontend uses the claimed-generation endpoints documented above; validate live Firebase AI Logic and App Check before enabling planning suggestions for users. Model prompts are assembled from stored set fields and prepared sources; the existing truth gate remains authoritative.
 
 ## Check providers independently
 
-Open `/dev/hybrid-check` in the main app during local development. **Test cloud Gemini (no device fallback)** calls Firebase with `only_in_cloud` and reports success only if Firebase reports `in_cloud` with a valid response. It makes one model call and never retries on the device. The result includes the model tested. **Test Tavily search** calls `/dev/provider-checks/tavily` through the signed-in API client, sends a fixed public query, and displays result titles, URLs, count and elapsed time. Provider keys stay on the server. The endpoint is unavailable in production and when development auth is off; each account may run it once per ten seconds. Passing these independent diagnostics does not prove the complete booking flow.
+Open `/dev/hybrid-check` in the main app during local development. **Test cloud Gemini (no device fallback)** calls Firebase with `only_in_cloud` and reports success only if the supplied adapter returns `in_cloud` with a valid response. The production adapter derives that label from the mode when the SDK omits its source, so a diagnostic badge alone is not independent provenance. It makes one model call and never retries on the device. The result includes the model tested. **Test Tavily search** calls `/dev/provider-checks/tavily` through the signed-in API client, sends a fixed public query, and displays result titles, URLs, count and elapsed time. Provider keys stay on the server. The endpoint is unavailable in production and when development auth is off; each account may run it once per ten seconds. Passing these independent diagnostics does not prove the complete booking flow.

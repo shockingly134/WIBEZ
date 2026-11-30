@@ -1,294 +1,143 @@
-# WIBEZ — Architecture
+# WIBEZ architecture
 
-**v2.1 — group-first, request-queue model. Expo + Next.js + WIBEZ auth + Firebase email links + Postgres.** The current four-person execution plan is [TEAM-HACKATHON-PLAN-CURRENT.md](TEAM-HACKATHON-PLAN-CURRENT.md), using Nemotron on Nebius Token Factory, sourced planning, and shared votes. [PLAN-HACKATHON-NEBIUS.md](PLAN-HACKATHON-NEBIUS.md) supplies provider/credit research; [PLAN-GROUPS-INVITES-CHAT.md](PLAN-GROUPS-INVITES-CHAT.md) supplies detailed group/auth/chat patterns. The broader booking architecture below is historical and a later target; its Firestore and 18+ references do not describe the current beta.
-
----
+Source cross-check: 30 November 2026. This describes the implementation in this checkout, not verified cloud configuration or a successful hosted deployment. Start with [Firebase setup](FIREBASE-SETUP.md), the [hybrid inference specification](hackathon/HYBRID-INFERENCE.md) and the [documentation index](README.md). October Nebius plans are historical.
 
 ## 1. The system in one picture
 
-```text
-Mobile (Expo)                         Web (Next.js)
-Groups · Feed · Discover · Profile     Join · Feed · Admin
-                \                    /
-                 Authenticated Hono API
-                 auth · groups · chat · queue
-                 quotes · payments · expenses · feed
-                              |
-                         PostgreSQL
-                 users · sessions · groups · messages
-                 requests · votes · financial records
+The main product is an Expo app with a web build. Its Firebase hybrid planning implementation is web-only; native builds use manual paths for these tasks. Next.js supplies the marketing site, invite landing pages, feed and admin console. Both clients use the Hono API for application data; only API-side processes access application Postgres.
+
+```mermaid
+flowchart LR
+  Hosting[Firebase Hosting: Expo web export] --> Browser[Expo web in browser]
+  Browser -->|private task inputs| Nano[Gemini Nano through Firebase AI Logic]
+  Browser -->|public task inputs, App Check| Gemini[Cloud Gemini through Firebase AI Logic]
+  Browser -->|session-authenticated requests| API[Hono API]
+  Next[Next.js marketing and admin] --> API
+  API --> DB[(Postgres)]
+  Worker[API worker / protected scheduled tick] --> DB
+  Worker -->|public search queries| Tavily[Tavily]
+  RC[Remote Config on default Firebase app] --> Browser
+  API -->|separate optional assistant| Nebius[Nebius]
 ```
 
-**Current implementation:** WIBEZ owns email/password sessions in Postgres, Firebase email links verify new registration and recovery, and authenticated chat messages are served from Postgres. The diagram below shows an older proposed Firestore architecture.
+Firebase Hosting configuration exports `apps/mobile/dist` with an SPA rewrite. Cloud Run plus a protected Scheduler tick is the documented hosted API arrangement; a continuous worker is another supported operating arrangement. Configuration files and deployment guides do not establish that any service is deployed. See [release deployment](RELEASE-DEPLOYMENT.md), [scheduled jobs](SCHEDULED-JOBS.md) and [Railway deployment](RAILWAY-DEPLOYMENT.md).
 
-The table combines implemented routes with historical proposed surfaces; it is not a completion inventory. Current gaps are listed in the implementation update. In particular AI cards, some settings routes, matchmaking and receipt generation are unfinished.
+### Firebase responsibilities and identity
 
-### Mobile (Expo, expo-router, 4 tabs)
+- **AI Logic:** the browser SDK handles selected planning tasks using Gemini Nano or cloud Gemini. [The native adapter](../apps/mobile/src/ai/firebase-ai.ts) disables hybrid inference; [the web adapter](../apps/mobile/src/ai/firebase-ai.web.ts) implements it.
+- **App Check:** the web adapter initializes reCAPTCHA Enterprise or v3 for the selected AI app. Actual service enforcement and domain registration must be configured and verified remotely.
+- **Remote Config:** the default Firebase app supplies task switches, some model settings and the character budget. A separate AI app does not move Remote Config to that project. Fetch/default behavior is documented in the hybrid specification.
+- **Authentication:** current screens use WIBEZ passwords and revocable Postgres sessions. Firebase email links verify registration and recovery. The API additionally accepts verified Firebase Bearer credentials; this is not a complete frontend Bearer lifecycle. See [authentication](AUTHENTICATION.md) and [API Firebase identity](FIREBASE-API-AUTH.md).
+- **Application storage:** groups, chat, plans, votes and ledger data live in Postgres, not Firestore. Names such as `dev_messages` and legacy `firestore_path` metadata do not change that boundary.
 
-| Tab | Routes |
-|---|---|
-| **Groups** *(home)* | `/groups` list · `/groups/[id]` chat + host + live request card · `/groups/[id]/members` · `/groups/[id]/settings` · `/groups/[id]/plan` request composer |
-| **Feed** | `/feed` · `/feed/[postId]` · `/feed/new` composer |
-| **Discover** | `/discover` — two doors: *Create a group* (invite link) and *Find new people* (quiz → `/discover/quiz` → `/discover/matching` → placed) |
-| **Profile** | `/profile` Wibez meter + history · `/profile/settings` · `/settings/notifications` · `/settings/privacy` · `/settings/blocked` · `/settings/account` |
+## 2. Hybrid planning and application surfaces
 
-### Web (Next.js App Router)
+### Planning generation sequence
 
-`/` landing · `/join/[token]` **invite landing — the growth path, make it fast and beautiful** · `/feed`, `/feed/[id]` server-rendered with OpenGraph · `/admin/*` the console (role-gated).
-
-### Admin console — the screen you'll live in
-
-| Route | Job |
-|---|---|
-| `/admin` | The queue. Priority-ranked, filterable by status, activity, date, group. Keyboard-navigable — you'll process these in batches |
-| `/admin/requests/[id]` | Group and members with Wibez meters, requested windows, headcount and who confirmed, budget ceiling, viability checklist, the full host-extracted summary. Actions: **Quote · Decline · Ask for info · Hold** |
-| `/admin/requests/[id]/quote` | Line-item builder → live receipt preview → send |
-| `/admin/bookings` | Ledger of everything booked, with vendor refs |
-| `/admin/receipts` | Issued receipts, resend |
-| `/admin/reports` | Safety triage. 24h SLA |
-
-Build the queue console as a **web app you can use on a laptop with a keyboard**, not a responsive afterthought. Throughput is the whole point.
-
-## 3. Data model
-
-Conceptual overview; `packages/db/src/schema.ts` and registered migrations define the actual schema. Proposed receipt/AI fields do not imply their generation workflows exist.
-
-```sql
--- ── IDENTITY ────────────────────────────────────────────────
-users            id, firebase_uid unique, phone, email, display_name,
-                 avatar_url, dob nullable, password_hash, password_changed_at, role ('member'|'admin'),
-                 created_at, deleted_at
-                 -- dob is historical, nullable private data; beta has no age gate.
-
-auth_codes       email, purpose ('registration'|'recovery'), code_hash,
-                 expires_at, consumed_at, attempts, request_ip
-sessions         user_id, token_hash, expires_at, revoked_at
-auth_ticket_uses  ticket_hash pk, consumed_at
-login_attempts   email, request_ip, created_at
-
-profiles         user_id pk, bio, neighbourhood, languages[],
-                 interests[], availability jsonb
-
-personality      user_id pk, quiz_version, traits jsonb, vector vector(16),
-                 completed_at
-                 -- feeds matchmaking only. Unused until v0.2.
-
-verifications    user_id, kind ('phone'|'selfie'|'id'), status, verified_at
-
--- ── GROUPS ──────────────────────────────────────────────────
-groups           id, name, avatar_url, kind ('invite'|'matched'),
-                 created_by, neighbourhood, created_at, archived_at
-
-group_members    group_id, user_id, role ('owner'|'admin'|'member'),
-                 joined_at, left_at, notifications_muted
-
-group_invites    id, group_id, token unique, created_by, expires_at,
-                 max_uses, use_count, revoked_at
-                 -- the primary growth mechanic. Short tokens, real expiry.
-
-threads          id, group_id unique, firestore_path
-                 -- firestore_path is legacy metadata; PostgreSQL holds live messages
-dev_messages     id, thread_id, author_id, body, kind, meta, client_nonce,
-                 created_at, edited_at, deleted_at, reply_to, mentions, pinned_at
-dev_message_reactions message_id, user_id, emoji
-dev_typing       thread_id, user_id, started_at
-thread_reads     thread_id, user_id, last_read_at
-
--- ── THE QUEUE ───────────────────────────────────────────────
-activity_requests
-                 id, group_id, created_by, source ('host'|'manual'),
-                 activity_type, title, description,
-                 preferred_windows jsonb,      -- [{start,end,preference}]
-                 headcount_requested, headcount_confirmed,
-                 budget_per_head_cents, venue_preference, notes,
-                 needs_booking bool,           -- false → never enters the queue
-                 priority_score numeric,        -- recomputed, see §4
-                 status ('draft'|'voting'|'queued'|'under_review'|'info_needed'
-                        |'quoted'|'accepted'|'booked'|'declined'|'expired'
-                        |'self_serve'|'cancelled'),
-                 admin_id, decline_reason, held_reason,
-                 created_at, queued_at, first_touched_at, resolved_at
-
-request_votes    request_id, user_id, vote ('in'|'out'|'maybe'),
-                 window_prefs jsonb, voted_at
-
--- ── QUOTES · BOOKINGS · RECEIPTS ────────────────────────────
-quotes           id, request_id, admin_id,
-                 line_items jsonb,             -- [{label, qty, unit_cents}]
-                 venue_total_cents, platform_fee_cents, total_cents,
-                 per_head_cents, chosen_window jsonb,
-                 expires_at, status ('sent'|'accepted'|'rejected'|'expired'),
-                 created_at
-
-bookings         id, request_id, quote_id, vendor, external_ref,
-                 confirmation_url, booked_by, booked_at,
-                 status ('pending'|'confirmed'|'cancelled')
-
-receipts         id, quote_id, booking_id, receipt_no unique,
-                 html, pdf_url, generated_copy jsonb,
-                 issued_at, recipients jsonb
-                 -- generated_copy = the AI-written prose only. Never the numbers.
-
-payments         id, user_id, request_id, kind ('deposit'|'booking_fee'|'activity'),
-                 rail ('card_hold'|'paynow'), amount_cents, stripe_ref,
-                 status, captured_at, refunded_at
-
--- ── FEED ────────────────────────────────────────────────────
-posts            id, author_id, group_id nullable,
-                 kind ('recap'|'open_event'), caption,
-                 activity_type, event_at, venue_id, capacity,
-                 visibility ('public'|'groups'), created_at, deleted_at
-
-post_media       post_id, url, width, height, ordinal
-post_likes       post_id, user_id, created_at
-post_comments    id, post_id, user_id, body, created_at, deleted_at
-event_interests  post_id, user_id, status ('interested'|'joined'), created_at
-                 -- host explicitly converts an open event; capacity includes the host
-
--- ── MATCHING (v0.2 — tables seeded in Sprint 0, unread until then) ──
-match_pool       user_id, activity_types[], neighbourhood, availability jsonb,
-                 status ('waiting'|'matched'|'paused'), joined_at
-match_runs       id, ran_at, pool_size, groups_formed
-match_results    run_id, user_id, group_id, score
-
--- ── TRUST ───────────────────────────────────────────────────
-attendance       user_id, request_id, outcome ('attended'|'no_show'|'excused'),
-                 method, recorded_at
-wibez_scores     user_id pk, score int, attended_count, no_show_count,
-                 conduct_flags int, updated_at
-reports          id, reporter_id, reported_user_id, group_id, reason, detail,
-                 status, created_at, resolved_at
-blocks           blocker_id, blocked_id, created_at
+```mermaid
+sequenceDiagram
+  participant Member as Creator's browser
+  participant API as Hono API
+  participant Worker as API worker
+  participant Search as Tavily
+  participant Model as Firebase AI Logic
+  participant DB as Postgres
+  Member->>API: Start/refine suggestion set with approved plan fields
+  API->>DB: Check access/flags/limits; store set and job
+  Worker->>DB: Claim job and recheck access
+  Worker->>Search: Retrieve public venue evidence
+  Worker->>DB: Store bounded sources; await browser model
+  Member->>API: Claim generation for set/version
+  API-->>Member: Claim, model, system prompt and evidence prompt
+  Member->>Model: Run public inference through task router
+  Model-->>Member: Untrusted model output
+  Member->>API: Submit output with claim/version
+  API->>DB: Lock, recheck and validate against stored sources
+  API-->>Member: Validated options or explicit failure
+  Member->>API: Review, share, react and explicitly choose a plan
 ```
 
-**Venues** stay a small table (`id, name, address, neighbourhood, lat, lng, external_ref, bookable bool`) — the `bookable` flag drives the "what we can book" list in PRODUCT §6.
+The worker performs retrieval, not the planning model call. The browser uses the claimed-generation endpoints; an alternate model-input/model-output protocol also exists. Claims, expiry, wire schemas and retries are specified in [plan suggestions](PLAN-SUGGESTIONS.md). A claim coordinates callers but cannot prove where an untrusted browser ran its model or prevent every duplicate provider call.
+
+Private drafting and personal-note checks run on-device or offer manual input. Chat and saved structured limits are already held by WIBEZ and fetched through its API. Device-only means those selected model inputs are not sent to cloud AI by the hybrid path; it does not mean the whole app is offline or that all private data is stored only on the device. The public-field allow-list checks declared field names, not arbitrary free text for personal information.
+
+Pure code in [the planning engine](../packages/core/src/planning) ranks options and applies the attribution gate. Source validation in [packages/ai](../packages/ai/src) constrains particular venue facts and booking terms; it does not guarantee all generated prose is true. See [planning engine](PLANNING-ENGINE.md) for ranking and disclosure behavior. The local hybrid ledger records attempts, routing and declared field metadata; it is not a complete network or billing audit.
+
+### Current navigation
+
+[Expo tab definitions](<../apps/mobile/app/(tabs)/_layout.tsx>) label the five tabs **Chats**, **Explore**, **W Assistant**, **Wallet** and **You**. Their internal route names remain `groups`, `feed`, `discover`, `wallet` and `profile`.
+
+- Group screens cover chat, members/invites, plan composition, suggestions, private limits and expenses.
+- The separate general W Assistant has its own API-side Nebius context/provider path. Firebase hybrid-task switches and ledger claims do not cover it.
+- Wallet includes expenses, settlements and receipt import/OCR. OCR is separate from Firebase hybrid generation; generated issued receipts remain unfinished.
+- Next.js serves `/`, `/join/[token]`, `/feed` and `/admin`. Admin actions require server-side role checks. Screen presence does not establish live payment, booking or provider acceptance.
+
+## 3. Data model and trust boundaries
+
+The authoritative schema is [packages/db/src/schema.ts](../packages/db/src/schema.ts), its imported schema modules and the registered [SQL migrations](../packages/db/migrations). The [ERD](architecture/ERD.md) is a supporting view; check migrations before relying on an individual field or constraint.
+
+The main domains are:
+
+- **Identity:** users, WIBEZ sessions and email verification/recovery tickets; Firebase uid links are optional on existing users.
+- **Groups/chat:** groups, active memberships, expiring/revocable invites, threads, messages, reactions and read state.
+- **Plans/queue:** activity requests, plan versions/votes, organisers, selected windows, quotes, bookings and request audit history.
+- **Suggestions:** sets, source-backed options, reactions, temporary run sources and host-run coordination/audit records.
+- **Money:** payments, expenses/shares, settlements and wallet imports/OCR/budgets.
+- **Operations:** durable jobs, notification deliveries, provider usage and optional assistant/calendar records.
+
+API middleware resolves the actor; routes/services enforce membership and role access. Postgres functions, constraints and triggers enforce key state and money invariants. RLS policies exist, but [the normal owner connection bypasses them](../apps/api/src/db.ts); the unused `asUser` helper is not an active authorization layer.
 
 ## 4. Priority scoring — the formula
 
-Recomputed on every request write and on a 15-minute cron (staleness moves without any event).
+Booking-queue priority is separate from venue-option ranking. [priority.ts](../packages/core/src/priority.ts) is a pure function with an explicit clock and inputs; API services persist scores and cron refreshes staleness.
 
-```
+```text
 priority = 0.30·urgency + 0.20·commitment + 0.20·reliability
-         + 0.15·value   + 0.10·staleness  + 0.05·simplicity
+         + 0.15·value + 0.10·staleness + 0.05·simplicity
 
 urgency     = 1 − clamp(days_until_earliest_window / 21)
 commitment  = headcount_confirmed / headcount_requested
-reliability = median(group members' wibez score) / 100      -- new group → 0.60
+reliability = median(active members' wibez scores) / 100; new group = 0.60
 value       = clamp(headcount × budget_per_head_cents / 50000)
 staleness   = clamp(hours_since_queued / 72)
-simplicity  = 1.0 if activity_type is on the bookable list, else 0.3
+simplicity  = 1.0 for a bookable activity type; otherwise 0.3
 ```
 
-**Historical target policies around the score — verify individual enforcement before relying on them. AI follow-up described here is proposed:**
+The implementation also returns overrides for self-serve, unresolved reports, quote expiry, requests inside the 24-hour window and insufficient commitment. It does not authorize a status write. Postgres owns legal transitions through `transition_request()`; [request-queue.ts](../apps/api/src/services/request-queue.ts) is the typed wrapper and error mapper. Rule changes belong in migrations, and transition tests require a real test database.
 
-| Condition | Behaviour |
-|---|---|
-| Earliest window < 24h away | Flag `too_late`. Auto-decline with an honest message unless you override |
-| Group has an unresolved report | `held` — never auto-surfaced for booking |
-| `needs_booking = false` | Never enters the queue. Host helps them self-organise |
-| Confirmed headcount < 50% of requested | Stays in `voting`; host chases before it queues |
-| Quote unanswered past `expires_at` | Auto-`expired`, seat released, host tells the group |
+## 5. Proposed group AI host — unfinished
 
-Put this in **one pure function** — `packages/core/src/priority.ts` — with unit tests over fixture requests. It's the highest-leverage 40 lines in the codebase, and you'll tune the weights weekly once real requests arrive.
+The implemented Firebase planning tasks and separate private assistant are not the original autonomous per-group host. [host.ts](../packages/ai/src/host.ts) remains a stub. The approved future trigger is `/plan` or an explicit button with recent-context disclosure, create/update choice and an editable draft before publication. Multiple-plan chat cards remain unfinished; existing plan records and suggestion cards do not establish that complete experience.
 
-## 5. Proposed AI host — not implemented
+Future host work must honor global/per-group controls, identify itself as AI, avoid invented facts, log actions before dispatch and never promise a booking before `bookings.status = 'confirmed'`. The older [Nebius plan](PLAN-HACKATHON-NEBIUS.md) is historical provider research, not the current Firebase inference design or authorization for passive triggers or agentic booking.
 
-The approved beta trigger is `/plan` or an explicit AI button. Disclose access to recent relevant chat, offer **Create new plan** or **Update existing plan** with a plan picker, then show an editable draft before publication. Multiple concurrent plans share a chat but keep independent votes, attendees and organisers. Only explicit yes votes count as attendance; the plan organiser finalises. These approved behaviors are still implementation work.
+## 6. Proposed generated receipts — unfinished
 
-Use an NVIDIA open-source model through Nebius for the hackathon. The following booking-orchestration state machine and tool list are historical extension proposals; they are not operating capabilities or approval to enable automatic triggers.
+Wallet OCR extracts an existing receipt into an editable review flow. It does not implement issuing new AI-generated receipts, immutable rendered documents or delivery.
 
-```
-   idle ──/plan or AI button──► gathering ──enough info──► voting
-                                        ▲                        │
-                                        └───needs more───────────┤
-                                                                 ▼
-   self_serve ◄──no booking needed── decide ──needs booking──► queued
-                                                                 │
-                          ┌──────────────────────────────────────┤
-                          ▼                    ▼                 ▼
-                       quoted              info_needed        declined
-                          │                    │                 │
-                    group accepts         host asks         host relays
-                          ▼                                  kindly + suggests
-                       booked ──► reminder ──► attendance ──► recap prompt
-```
+For future issuance, code/SQL computes all money in integer cents. A model may write prose around approved formatted amounts; every currency figure in that prose must occur in the computed set or issuance is rejected. Issued receipts are immutable; corrections create a superseding record. See [wallet tools](WALLET-TOOLS.md) for current import behavior.
 
-**Tools, and nothing more:**
-`get_group`, `get_members`, `extract_request`, `open_vote`, `tally_vote`, `submit_request`, `get_request_status`, `relay_quote`, `confirm_acceptance`, `post_message`, `suggest_self_serve`, `escalate_to_human`.
+## 7. Payments and expenses
 
-**Rules:**
+The member ledger tracks who paid and who owes; WIBEZ does not hold member-to-member money. Shares sum exactly to the total through pure calculations and a deferred database constraint. Expense corrections supersede, rather than mutate, the original. Settlement claims stay pending until the payee confirms; confirmed and cancelled settlements are terminal.
 
-1. **Never invents a fact.** Every price, venue, date and booking reference comes from a tool call. If a tool didn't return it, the host says it doesn't know.
-2. **Never promises a booking.** It submits a request. It says "I've put this in the queue" — never "you're booked" — until `bookings.status = 'confirmed'`.
-3. **Always identifiable as AI.** No roleplay, no simulated friendship, no pretending to be a member.
-4. **Every action written to `host_actions` before dispatch** — audit log and eval dataset in one.
-5. **Knows when to disappear.** If the group doesn't need booking, it settles time and place and stops talking. An over-eager host in a friend group is worse than no host.
-6. **Feature-flagged**, per-group and globally, toggleable without a deploy.
+Booking payments and provider integrations are a different flow. PayNow claims require confirmation; Stripe integration code and configuration do not prove a live charge or booking. For current contracts and restrictions use [wallet payments](WALLET-PAYMENTS.md), [wallet tools](WALLET-TOOLS.md) and [plan lifecycle](PLAN-LIFECYCLE.md). Do not infer legal/regulatory status from this architectural boundary.
 
-**Current approved trigger:** explicit `/plan` or AI button only. Passive intent detection and automatic reminder/recap triggers from earlier proposals are not enabled or approved for this beta.
+## 8. Development, workers and validation
 
-## 6. Proposed e-receipt generation — not implemented
+[Local development](LOCAL-DEVELOPMENT.md) documents `./dev setup`, `./dev`, the isolated test database and local-only accounts. Both build mode and environment flags protect development impersonation. Never use a seed or reset as an ordinary hosted verification step.
 
-Receipt records/listing may exist; AI prose, rendering, issuing and delivery below are future workflow design.
+Durable jobs use leases/retries; slow external handlers still need idempotency. A continuous worker processes jobs locally. The protected scheduled path awaits cron expiry/rescoring and a worker tick before responding, so work does not rely on CPU after an HTTP response. See [jobs](NOTIFICATIONS-AND-JOBS.md) and [scheduled execution](SCHEDULED-JOBS.md).
 
-```
-Admin enters line items  ──►  totals computed in SQL, never by the model
-                                       │
-                    ┌──────────────────┴──────────────────┐
-                    ▼                                     ▼
-        AI generates PROSE only:                  Template renders:
-        summary · what's included ·               line items · totals ·
-        meeting instructions ·                    receipt_no · dates ·
-        refund terms in plain English             group + member names
-                    └──────────────────┬──────────────────┘
-                                       ▼
-                    receipts.html → PDF → emailed + posted in the group thread
-```
-
-**The model never touches a number.** It receives the totals as already-formatted strings and writes around them. Validate before issuing: every currency figure in the generated prose must appear verbatim in the computed set, or the receipt is rejected and regenerated. Write that check as a test.
-
-## 7. Payments
-
-The implemented beta records SGD/PayNow payment claims and manual confirmation. Stripe card pre-authorization for deposits is a historical proposal, not an integrated payment flow. Provider pricing and live reconciliation are outside the local verification evidence.
-
-One member paying per request remains the **default**, because one payment is one line to find on a bank statement. The deferral this section used to record — *"per-member splitting is deferred until you've seen whether one-payer is genuinely a problem"* — is answered as of 2026-09-25, in two distinct ways that must not be conflated:
-
-| | Who holds the money | Reconciliation cost | Where |
-|---|---|---|---|
-| **One payer** (default) | WIBEZ | 1 statement line per request | `routes/payments.ts` |
-| **The ledger** | Nobody — members settle each other directly | none | `routes/expenses.ts` |
-| **Per-member collection** (opt-in) | WIBEZ | *n* statement lines per request | `POST /requests/:id/collect-per-member` |
-
-**The ledger is the important one.** WIBEZ takes no custody of member-to-member money, which keeps it clear of payment-services regulation and adds nothing to the admin's day. A group expense records who paid and who owes; members settle between themselves, optionally through a PayNow QR addressed to the payee's own account. Those QRs carry a `SPLIT-` reference so a peer transfer can never be mistaken for something WIBEZ received.
-
-**Per-member collection is the expensive one**, and the cost is exactly what this section warned about — six QRs are six reconciliations. It exists because a group with no obvious payer is worse off without it, not because the cost went away. Opt-in per request, never the default, and `GET /admin/payments/by-request` groups the rows so a missing one is visible.
-
-Two invariants hold the whole thing up:
-
-1. **Allocation** — the shares of an expense sum to the expense total, exactly. Enforced by a deferred constraint trigger (migration 0009, error `P0010`) as well as by `packages/core/src/split.ts`.
-2. **Ledger zero-sum** — within a group, every balance sums to zero. Not a constraint — that would need a whole-group sum on every write — but a consequence of invariant 1, one payer per expense, and a settlement being a single two-party row. Proved as a property, and watched by a drift check on the 15-minute cron.
-
-Expenses are **immutable** once written; a correction supersedes (error `P0011`), the same rule receipts follow. Settlements deliberately carry **no `expense_id`** — they settle balances, so correcting an expense can never orphan a payment and nobody can over-settle one bill. A claimed settlement remains pending and does not change balances until the recipient confirms receipt. Confirmed and cancelled states are terminal; conditional API writes and the database transition guard protect concurrent actions. This supersedes the earlier claim-immediately-changes-balance design.
-
-## 8. Multi-user development
-
-You asked to be able to spin up as many users as you like. Build it properly so it doesn't leak into production:
-
-- `pnpm db:seed --users=50` creates realistic Singapore users, groups, requests at every queue status, and feed posts
-- A **dev-only account switcher** in the Expo dev build — tap to become any seeded user. Gated on `__DEV__` *and* an env flag
-- Existing users sign in with email/password. New registration and password recovery verify email through Firebase links; WIBEZ sessions are stored in the database. See `AUTHENTICATION.md`.
-- Matchmaking stays unavailable until its safety and phone-verification requirements are met.
-- `pnpm db:reset` for a clean slate
-- The approved beta no longer collects date of birth or enforces an age gate. Historical values remain private and nullable.
+Source tests, provider diagnostics and a hosted journey prove different things. Record the revision, environment, date and whether responses were mocked for each result. [Judge testing](hackathon/JUDGE-TESTING.md) describes the reproducible journey; dated release audits retain historical evidence rather than certifying today's deployment.
 
 ## 9. Engineering rules
 
-1. **Schemas live once, in `packages/core`.** Zod, derived from Drizzle. API validates with them, both clients import the types.
-2. **Money is integer cents.** Always.
-3. **Timestamps `timestamptz`, stored UTC, rendered `Asia/Singapore`.**
-4. **Only `apps/api` touches Postgres.**
-5. **Postgres owns the request state machine.** The legal-transition table and the role checks live in the `transition_request()` plpgsql function; the `booking_request_status_guard` trigger raises on any status write that does not come through it. `apps/api/src/services/request-queue.ts` is a thin typed wrapper — it calls the function and maps `P0001`–`P0005` to API error codes, and holds no rules of its own. Accept the tradeoffs: every rule change is a migration, and transition tests require a live `DATABASE_URL` in CI. Test the full table of legal moves.
-6. **`priority.ts` is pure and tested.** No DB access inside it.
-7. **Receipts are immutable once issued.** A correction is a new receipt referencing the old one.
-8. **Soft-delete users and posts.**
-9. **Admin routes check `role = 'admin'` server-side** on every request. Never hide the console behind routing alone.
+- Shared API validation/contracts live in `packages/core`; only API-side processes access application Postgres.
+- Money uses integer cents; timestamps use UTC storage and Singapore display.
+- Postgres owns request status transitions and critical relational/money invariants.
+- Every admin operation checks the database role server-side; group data requires current membership.
+- Users/posts are soft-deleted where required to preserve shared attendance and ledger history.
+- Private hybrid tasks never gain a cloud fallback; unsupported paths offer manual input.
+- A request, accepted quote or payment is not a confirmed venue booking.
+- Tests are required for money, queue transitions, authorization and pure priority calculations.

@@ -1,11 +1,52 @@
-# Planning engine — phase 1
+# Planning engine and attribution gate
 
-Status: a pure TypeScript library in `packages/core/src/planning/` with unit
-and property tests. Nothing in the app uses it yet: no route, screen, table or
-model prompt calls it. Every numeric parameter below is an uncalibrated
-default, reasoned from the original brainstorm
-(`docs/WIBEZ hidden constraint decision matrix.md`) and not fitted to WIBEZ
-data. All of them live in the frozen, versioned `PLANNING_PARAMS` (version 1).
+Source cross-check: 30 November 2026. The pure TypeScript engine in
+`packages/core/src/planning/` is integrated into suggestion ranking. Its
+parameters remain designer-set and uncalibrated on real WIBEZ groups. Source
+integration is not a live-provider or hosted-journey verification.
+
+## Current application integration
+
+[The ranking route](../apps/api/src/routes/booking-reviews.ts) serves
+`GET /suggestion-sets/:id/ranking`. [The API adapter](../apps/api/src/services/suggestion-ranking.ts)
+checks set visibility, reads current members and their per-group private limits
+(or first-run profile when no group override exists), current options and
+reactions, and optional Google Routes travel minutes. Missing/failed travel is
+marked unchecked, not guessed. Only the public ranking leaves the service;
+member traces are not returned to the group or a model.
+
+[The pure suggestion adapter](../packages/core/src/planning/from-suggestions.ts)
+uses `PLANNING_PARAMS_V2`, maps up/down reactions to in/out votes, and aliases
+option ids by stored position so exact ties follow the original option order.
+It uses the first plan window for timing, available source text for dietary/tax
+checks and a source-listed price (minimum first, then maximum). This ranking
+adapter is distinct from the individual fit panel's conservative price-range
+check. Unknown prices carry `priceKnown: false`, not a claim of free admission;
+unknown hours are also explicit. Known non-meal activity types bypass the meal
+halal gate. These heuristics are not certification of dietary suitability or
+live venue availability.
+
+The app adapter currently sets debt and consecutive exclusions to zero: it
+does not persist fairness history. Its attribution call uses the default
+`ATTRIBUTION_PARAMS` v2 and a fresh `EMPTY_LEDGER` on every ranking. Defaults
+allow up to **3× increased odds per released protected fact**, under the
+assumptions detailed below; they do not impose a 2× bound, bound decreases in
+belief, or provide a cumulative guarantee across repeated calls. The generated
+ledger is not stored. Comfort-budget inputs, uncalibrated priors, side
+information and collusion further limit the mathematical guarantee.
+
+The public result contains a permitted order/top/mode/release view and always
+`top_attend_count: null`. If the gate releases nothing or fails, options retain
+their original order without a selected top. [The suggestion card](../apps/mobile/src/components/suggestion-card.tsx)
+consumes the ranking; its best-fit badge is conditional, not a guaranteed demo
+outcome. The exact library guarantee and historical experiments below must not
+be read as an unconditional privacy guarantee for all product data or behavior.
+
+The following solver discussion begins with the original version-1 formulas;
+version-2 additions and attribution experiments are retained with their stated
+parameters. Check [params.ts](../packages/core/src/planning/params.ts) and the
+adapter for current defaults rather than copying a historical experiment's
+thresholds into product copy.
 
 ## What it does
 
@@ -140,8 +181,8 @@ because protecting the debtor is what debt is for.
 ## Attribution gate
 
 Status: a pure TypeScript library in `packages/core/src/planning/attribution/`
-with unit and property tests. Like the solver, nothing in the app calls it: no
-route, screen, table or model prompt. Its parameters live in the frozen,
+with unit and property tests, called by the suggestion-ranking adapter described
+above. Its parameters live in the frozen,
 versioned `ATTRIBUTION_PARAMS` (version 2; version 1 is kept as
 `ATTRIBUTION_PARAMS_V1`). They are kept apart from `PLANNING_PARAMS` because
 they do not change what the solver decides, so the solver's `paramsVersion`
@@ -192,8 +233,9 @@ do better (22–29% at five or six members on the milder generator). An anchor o
 choice) removes "no option works" entirely but tends to become the plan
 itself. These numbers depend on the generators, which are assumptions.
 
-**Nothing is wired to the app.** No route, screen, table or model prompt
-calls the solver or the gate. The release ledger is not stored anywhere.
+**Current integration limit.** Suggestion ranking calls the solver and gate,
+but passes `EMPTY_LEDGER` each time and does not persist the returned release
+ledger. Do not describe repeated product rankings as cumulatively bounded.
 
 The gate replaces the brainstorm's "release iff max_i R_i ≤ 0.5". That rule
 thresholded absolute belief, so a member whose constraint was already openly
@@ -973,20 +1015,22 @@ option, and `decideFromOptionTraces` makes the decision. `decideFromCells`
 runs both on given cells, and `cellInputFor` is the per-cell lookup. The 66
 existing solver tests pass unchanged.
 
-## Deliberately deferred, in order
+## Remaining integration and research work
 
-1. Storage for constraints, plus the private form members fill in. Debt and
-   streaks are inputs until then, and zero.
-2. Wiring the attribution gate into the release path, persisting its ledger
-   per group, and calibrating its priors and thresholds against real groups
-   (see "Attribution gate"; the library exists, nothing calls it). Open gate
-   work: a cumulative bound across rounds (sketched under "Cumulative leakage
-   budget"), covering budget comfort (assumption A0), and selection rules
-   that release more than the greedy withdrawal does.
-3. The fairness ledger (debt update after each round), meeting-point choice
-   and the simulator used to tune parameters.
-4. Split plans (a core part for everyone plus an extension for some). The
-   middle band currently falls straight through to the debt rule.
+- Structured constraints and the private forms now exist, and suggestion ranking
+  invokes the solver and attribution gate. Those are no longer deferred work.
+- Persisting a per-group attribution release history and calibrating priors and
+  thresholds remain unfinished. Persistence alone would not establish the
+  cumulative bound that the theory section explicitly leaves open.
+- The app adapter supplies zero debt and exclusion streaks. A persisted fairness
+  ledger, meeting-point integration and product calibration remain separate
+  work. The repository's pure simulator is an experiment tool, not evidence of
+  observed real-group outcomes.
+- Covering comfort-budget channels, stronger cumulative inference protection,
+  and more useful safe selection rules remain research/product decisions.
+- Split plans (a core part for everyone plus an extension for some) remain
+  outside the integrated flow.
 
-Headcount forecasting and anything involving an LLM are out of scope for this
-engine.
+Headcount forecasting and LLM inference are outside this pure engine. Firebase
+models prepare or review inputs; deterministic code performs ranking. See
+[the hybrid specification](hackathon/HYBRID-INFERENCE.md) for that boundary.

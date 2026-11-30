@@ -1,6 +1,6 @@
 # WIBEZ — 5-Week Sprint to Closed Beta
 
-> Historical schedule; use [the current team plan](TEAM-HACKATHON-PLAN-CURRENT.md) for active work and decisions.
+> Historical August/September schedule. For current implementation use the [documentation index](README.md), [architecture](ARCHITECTURE.md) and [Firebase hybrid specification](hackathon/HYBRID-INFERENCE.md). The October team plans are historical too; auth, age, provider and completion claims below are dated proposals.
 
 **Start: Tue 25 Aug 2026 · Closed beta: Sun 27 Sep 2026 · Budget: full-time, 8+ hrs/day**
 

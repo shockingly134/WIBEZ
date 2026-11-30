@@ -1,5 +1,7 @@
 # WIBEZ implemented-feature and bug audit
 
+> Historical scaffold audit, 5 October 2026. Its missing-feature and provider statements describe that revision only. For current Firebase hybrid implementation use the [documentation index](README.md) and [hybrid specification](hackathon/HYBRID-INFERENCE.md).
+
 > **Scope correction:** the user clarified that this checkout is not the main application they want tested. This report is retained as a scaffold audit only. Do not apply its feature-status conclusions to the intended main app. That app's URL/folder remains to be identified.
 
 Audited 5 October 2026 against local scaffold commit `d4cc03f`, with the current documentation changes. No application fixes were applied. Findings concern this local checkout; a different deployed/build version needs its own verification.
@@ -94,7 +96,7 @@ From `packages/db`, `node node_modules/drizzle-kit/bin.cjs migrate` fails withou
 
 After applying the checked-in migration to the disposable DB, a non-owner role with SELECT permission, current member ID set, and a normal `SELECT count(*) FROM group_members` fails with `infinite recursion detected in policy for relation "group_members"`.
 
-[The policy](../packages/db/migrations/0001_initial.sql) queries `group_members` from that table's own SELECT policy. Existing tests run as the owner and miss this condition.
+[The policy](../packages/db/migrations/0000_initial.sql) queries `group_members` from that table's own SELECT policy. Existing tests run as the owner and miss this condition.
 
 **Update:** redesign the policy/helper and grants against the actual intended application role. Prove legitimate member reads and forbidden reads. Owner-level success is not a security gate.
 
