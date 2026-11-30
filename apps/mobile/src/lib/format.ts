@@ -30,7 +30,8 @@ export const REQUEST_STATUS_COPY: Record<string, string> = {
   under_review: "Confirmed · admin review",
   info_needed:  "We need a bit more",
   quoted:       "Quote",
-  accepted:     "Finalised · payment",
+  // Screens that know whether money has arrived say so (statusCopy in plan-card.ts).
+  accepted:     "Quote accepted · not booked yet",
   booked:       "Booked",
   declined:     "Couldn't book this one",
   expired:      "Expired",

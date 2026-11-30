@@ -65,6 +65,8 @@ describe("timeline: every status the API has", () => {
     expect(current("info_needed")!.note).toBe("More information needed");
     expect(current("held")!.note).toBe("On hold");
     expect(current("accepted")!.note).toBe("Payment happens here · not booked yet");
+    const paid = planTimeline({ status: "accepted", needs_booking: true, paid: true });
+    expect(paid.kind === "steps" && paid.steps[paid.current]!.note).toBe("Payment received · not booked yet");
     expect(current("under_review")!.note).toBeNull();
   });
 
@@ -337,5 +339,31 @@ describe("revealing a plan's card from a link", () => {
 
   it("keeps waiting for a plan that was only just made", () => {
     expect(revealStep({ ...ready, planKnown: false, awaitingNewPlan: true })).toBe("wait");
+  });
+});
+
+describe("an accepted quote says where payment stands", () => {
+  const accepted = { status: "accepted" as const, needs_booking: true };
+  const now = Date.parse("2026-12-01T00:00:00Z");
+
+  it("unpaid: anyone in the group can pay, and WIBEZ confirms before booking", () => {
+    expect(nextStep({ ...accepted, paid: false, pay_by: "2026-12-02T00:00:00Z" }, viewer, now))
+      .toBe("Quote accepted. Anyone in the group can pay with PayNow below; WIBEZ confirms it before booking. Not booked yet.");
+  });
+
+  it("claimed: does not invite a second transfer while WIBEZ checks", () => {
+    const payment_summary = { due_cents: 8800, captured_cents: 0, claimed_cents: 8800 };
+    expect(nextStep({ ...accepted, paid: false, payment_summary, pay_by: "2026-11-30T00:00:00Z" }, viewer, now))
+      .toBe("A transfer is recorded as sent. WIBEZ checks the account before booking. Not booked yet.");
+  });
+
+  it("paid: WIBEZ books next, and it is still not booked", () => {
+    expect(nextStep({ ...accepted, paid: true, pay_by: "2026-11-30T00:00:00Z" }, viewer, now))
+      .toBe("Payment received. WIBEZ books next. Not booked yet.");
+  });
+
+  it("past the deadline: stops asking for money", () => {
+    const sentence = nextStep({ ...accepted, paid: false, pay_by: "2026-11-30T00:00:00Z" }, viewer, now);
+    expect(sentence).toBe("The payment deadline has passed, so don't send money for this quote. Not booked yet.");
   });
 });

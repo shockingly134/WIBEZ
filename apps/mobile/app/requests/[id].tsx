@@ -22,6 +22,7 @@ import { QuoteWorkflowPanel } from "@/components/quote-workflow-panel";
 import { PlanConversationPanel } from "@/components/plan-conversation";
 import { PlanTimeline } from "@/components/plan-timeline";
 import { PlanActionBar } from "@/components/plan-action-bar";
+import { PlanPayment } from "@/components/paynow-panel";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 import { activityLabel } from "@/lib/plan-activities";
 
@@ -89,6 +90,15 @@ export default function RequestScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entryUpdated, dataUpdated]);
 
+  // A claim or a confirmed payment leaves the plan row untouched, so watch the money too.
+  const moneyKey = (s?: { captured_cents: number; claimed_cents: number }) => s ? `${s.captured_cents}:${s.claimed_cents}` : "";
+  const entryMoney = moneyKey(entry?.server.payment_summary);
+  const dataMoney = moneyKey(data?.payment_summary);
+  useEffect(() => {
+    if (entryMoney && dataMoney && entryMoney !== dataMoney) void reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entryMoney]);
+
   const refreshAll = useCallback(async () => {
     setTalkKey((n) => n + 1);
     await Promise.all([reload(), refreshCards(), pending.reload()]);
@@ -114,7 +124,7 @@ export default function RequestScreen() {
   const canAccept = actions.primary === "accept_quote";
 
   const timeline = planTimeline(r);
-  const sentence = nextStep(r, {
+  const sentence = nextStep({ ...r, pay_by: quote?.status === "accepted" ? quote.expires_at : null }, {
     isOrganiser, canAccept, organiserName: entry?.server.organiser_name
       ?? (members.data ?? []).find((m) => m.user_id === (r.organiser_id ?? r.created_by))?.display_name ?? null,
   });
@@ -279,12 +289,9 @@ export default function RequestScreen() {
             </View>
 
             {!!quote.terms?.length && <View style={{ gap: space.sm }}><SectionLabel>Booking terms</SectionLabel>{quote.terms.map((term, i) => <Text key={i} style={styles.quiet} onPress={() => void Linking.openURL(term.source_url)} accessibilityRole="link">{term.kind.replace(/_/g, " ")}: {term.quote}</Text>)}</View>}
-            {r.status === "accepted" && (
-              <Button
-                label="Pay by PayNow"
-                onPress={() => router.push({ pathname: "/requests/pay", params: { id: id! } })}
-                icon={<Ionicons name="qr-code-outline" size={17} color={t.onBrand} />}
-              />
+            {r.status === "accepted" && !archived && (
+              <PlanPayment planId={r.id} planStatus={r.status} quote={quote} paid={!!r.paid}
+                refreshKey={`${talkKey}:${entryMoney}`} onChanged={refreshAll} />
             )}
             {r.status === "quoted" && (
               <Text style={styles.expiry}>

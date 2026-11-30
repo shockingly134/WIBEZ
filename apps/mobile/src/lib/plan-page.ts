@@ -1,4 +1,4 @@
-import { CANCELLABLE_STATUSES, REBOOKABLE_STATUSES, canCancel, isStewardRole, planStage, type PlanFacts, type PlanCardVote, type RequestStatus } from "@wibez/core";
+import { CANCELLABLE_STATUSES, REBOOKABLE_STATUSES, canCancel, isStewardRole, planStage, type PaymentSummary, type PlanFacts, type PlanCardVote, type RequestStatus } from "@wibez/core";
 
 /**
  * Pure logic behind the plan page: where a plan is in its life, what happens
@@ -86,6 +86,9 @@ export type TimelinePlan = PlanFacts & {
   status: RequestStatus;
   needs_booking: boolean;
   decline_reason?: string | null;
+  /** When the accepted quote stops being payable. */
+  pay_by?: string | null;
+  payment_summary?: PaymentSummary;
 };
 
 /** The reason a plan ended, in plain words. */
@@ -134,7 +137,7 @@ export type NextStepViewer = {
 };
 
 /** One sentence: what happens next, and who acts. */
-export function nextStep(plan: TimelinePlan, viewer: NextStepViewer): string {
+export function nextStep(plan: TimelinePlan, viewer: NextStepViewer, now = Date.now()): string {
   const organiser = viewer.organiserName?.trim() || "The organiser";
   switch (plan.status) {
     case "draft":
@@ -151,7 +154,10 @@ export function nextStep(plan: TimelinePlan, viewer: NextStepViewer): string {
       return viewer.canAccept ? "Your admin-approved quote is ready. Accept to finalise and pay, reject it, or request a change at the same venue for the same activity. Nothing is booked yet."
         : `An admin-approved quote is ready for ${organiser} to accept or reject. Nothing is booked yet.`;
     case "accepted":
-      return "Finalised. Complete payment here; the admin verifies payment before booking. Not booked yet.";
+      if (plan.paid) return "Payment received. WIBEZ books next. Not booked yet.";
+      if (plan.payment_summary?.claimed_cents) return "A transfer is recorded as sent. WIBEZ checks the account before booking. Not booked yet.";
+      if (plan.pay_by && Date.parse(plan.pay_by) <= now) return "The payment deadline has passed, so don't send money for this quote. Not booked yet.";
+      return "Quote accepted. Anyone in the group can pay with PayNow below; WIBEZ confirms it before booking. Not booked yet.";
     case "booked":
       return planStage(plan) === "completed" ? "This plan is completed." : "WIBEZ has confirmed this booking.";
     case "self_serve":

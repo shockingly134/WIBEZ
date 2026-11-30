@@ -1,5 +1,6 @@
 import { adminApi, formatCentsSGD, sgTime } from "@/lib/api";
-import { changeAdviceHeadline, type ChangeAdvice, type ChangeSuggestion, type PlanConversationState, type PlanMessage } from "@wibez/core";
+import { PAYMENT_NOTICE, PaymentClaim } from "@/components/payment-claim";
+import { changeAdviceHeadline, type AdminPayment, type ChangeAdvice, type ChangeSuggestion, type PaymentSummary, type PlanConversationState, type PlanMessage } from "@wibez/core";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,9 @@ type Detail = {
   change_suggestions: ChangeSuggestion[];
   change_advice: ChangeAdvice[];
   requotes: { used: number; limit: number; remaining: number };
+  paid: boolean;
+  payment_summary: PaymentSummary;
+  payments: (AdminPayment & { confirmed_by_name: string | null })[];
 };
 
 const SUGGESTION_LABEL: Record<ChangeSuggestion["status"], string> = {
@@ -84,9 +88,9 @@ function Advice({ advice }: { advice: ChangeAdvice }) {
 
 export default async function RequestDetailPage({
   params, searchParams,
-}: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string }> }) {
+}: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; notice?: string }> }) {
   const { id } = await params;
-  const { error } = await searchParams;
+  const { error, notice } = await searchParams;
 
   let d: Detail;
   try {
@@ -106,6 +110,8 @@ export default async function RequestDetailPage({
   const commitment = r.headcount_requested > 0 ? confirmed / r.headcount_requested : 0;
   const bookableVenues = d.venues.filter((v) => v.bookable);
   const latest = d.quotes[0];
+  const closed = ["cancelled", "declined", "expired"].includes(r.status);
+  const money = d.payment_summary;
 
   /* The viability checklist — the same facts priority.ts scores, spelled out so
      a decision takes seconds rather than a re-read of the whole page. */
@@ -160,6 +166,10 @@ export default async function RequestDetailPage({
 
       {error && (
         <p role="alert" className="mb-6 rounded-lg border border-red-900/50 bg-red-950/30 p-4 text-sm text-red-300">{error}</p>
+      )}
+
+      {notice && PAYMENT_NOTICE[notice] && (
+        <p role="status" className="mb-6 rounded-lg border border-neutral-800 p-4 text-sm">{PAYMENT_NOTICE[notice]}</p>
       )}
 
       <div className="grid grid-cols-3 gap-6">
@@ -289,6 +299,47 @@ export default async function RequestDetailPage({
               <Row label="Per head">{formatCentsSGD(latest.per_head_cents)}</Row>
               <Row label="Expires">{sgTime(latest.expires_at)}</Row>
               <Row label="Status">{latest.status}</Row>
+            </section>
+          )}
+
+          {(money.due_cents > 0 || d.payments.length > 0) && (
+            <section className="rounded-lg border border-neutral-800 p-4 space-y-3">
+              <h2 className="font-semibold">Payments</h2>
+              <div>
+                <Row label="Due">{formatCentsSGD(money.due_cents)}</Row>
+                <Row label="Received">{formatCentsSGD(money.captured_cents)}</Row>
+                <Row label="Claimed, not confirmed">{formatCentsSGD(money.claimed_cents)}</Row>
+              </div>
+              {closed && money.captured_cents > 0 && (
+                <p className="text-sm text-amber-300">
+                  This plan is closed and {formatCentsSGD(money.captured_cents)} was received. Refund it by hand.
+                </p>
+              )}
+              {d.payments.map((p) => ["pending", "authorized"].includes(p.status) ? (
+                <PaymentClaim key={p.id} payment={p} requestId={id} from="request" />
+              ) : (
+                <p key={p.id} className="border-t border-neutral-800/60 pt-3 text-sm text-neutral-400">
+                  <span className="font-mono">{p.reference ?? p.rail}</span> · {p.payer_name} · {formatCentsSGD(p.amount_cents)} · {p.status === "captured" ? "received" : p.status === "failed" ? "not received" : p.status}
+                  {p.confirmed_by_name && ` · checked by ${p.confirmed_by_name}`}
+                </p>
+              ))}
+            </section>
+          )}
+
+          {r.status === "accepted" && (
+            <section className="rounded-lg border border-neutral-800 p-4 space-y-3">
+              <h2 className="font-semibold">Book</h2>
+              {!d.paid ? (
+                <p className="text-sm text-neutral-400">Booking opens once the full amount is marked received.</p>
+              ) : (
+                <form action={`/admin/requests/${id}/book`} method="post" className="space-y-2">
+                  <p className="text-sm text-neutral-400">Book with the venue first, then record it here. The group sees the plan as booked.</p>
+                  <input name="vendor" required maxLength={200} aria-label="Vendor" placeholder="Vendor" className={FIELD} />
+                  <input name="external_ref" maxLength={200} aria-label="Booking reference" placeholder="Booking reference (optional)" className={FIELD} />
+                  <input name="confirmation_url" type="url" aria-label="Confirmation link" placeholder="Confirmation link (optional)" className={FIELD} />
+                  <button type="submit" className={BUTTON}>Record booking</button>
+                </form>
+              )}
             </section>
           )}
         </div>

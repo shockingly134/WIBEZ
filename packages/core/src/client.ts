@@ -15,7 +15,7 @@ import { PlanClashQuerySchema, type PlanClashQuery, type PlanClashResult } from 
 import type { SplitInput } from "./split";
 import type { Group } from "./schemas/group";
 import type { GroupMember } from "./schemas/group-member";
-import type { ActivityRequest, CreateActivityRequest, GroupPlanCards, PlansNeedingVote, Vote } from "./schemas/activity-request";
+import type { ActivityRequest, CreateActivityRequest, GroupPlanCards, PaymentSummary, PlansNeedingVote, Vote } from "./schemas/activity-request";
 import type { PrivateUser, RegisterUser, UserRole } from "./schemas/user";
 import type { ChatMessage } from "./chat";
 import type { MemberPlanningConstraints, PlanningConstraintsInput } from "./schemas/planning-constraints";
@@ -25,6 +25,18 @@ import { createAssistantClient } from "./assistant";
 import { createNotificationsClient } from "./notifications";
 import { createWalletPlusClient } from "./wallet-plus";
 import { createPlanSuggestionsClient } from "./plan-suggestions";
+
+/** One payment row as the console reconciles it. */
+export type AdminPayment = {
+  id: string; kind: string; rail: string; status: string; amount_cents: number;
+  reference: string | null; payer_name: string; payer_note: string | null; created_at: string;
+};
+
+export type AdminPlanPayments = {
+  request_id: string; title: string; group_name: string; request_status: string;
+  quote_total_cents: number | null; captured_cents: number; collected_cents: number;
+  payments: AdminPayment[];
+};
 
 export type ApiEnvelope<T> =
   | { data: T; error?: never }
@@ -320,7 +332,7 @@ export function createClient(opts: ClientOptions) {
     createRequest: (groupId: string, body: CreateActivityRequest) =>
       request<ActivityRequest>("POST", `/groups/${groupId}/requests`, body),
     getRequest: (id: string) =>
-      request<ActivityRequest & { votes: unknown[]; quote: unknown; booking: unknown }>(
+      request<ActivityRequest & { votes: unknown[]; quote: unknown; booking: unknown; paid?: boolean; payment_summary?: PaymentSummary }>(
         "GET", `/requests/${id}`),
     /** `planVersion` is the version on screen; a stale one is a 409, not a vote. */
     vote: (id: string, vote: Vote, windowPrefs: number[] = [], planVersion?: number) =>
@@ -673,7 +685,7 @@ export function createClient(opts: ClientOptions) {
           needsNewPrice === undefined ? {} : { needs_new_price: needsNewPrice }),
       refuseSuggestion: (suggestionId: string, reason: string) =>
         request<ChangeSuggestion>("POST", `/admin/change-suggestions/${suggestionId}/refuse`, { reason }),
-      book: (id: string, body: { vendor: string; external_ref?: string; venue_id?: string }) =>
+      book: (id: string, body: { vendor: string; external_ref?: string; confirmation_url?: string; venue_id?: string }) =>
         request<Record<string, unknown>>("POST", `/admin/requests/${id}/book`, body),
       reports: () => request<Record<string, unknown>[]>("GET", "/admin/reports"),
       resolveReport: (id: string, status: "investigating" | "resolved" | "dismissed") =>
@@ -712,8 +724,11 @@ export function createClient(opts: ClientOptions) {
         request<Record<string, unknown>[]>("GET", `/admin/payments?status=${status}`),
       confirmPayment: (id: string, body: {
         received?: boolean; amount_cents?: number; note?: string;
-      } = {}) => request<Record<string, unknown>>(
+      } = {}) => request<Record<string, unknown> & { refund_required: boolean }>(
         "POST", `/admin/payments/${id}/confirm`, body),
+      /** Payments in one status, grouped by plan, with the amount due and already received. */
+      paymentsByRequest: (status = "authorized") =>
+        request<AdminPlanPayments[]>("GET", `/admin/payments/by-request?status=${status}`),
       recomputePriority: () =>
         request<{ recomputed: number }>("POST", "/admin/priority/recompute"),
     },

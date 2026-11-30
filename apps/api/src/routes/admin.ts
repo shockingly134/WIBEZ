@@ -12,6 +12,7 @@ import { recomputeWibez } from "../services/wibez";
 import { cronTick } from "../services/cron";
 import { planAdvice } from "../services/change-check";
 import { plansForViewer } from "../services/plan-privacy";
+import { paymentSummaries } from "../services/plan-payments";
 import {
   approveSuggestion, closeConversation, openConversation, readConversation, refuseSuggestion,
   sendAdminMessage, withdrawOpenSuggestions,
@@ -377,8 +378,18 @@ adminRoutes.get("/requests/:id", async (c) => {
     SELECT id, name, address, neighbourhood, bookable FROM venues
     WHERE activity_type = ${req.activity_type} ORDER BY bookable DESC, name`;
 
+  const payments = await sql`
+    SELECT p.id, p.kind, p.rail, p.status, p.amount_cents, p.reference, p.collection_mode,
+           p.payer_note, p.created_at, p.captured_at, p.confirmed_at,
+           u.display_name AS payer_name, cu.display_name AS confirmed_by_name
+    FROM payments p JOIN users u ON u.id = p.user_id
+    LEFT JOIN users cu ON cu.id = p.confirmed_by
+    WHERE p.request_id = ${id}::uuid ORDER BY p.created_at`;
+
   return ok(c, {
     request: req,
+    payments,
+    ...(await paymentSummaries(sql, [id])).get(id),
     quote_workflow: await quoteWorkflow(c.get("actor"), id),
     quote_draft: (await sql`SELECT * FROM quote_requests WHERE request_id=${id}::uuid ORDER BY revision_number DESC LIMIT 1`)[0] ?? null,
     members,

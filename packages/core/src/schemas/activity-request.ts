@@ -135,7 +135,18 @@ export const PlanCardVoteSchema = z.object({
   current_member: z.boolean(),
 });
 
+/** What a plan owes and what has landed, in integer cents. A claim is not money received. */
+export const PaymentSummarySchema = z.object({
+  due_cents:     z.number().int().nonnegative(),
+  captured_cents: z.number().int().nonnegative(),
+  claimed_cents: z.number().int().nonnegative(),
+});
+export type PaymentSummary = z.infer<typeof PaymentSummarySchema>;
+
 export const PlanCardSchema = ActivityRequestSchema.extend({
+  /** True once captured payments cover the accepted quote. */
+  paid: z.boolean().optional(),
+  payment_summary: PaymentSummarySchema.optional(),
   /** The organiser's display name, so a card can say who is running it. */
   organiser_name: z.string().nullable(),
   votes: z.array(PlanCardVoteSchema),

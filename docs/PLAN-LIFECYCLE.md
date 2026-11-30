@@ -55,7 +55,7 @@ Plans with no booking: Plan → Review → Confirmed → Completed.
 
 - Advice (PR 2c, migration 0044, table `plan_change_advice`): `GET /change-suggestions/:sid/model-input`, `POST .../check-output`, `.../check-failed`, `.../device-check`, all for the organiser who sent the request. `GET /admin/requests/:id` returns `change_advice`. Postgres holds no state that rejects, and refuses a verified concern without a citation.
 
-Apply migrations `0040_graceful_random.sql`, `0041_cute_colonel_america.sql`, `0042_plan_carry_votes.sql`, `0043_plan_conversation.sql` and `0044_change_advice.sql` before deploying the API and clients. Older clients that omit confirmation fields receive a validation error, and older clients that send a quote revision are told to suggest a change.
+Apply migrations `0040_graceful_random.sql`, `0041_cute_colonel_america.sql`, `0042_plan_carry_votes.sql`, `0043_plan_conversation.sql` and `0044_change_advice.sql` before deploying the API and clients. Payment before booking adds no migration. Older clients that omit confirmation fields receive a validation error, and older clients that send a quote revision are told to suggest a change.
 
 ## Money
 
@@ -64,6 +64,19 @@ Apply migrations `0040_graceful_random.sql`, `0041_cute_colonel_america.sql`, `0
 - Cancelling after Booked: the venue's cancellation fee (entered by the admin, integer cents) plus 10% of that fee. WIBEZ keeps the 10%; the rest of the payment is refunded.
 - If the venue cannot book, the admin offers alternatives; if the group declines, the plan is cancelled with a full refund, approved by the admin.
 - A no-show deposit is a refundable line inside the PayNow amount, charged or refunded by the admin after the plan's time.
+
+Cancellation fees, refunds and the deposit are not built yet (PR 4).
+
+### Payment before booking (PR 3)
+
+PayNow transfers are manual: WIBEZ does not move money and is not told when it moves.
+
+- `GET /requests/:id`, plan cards and `GET /admin/requests/:id` carry `paid` and `payment_summary` (`due_cents`, `captured_cents`, `claimed_cents`). `paid` means captured payments cover the accepted quote. A claim never counts. The plan stays at **Finalised** either way, with "waiting for payment" or "payment received" beside it.
+- **Deadline.** Payment is refused after the accepted quote's `expires_at`, and the QR card shows that time. A member who already sent money can still tap "I've paid" so the admin checks. There is no way yet to extend the deadline of an accepted quote.
+- **Short or missing transfers.** The admin records the amount that arrived, or "Not received". For the one-payer QR, the finished row stays as the record and the next QR asks only for what is still owed. A per-member share that was short or not received has no retry yet.
+- **Console.** Payments lists claims by plan; the plan page shows what is due, received and claimed, and offers Book once paid in full. Postgres refuses booking before that (P0042).
+- **Closed plans.** Money that landed is still recorded; the response says `refund_required` and the console says to refund it by hand. No refund is recorded or sent by WIBEZ yet.
+- On capture, the payer and the organiser are told privately.
 
 ## Venue details and admin questions
 

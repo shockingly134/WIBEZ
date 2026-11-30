@@ -72,7 +72,10 @@ export function rememberTimes(planId: string, open: boolean) {
 export const forgetOpenedTimes = () => openedTimes.clear();
 
 /** The status pill. Reuses the app's member-facing copy; unknown statuses show as-is. */
-export const statusCopy = (status: string) => REQUEST_STATUS_COPY[status] ?? status;
+export const statusCopy = (status: string, paid?: boolean) =>
+  status === "accepted" && paid !== undefined
+    ? paid ? "Paid · booking next" : "Quote accepted · waiting for payment"
+    : REQUEST_STATUS_COPY[status] ?? status;
 
 export type StatusTone = "neutral" | "good" | "warn" | "bad";
 
@@ -138,8 +141,8 @@ export function closedSummary(
 }
 
 /** One readable sentence for a compact card: title, status, then the summary. */
-export function closedCardLabel(title: string, status: string, summary: string): string {
-  return `${title}. ${statusCopy(status)}. ${summary.split(" · ").join(", ")}.`;
+export function closedCardLabel(title: string, status: string, summary: string, paid?: boolean): string {
+  return `${title}. ${statusCopy(status, paid)}. ${summary.split(" · ").join(", ")}.`;
 }
 
 /* ── one member's choice ────────────────────────────────────────────────── */

@@ -25,6 +25,7 @@ import type { DatabaseSql } from "@wibez/db";
 import { plansForViewer } from "../services/plan-privacy";
 import { requireQuoteTime } from "../services/quote-workflow";
 import { addToBookingNote, withdrawOpenSuggestions } from "../services/plan-conversation";
+import { paymentSummaries } from "../services/plan-payments";
 
 const ok: typeof rawOk = (c, data, status) => rawOk(c, plansForViewer(data, c.get("actor")), status);
 
@@ -267,9 +268,10 @@ requestRoutes.get("/groups/:groupId/plan-cards", async (c) => {
     list.push(vote);
     byPlan.set(request_id as string, list);
   }
+  const payments = await paymentSummaries(sql, ids);
   return ok(c, {
     member_count: members!.n as number,
-    plans: plans.map((p) => ({ ...p, votes: byPlan.get(p.id as string) ?? [] })),
+    plans: plans.map((p) => ({ ...p, ...payments.get(p.id as string), votes: byPlan.get(p.id as string) ?? [] })),
   });
 });
 
@@ -394,8 +396,11 @@ requestRoutes.get("/requests/:id", async (c) => {
   const [booking] = await sql`
     SELECT * FROM bookings WHERE request_id = ${req.id} ORDER BY created_at DESC LIMIT 1`;
 
+  const payment = (await paymentSummaries(sql, [req.id as string])).get(req.id as string);
+
   return ok(c, {
     ...req,
+    ...payment,
     votes,
     ...tally(votes, ((req.preferred_windows ?? []) as unknown[]).length),
     quote: quote ?? null,

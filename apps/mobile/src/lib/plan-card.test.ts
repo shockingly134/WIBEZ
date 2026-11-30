@@ -429,3 +429,13 @@ describe("closedCardLabel", () => {
 });
 
 const NO_CHOICE_FOR_TEST = { vote: null, prefs: [] };
+
+describe("the status of an accepted quote", () => {
+  it("says whether payment has arrived only when that is known", () => {
+    expect(statusCopy("accepted", false)).toBe("Quote accepted · waiting for payment");
+    expect(statusCopy("accepted", true)).toBe("Paid · booking next");
+    expect(statusCopy("accepted")).toBe("Quote accepted · not booked yet");
+    expect(statusCopy("booked", true)).toBe("Booked");
+    expect(closedCardLabel("Bowling", "accepted", "3 in", true)).toBe("Bowling. Paid · booking next. 3 in.");
+  });
+});
