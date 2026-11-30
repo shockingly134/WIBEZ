@@ -29,7 +29,7 @@ import { BookingReviewCard } from "@/components/booking-review-view";
 import { bookingReviewCardMeta } from "@/lib/booking-review";
 import { suggestionCardMeta } from "@/lib/plan-suggestions";
 import { Avatar, Empty, ErrorNotice, Loading, Screen } from "@/components/ui";
-import { ChatPalette, makeStyles, radius, space, type, useTheme } from "@/components/theme";
+import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 
 type Row = ReturnType<typeof groupMessages>[number] & { pending?: boolean; failed?: boolean };
 type Item = StreamItem<Row>;
@@ -283,12 +283,7 @@ function Bubble({ row, mine, onLongPress, onToggleReaction }: {
   );
 }
 
-/** The chat screen sits on its own sky (light) or navy (dark) palette; the rest of the app stays warm. */
 export default function ChatScreen() {
-  return <ChatPalette><ChatScreenBody /></ChatPalette>;
-}
-
-function ChatScreenBody() {
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
   const { t } = useTheme();
@@ -590,8 +585,6 @@ function ChatScreenBody() {
       {/* The profile header is the single entrance to members and group controls. */}
       <Stack.Screen
         options={{
-          // The header shares the chat's sky surface, so the screen reads as one piece.
-          headerStyle: { backgroundColor: t.bg },
           headerTitle: () => (
             <Pressable
               onPress={() => router.push(`/groups/${id}/details`)}
