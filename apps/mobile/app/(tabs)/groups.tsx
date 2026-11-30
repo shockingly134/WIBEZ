@@ -15,7 +15,9 @@ import { Lottie } from "@/components/lottie";
 import { inviteAnimation } from "@/animations";
 import { useAdaptiveLayout } from "@/lib/adaptive-layout";
 import { PlanChevron, PlanPeek } from "@/components/plan-peek";
-import { NeedsYou } from "@/components/needs-you";
+import { WaitingInChat } from "@/components/needs-you";
+import { useNeedsYou } from "@/lib/use-needs-you";
+import { waitingInGroup } from "@/lib/needs-you";
 import { UpcomingPlans } from "@/components/upcoming-plans";
 import { CreateSheet, focusBack, type Anchor } from "@/components/create-sheet";
 
@@ -88,10 +90,12 @@ function MetaChips({ group }: { group: GroupSummary }) {
  * and whether there is anything new. The live plan rides underneath, because a
  * plan in flight is the one thing more important than the last message.
  */
-function GroupRow({ group, index }: { group: GroupSummary; index: number }) {
+function GroupRow({ group, index, needs }: { group: GroupSummary; index: number; needs: ReturnType<typeof useNeedsYou> }) {
   const { t } = useTheme();
   const styles = useStylesSheet();
-  const live = group.live_request;
+  const waiting = waitingInGroup(needs.state, group.id);
+  // The latest plan line would repeat a plan that is already waiting for your answer below.
+  const live = group.live_request && !needs.state.rows[group.live_request.id] ? group.live_request : null;
   const last = group.last_message;
   const unread = group.unread_count > 0;
   const [expandedPlan, setExpandedPlan] = useState<string | null>(null);
@@ -159,6 +163,7 @@ function GroupRow({ group, index }: { group: GroupSummary; index: number }) {
         <PlanChevron expanded={expanded} />
       </Touchable>}
       {live && expanded && <PlanPeek key={live.id} planId={live.id} />}
+      {waiting.shown.length > 0 && <WaitingInChat groupId={group.id} needs={needs} />}
     </FadeIn>
   );
 }
@@ -170,8 +175,9 @@ export default function GroupsScreen() {
   const { split, gutter } = useAdaptiveLayout();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
-  // Bumped by pull-to-refresh so the "Needs you" strip reads again with the list.
+  // Bumped by pull-to-refresh so the waiting plans under each chat read again with the list.
   const [refreshKey, setRefreshKey] = useState(0);
+  const needs = useNeedsYou(refreshKey);
   const [createOpen, setCreateOpen] = useState(false);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   const fab = useRef<View>(null);
@@ -240,7 +246,6 @@ export default function GroupsScreen() {
               <Text style={styles.subtitle}>{counts.all} {counts.all === 1 ? "group" : "groups"} · {counts.plans} with plans</Text>
 
               <UpcomingPlans refreshKey={refreshKey} />
-              <NeedsYou refreshKey={refreshKey} />
 
               <View style={styles.searchBox}>
                 <Ionicons name="search" size={16} color={t.dim} />
@@ -294,7 +299,9 @@ export default function GroupsScreen() {
             </View>
           )
         }
-        renderItem={({ item, index }) => <GroupRow group={item} index={index} />}
+        renderItem={({ item, index }) => <GroupRow group={item} index={index} needs={needs} />}
+        // Rows read the waiting plans, so they re-render when an answer is sent.
+        extraData={needs.state}
         ItemSeparatorComponent={() => <View style={styles.separator} />}
         ListEmptyComponent={
           query.length > 0 || filter !== "all" ? (

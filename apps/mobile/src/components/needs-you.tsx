@@ -1,15 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { Animated, Easing, Text, View, useWindowDimensions } from "react-native";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import type { Vote } from "@wibez/core";
-import { FadeIn, Touchable } from "@/components/ui";
+import { Touchable } from "@/components/ui";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 import { useReducedMotion } from "@/lib/motion";
-import { useNeedsYou } from "@/lib/use-needs-you";
+import type { useNeedsYou } from "@/lib/use-needs-you";
 import {
-  ANSWERS, COLLAPSE_MS, CONFIRM_MS, PICK_TIMES_LABEL, answerLabel, confirmation, moreRow, pendingCount,
-  rowView, visibleIds, type RowEntry,
+  ANSWERS, COLLAPSE_MS, CONFIRM_MS, PICK_TIMES_LABEL, answerLabel, confirmation,
+  rowView, waitingInGroup, type RowEntry,
 } from "@/lib/needs-you";
 
 const openChat = (groupId: string, planId: string) =>
@@ -88,8 +88,9 @@ function Row({ entry, last, onAnswer, onCollapse, onRemove }: {
                 style={s.body}
               >
                 <Text style={s.title} numberOfLines={1}>{view.title}</Text>
-                <Text style={s.detail} numberOfLines={1}>
-                  {view.groupName} · <Text style={view.time.kind === "upcoming" ? undefined : s.dimText}>{view.time.label}</Text>
+                {/* Under its own chat, so the group name would repeat the row above. */}
+                <Text style={[s.detail, view.time.kind === "upcoming" ? undefined : s.dimText]} numberOfLines={1}>
+                  {view.time.label}
                 </Text>
               </Touchable>
 
@@ -134,67 +135,46 @@ function Row({ entry, last, onAnswer, onCollapse, onRemove }: {
   );
 }
 
+type NeedsYou = ReturnType<typeof useNeedsYou>;
+
 /**
- * Plans in the member's groups that are waiting for their answer, above the
- * chat list. Absent until there is something to answer: nothing is reserved
- * while loading, so the list never shifts down and back up.
+ * The plans in one chat that are waiting for this member's answer, shown under
+ * that chat in the list (there is no separate "Needs you" section). At most two,
+ * then "N more in this chat". Absent when nothing in the chat needs an answer.
  */
-export function NeedsYou({ refreshKey }: { refreshKey: number }) {
+export function WaitingInChat({ groupId, needs }: { groupId: string; needs: NeedsYou }) {
   const s = useStyles();
-  const { state, answer, collapse, remove } = useNeedsYou(refreshKey);
-  const [expanded, setExpanded] = useState(false);
-
-  if (state.order.length === 0) return null;
-  const count = pendingCount(state);
-  const shown = visibleIds(state.order, expanded);
-  const more = moreRow(state.order.length, state.beyond, expanded);
-
+  const { state, answer, collapse, remove } = needs;
+  const { shown, more } = waitingInGroup(state, groupId);
+  if (shown.length === 0) return null;
   return (
-    <FadeIn>
-      <View style={s.section}>
-        <View style={s.heading}>
-          <Text accessibilityRole="header" style={s.headingText}>Needs you</Text>
-          <Text style={[s.headingCount, tabular]} accessibilityLabel={`${count} waiting`}>{count}</Text>
-        </View>
-        <View style={s.card}>
-          {shown.map((id, i) => {
-            const entry = state.rows[id]!;
-            return (
-              <Row
-                key={id}
-                entry={entry}
-                last={i === shown.length - 1 && !more}
-                onAnswer={(vote) => void answer(id, vote)}
-                onCollapse={() => collapse(id)}
-                onRemove={() => remove(id)}
-              />
-            );
-          })}
-          {more?.kind === "expand" && (
-            <Touchable
-              accessibilityLabel={`Show ${more.label} plans waiting for you`}
-              expanded={false}
-              onPress={() => setExpanded(true)}
-              style={s.more}
-            >
-              <Text style={[s.linkText, tabular]}>{more.label}</Text>
-            </Touchable>
-          )}
-          {more?.kind === "beyond" && (
-            <View style={s.more}><Text style={[s.answered, tabular]}>{more.label}</Text></View>
-          )}
-        </View>
-      </View>
-    </FadeIn>
+    <View style={s.card} accessibilityLabel="Waiting for your answer">
+      {shown.map((id, i) => (
+        <Row
+          key={id}
+          entry={state.rows[id]!}
+          last={i === shown.length - 1 && more === 0}
+          onAnswer={(vote) => void answer(id, vote)}
+          onCollapse={() => collapse(id)}
+          onRemove={() => remove(id)}
+        />
+      ))}
+      {more > 0 && (
+        <Touchable
+          accessibilityLabel={`${more} more plans waiting in this chat`}
+          onPress={() => router.push(`/groups/${groupId}/chat`)}
+          style={s.more}
+        >
+          <Text style={[s.linkText, tabular]}>{`${more} more in this chat`}</Text>
+        </Touchable>
+      )}
+    </View>
   );
 }
 
 const useStyles = makeStyles((t) => ({
-  section: { gap: space.sm },
-  heading: { flexDirection: "row", alignItems: "center", gap: space.sm },
-  headingText: { ...type.heading, color: t.text },
-  headingCount: { ...type.micro, color: t.onBrand, backgroundColor: t.brand, borderRadius: radius.pill, minWidth: 22, textAlign: "center", paddingHorizontal: 7, paddingVertical: 2, overflow: "hidden" },
-  card: { backgroundColor: t.surface, borderRadius: radius.md, borderWidth: 1, borderColor: t.border, overflow: "hidden" },
+  // Indented to line up with the chat's name and last message above it.
+  card: { marginLeft: 76, marginRight: space.sm, marginBottom: space.sm, backgroundColor: t.surface, borderRadius: radius.md, borderWidth: 1, borderColor: t.border, overflow: "hidden" },
 
   row: { paddingHorizontal: space.md, paddingVertical: space.sm },
   rowRule: { borderBottomWidth: 1, borderBottomColor: t.border },
@@ -207,7 +187,7 @@ const useStyles = makeStyles((t) => ({
   answersStacked: { flexDirection: "column" },
   answerSlot: { flex: 1, minWidth: 0 },
   answer: {
-    minHeight: 48, paddingHorizontal: space.sm, borderRadius: 10,
+    minHeight: 44, paddingHorizontal: space.sm, borderRadius: 10,
     backgroundColor: t.surfaceAlt, borderWidth: 1, borderColor: t.border,
     alignItems: "center", justifyContent: "center",
   },
@@ -216,7 +196,7 @@ const useStyles = makeStyles((t) => ({
   answerTextOn: { color: t.onBrand },
   foot: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, minWidth: 0 },
   answered: { ...type.micro, letterSpacing: 0, color: t.dim, flexShrink: 1 },
-  openLink: { minHeight: 48, justifyContent: "center", paddingHorizontal: space.xs, flexShrink: 1 },
+  openLink: { minHeight: 44, justifyContent: "center", paddingHorizontal: space.xs, flexShrink: 1 },
   linkText: { ...type.smallMed, color: t.brandText },
   notice: { ...type.small, paddingBottom: space.xs },
   noticeWarn: { color: t.amber },
