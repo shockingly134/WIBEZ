@@ -4,7 +4,7 @@ import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import type { SocialPerson, Story } from "@wibez/core";
 import { Avatar, Button, Touchable } from "./ui";
-import { makeStyles, type, useTheme } from "./theme";
+import { makeStyles, radius, type, useTheme } from "./theme";
 import { api } from "@/lib/session";
 
 export function CreateMenu() {
@@ -268,7 +268,8 @@ const styles = makeStyles((t) => ({
   personName: { ...type.bodyMed, color: t.text, lineHeight: 23 },
 }));
 
-export function WibezMeter({ score, band }: { score: number; band: string }) {
+/** `card` sits it inside a page among other cards; without it, it is a full-width strip. */
+export function WibezMeter({ score, band, card = false }: { score: number; band: string; card?: boolean }) {
   const s = styles();
   const { t } = useTheme();
   return (
@@ -278,9 +279,9 @@ export function WibezMeter({ score, band }: { score: number; band: string }) {
         paddingHorizontal: 20,
         paddingVertical: 12,
         backgroundColor: t.surface,
-        borderBottomWidth: 1,
         borderColor: t.border,
         gap: 7,
+        ...(card ? { borderWidth: 1, borderRadius: radius.md } : { borderBottomWidth: 1 }),
       }}
     >
       <View style={[s.row, { flexWrap: "wrap" }]}>

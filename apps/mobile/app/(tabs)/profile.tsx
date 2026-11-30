@@ -12,7 +12,7 @@ import {
   Screen,
   Touchable,
 } from "@/components/ui";
-import { CreateMenu, PersonCard } from "@/components/social";
+import { CreateMenu, PersonCard, WibezMeter } from "@/components/social";
 import { makeStyles, type, useTheme } from "@/components/theme";
 import { useAdaptiveLayout } from "@/lib/adaptive-layout";
 import { planningLimitsEnabled } from "@/lib/planning-limits";
@@ -145,6 +145,8 @@ export default function ProfileScreen() {
             <Ionicons name="chevron-forward" size={20} color={t.dim} />
           </Touchable>
         )}
+        {/* The meter lives here only: it is about you, not about the chats or the wallet. */}
+        <WibezMeter score={p.wibez_score} band={p.wibez_band} card />
         <View style={s.stats}>
           {[
             [p.attended_count, "Turned up"],

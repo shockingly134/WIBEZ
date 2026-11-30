@@ -10,9 +10,6 @@ import { useReducedMotion } from "@/lib/motion";
 import { Touchable } from "@/components/ui";
 import { makeStyles, type, useTheme } from "@/components/theme";
 import { Logo } from "@/components/logo";
-import { WibezMeter } from "@/components/social";
-import { useApi } from "@/lib/use-api";
-import { api } from "@/lib/session";
 import { useAdaptiveLayout } from "@/lib/adaptive-layout";
 
 type BottomTabBarProps = Parameters<
@@ -130,14 +127,12 @@ function ExploreMark({ focused, compact }: { focused: boolean; compact?: boolean
 export default function TabLayout() {
   const { t } = useTheme();
   const reduced = useReducedMotion();
-  const profile = useApi(() => api.myProfile());
   const { rail } = useAdaptiveLayout();
   return (
     <SafeAreaView
       edges={["top", "left", "right"]}
       style={{ flex: 1, backgroundColor: t.bg }}
     >
-      {profile.data && <WibezMeter score={profile.data.wibez_score} band={profile.data.wibez_band} />}
       <Tabs
         tabBar={(props) => <NavigationBar {...props} />}
         screenOptions={{
