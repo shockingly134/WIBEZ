@@ -171,7 +171,7 @@ function Bubble({ row, mine, onLongPress, onToggleReaction }: {
     <View style={styles.metaRow}>
       {message.pinned_at && (
         <Ionicons name="pin" size={10}
-                  color={mine ? "rgba(255,255,255,0.78)" : t.dim} />
+                  color={mine ? t.onBrandSoft : t.dim} />
       )}
       {isAssistantDraft(message) && (
         // t.blue is the assistant accent (see assistant-design.ts); on the brand
@@ -179,24 +179,24 @@ function Bubble({ row, mine, onLongPress, onToggleReaction }: {
         <Text
           accessible
           accessibilityLabel={ASSISTANT_DRAFT_A11Y}
-          style={[styles.time, { color: mine ? "rgba(255,255,255,0.78)" : t.blue, fontWeight: "600" }]}
+          style={[styles.time, { color: mine ? t.onBrandSoft : t.blue, fontWeight: "600" }]}
         >
           {ASSISTANT_DRAFT_LABEL}
         </Text>
       )}
       {message.edited_at && (
-        <Text style={[styles.time, mine && { color: "rgba(255,255,255,0.78)" }]}>
+        <Text style={[styles.time, mine && { color: t.onBrandSoft }]}>
           edited
         </Text>
       )}
-      <Text style={[styles.time, mine && { color: "rgba(255,255,255,0.78)" }]}>
+      <Text style={[styles.time, mine && { color: t.onBrandSoft }]}>
         {clock(message.created_at)}
       </Text>
       {mine && (
         <Ionicons
           name={row.pending ? "time-outline" : row.failed ? "alert-circle" : "checkmark-done"}
           size={13}
-          color={row.failed ? t.red : "rgba(255,255,255,0.78)"}
+          color={row.failed ? t.red : t.onBrandSoft}
         />
       )}
     </View>
@@ -238,11 +238,11 @@ function Bubble({ row, mine, onLongPress, onToggleReaction }: {
                   quote's light text has to sit on the bubble, not on the page. */}
               {message.reply_to && (
                 <View style={[styles.quote, styles.quoteMine]}>
-                  <Text style={[styles.quoteName, { color: "rgba(255,255,255,0.92)" }]}
+                  <Text style={[styles.quoteName, { color: t.onBrand }]}
                         numberOfLines={1}>
                     {message.reply_to.author_name}
                   </Text>
-                  <Text style={[styles.quoteBody, { color: "rgba(255,255,255,0.8)" }]}
+                  <Text style={[styles.quoteBody, { color: t.onBrandSoft }]}
                         numberOfLines={1}>
                     {message.reply_to.deleted ? "Message deleted" : message.reply_to.body}
                   </Text>
@@ -920,7 +920,7 @@ const useStylesSheet = makeStyles((t) => ({
     borderLeftWidth: 3, borderLeftColor: t.brand,
     paddingLeft: 8, paddingVertical: 2, marginBottom: 5,
   },
-  quoteMine: { borderLeftColor: "rgba(255,255,255,0.7)" },
+  quoteMine: { borderLeftColor: "rgba(31,27,22,0.5)" },
   quoteName: { ...type.micro, color: t.brandText, letterSpacing: 0 },
   quoteBody: { ...type.micro, color: t.dim, letterSpacing: 0, marginTop: 1 },
   tombstone: { opacity: 0.6 },

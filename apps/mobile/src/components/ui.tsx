@@ -7,7 +7,7 @@ import {
 import { useMotionActive, useReducedMotion } from "@/lib/motion";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
-import { avatarGradient, elevationFor, initials, makeStyles, radius, space, type, useTheme } from "./theme";
+import { ON_AVATAR, avatarGradient, elevationFor, initials, makeStyles, radius, space, type, useTheme } from "./theme";
 import { ElectricBackground } from "./electric-background";
 
 export function Screen({ children }: { children: ReactNode }) {
@@ -255,7 +255,7 @@ export function Avatar({ name, url, size = 44, ring }: {
       style={[styles.avatar, box]}
     >
       <Text style={{
-        color: t.onBrand, fontWeight: "600",
+        color: ON_AVATAR, fontWeight: "600",
         fontSize: size * 0.36, letterSpacing: 0.2,
       }}>
         {initials(name)}

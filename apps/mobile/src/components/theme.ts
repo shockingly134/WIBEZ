@@ -22,7 +22,7 @@ import { applyBrowserTheme } from "@/lib/browser-theme";
 
 type Palette = Record<
   | "bg" | "surface" | "surfaceAlt" | "border"
-  | "text" | "muted" | "dim" | "onBrand"
+  | "text" | "muted" | "dim" | "onBrand" | "onBrandSoft"
   | "brand" | "brandDeep" | "brandSoft" | "brandText"
   | "amber" | "amberSoft" | "green" | "greenSoft"
   | "red" | "redSoft" | "blue" | "blueSoft"
@@ -48,6 +48,8 @@ const light: Palette = {
   dim:        "#6B6256",
   /** Anything sitting on the brand fill: ink, because white on the logo orange is only 2.75:1. */
   onBrand:    "#1F1B16",
+  /** Secondary text on the brand fill: timestamps and quotes in your own bubbles. */
+  onBrandSoft: "rgba(31,27,22,0.72)",
 
   /** The logo's own orange (#EE7D3A). Ink on it reads at 6.2:1. */
   brand:      "#EE7D3A",
@@ -83,6 +85,7 @@ const dark: Palette = {
   muted:      "#B8AFA2",
   dim:        "#A8A094",
   onBrand:    "#16130F",
+  onBrandSoft: "rgba(22,19,15,0.72)",
 
   /** The logo orange; the dark page behind it reads at 6.6:1. */
   brand:      "#EE7D3A",
@@ -169,6 +172,9 @@ const AVATAR_GRADIENTS: readonly (readonly [string, string])[] = [
   ["#6A5B73", "#5A4C62"],
   ["#4C6E6A", "#405E5A"],
 ];
+
+/** Initials on the avatar tones above: all are dark enough for white (Lc ≥ 60). */
+export const ON_AVATAR = "#FFFFFF";
 
 export function avatarGradient(seed: string): readonly [string, string] {
   let hash = 0;
