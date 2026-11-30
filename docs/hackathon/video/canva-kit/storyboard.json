@@ -1,0 +1,72 @@
+[
+  {
+    "time": "00:00–00:17",
+    "title": "Saturday?",
+    "chapter": "ILLUSTRATED SCENARIO",
+    "narration": "Someone says, ‘Saturday?’ You paste the chat into AI, get a list, and paste it back. ‘Too expensive.’ ‘Too far.’ Another prompt, another list. More quota used, and still no plan.",
+    "record": "Animate fictional chat bubbles: Saturday? → AI list → Too expensive → Too far. Use the generated Singapore illustration as the opener background."
+  },
+  {
+    "time": "00:17–00:30",
+    "title": "What would you share?",
+    "chapter": "INTRODUCTION",
+    "narration": "But what would you have to share for a better answer? WIBEZ uses hybrid inference through Firebase AI Logic: Gemini Nano on the device, and Gemini in the cloud.",
+    "record": "Human founder recording at left; Device / Cloud diagram at right. If no camera clip, use an actual app recording with the diagram as an overlay."
+  },
+  {
+    "time": "00:30–00:55",
+    "title": "Private details. Device only.",
+    "chapter": "BOUNDARY 01",
+    "narration": "Start with privacy and data ownership. Draft from chat uses Gemini Nano on the device. I review the public plan before venue research begins. My private fit check runs here too. Raw chat is excluded from these cloud AI prompts.",
+    "record": "Actual Draft from chat → extracted form → private fit check. Zoom into the changed field, then show its runtime inference source."
+  },
+  {
+    "time": "00:55–01:15",
+    "title": "Research with sources.",
+    "chapter": "PUBLIC RESEARCH",
+    "narration": "For venue research, cloud Gemini works from retrieved sources. Short public share notes prefer the device. Public prompts over our device character budget become cloud-only. The group can compare the options and vote in the same chat.",
+    "record": "Actual search → source page excerpt → plan cards → group vote. Show only one matching routing-mode caption at a time."
+  },
+  {
+    "time": "01:15–01:37",
+    "title": "Use the results again.",
+    "chapter": "BOUNDARY 02",
+    "narration": "Then there’s token usage and cost. One option set serves the group. ‘Show more’ reveals choices already fetched, without another search or model call. Trying a different budget uses deterministic code.",
+    "record": "Actual Show more → another existing option → budget trial. Highlight a Code badge; no invented token counters or savings figures."
+  },
+  {
+    "time": "01:37–01:55",
+    "title": "Keep private tasks private.",
+    "chapter": "BOUNDARY 03",
+    "narration": "Device capacity and network availability matter too. If Nano isn’t ready for a private task, WIBEZ offers a manual form. That private task stays out of cloud AI, even when the device can’t run it.",
+    "record": "Actual unsupported-device state → usable manual form. Mark it as a separate device setup; hold the manual field long enough to read."
+  },
+  {
+    "time": "01:55–02:15",
+    "title": "Read. Review. Reconcile.",
+    "chapter": "BOUNDARY 04",
+    "narration": "For reasoning and verification, models read public booking terms; code calculates totals. Receipt scanning uses a separate service, Google Document AI, with consent. We review the extracted items, assign the split, and track who owes what.",
+    "record": "Actual terms 5s → OCR consent 3s → extraction review 5s → split 4s → wallet 3s. Use a sample receipt."
+  },
+  {
+    "time": "02:15–02:40",
+    "title": "See how W handled it.",
+    "chapter": "BOUNDARY 05",
+    "narration": "For accuracy, control and transparency, few-shot prompting gives Nano examples of Singlish. Code validates the structured answer. The privacy ledger shows the recorded inference route and declared cloud fields, so we can inspect how these hybrid tasks were handled.",
+    "record": "Actual Singlish draft, explanatory example overlay, then privacy ledger. Show rows, not a mock total network audit."
+  },
+  {
+    "time": "02:40–02:50",
+    "title": "Privacy sets the route.",
+    "chapter": "CLOSING",
+    "narration": "Privacy sets the rules. Cost, capacity and verification work within them. That’s WIBEZ: helping the group turn ‘Saturday?’ into a plan it can use.",
+    "record": "Return to founder or the same actual group plan. Bring Device, Cloud and Code labels together; retain the privacy boundary."
+  },
+  {
+    "time": "02:50–02:55",
+    "title": "WIBEZ",
+    "chapter": "END CARD",
+    "narration": "",
+    "record": "Real WIBEZ logo and a verified public project URL. Keep the frame still for five seconds."
+  }
+]
