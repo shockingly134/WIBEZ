@@ -64,7 +64,7 @@ export async function conversationAccess(actor: Actor, id: string) {
 }
 
 /** The organiser's own writes: current organiser, still a member, in a group that is not archived. */
-async function organiserWrite(actor: Actor, id: string) {
+export async function organiserWrite(actor: Actor, id: string) {
   const plan = await loadPlan(id);
   await requireMember(plan.group_id, actor);
   if (organiserOf(plan) !== actor.id) throw notOrganiser();

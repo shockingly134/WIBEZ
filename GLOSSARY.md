@@ -36,6 +36,14 @@ The words WIBEZ uses in code, docs and conversation. When a word here names a mo
 
 **Booking note.** The organiser's optional note to the admin at Review. Visible to the admin and the organiser only, and never overwritten afterwards.
 
+**Refund.** Money WIBEZ owes back on one payment. **Pending** until an admin transfers it by hand and records it as **sent**. WIBEZ sends nothing itself.
+
+**Cancellation fee.** On a booked plan, the venue's fee plus **WIBEZ's share**, 10% of that fee rounded down.
+
+**No-show deposit.** A refundable amount per person inside a quote's total, kept for each no-show after the plan.
+
+**Proposal.** A change the admin offers on a paid plan; the organiser accepts an option or turns it down.
+
 **Change request (change suggestion).** The organiser asking the admin, after Review and before accepting a quote, for a different time or number, or just sending a note. Only the admin's approval changes the plan.
 
 **W's advice (change request).** What on-device and cloud AI tell the admin about a change request. It never blocks, rejects or delays one. A concern is "verified" only when its quote was found on a fetched page or matches a plan fact.

@@ -59,6 +59,9 @@ export async function cleanupUsers(ids: string[]) {
                OR id IN (SELECT expense_id FROM expense_shares
                           WHERE user_id = ANY(${ids}::uuid[]))`;
   await sql`DELETE FROM payout_proxies WHERE user_id = ANY(${ids}::uuid[])`;
+  // Refunds point at payments, so they go first.
+  await sql`DELETE FROM refunds WHERE payment_id IN (SELECT id FROM payments WHERE user_id = ANY(${ids}::uuid[])
+            OR request_id IN (SELECT id FROM activity_requests WHERE created_by = ANY(${ids}::uuid[])))`;
   await sql`DELETE FROM payments WHERE user_id = ANY(${ids}::uuid[])
             OR request_id IN (SELECT id FROM activity_requests
                               WHERE created_by = ANY(${ids}::uuid[]))`;
@@ -99,7 +102,7 @@ export const daysFromNow = (d: number) =>
  */
 export async function quotePlan(
   organiser: string, admin: string, id: string,
-  body: { line_items: { label: string; qty: number; unit_cents: number }[]; ttl_hours?: number; chosen_window?: { start: string; end: string } },
+  body: { line_items: { label: string; qty: number; unit_cents: number }[]; ttl_hours?: number; deposit_per_head_cents?: number; chosen_window?: { start: string; end: string } },
 ) {
   const requested = await post(organiser, `/requests/${id}/quote-requests`, { idempotency_key: randomUUID() });
   if (requested.status !== 201 && requested.status !== 200) return requested;

@@ -119,6 +119,17 @@ export default async function QuoteBuilderPage({
         </section>
 
         <section>
+          <label className="text-sm text-neutral-400">
+            No-show deposit per person (S$, optional)
+            <input name="deposit_dollars" inputMode="decimal" defaultValue="" placeholder="0.00"
+                   className="ml-2 w-28 bg-neutral-900 border border-neutral-800 rounded px-2 py-1 text-sm tabular-nums" />
+          </label>
+          <p className="text-xs text-neutral-500 mt-1">
+            Refundable. It is added to the total for {headcount} people and shown on its own line. After the plan you keep it for each no-show and refund the rest.
+          </p>
+        </section>
+
+        <section>
           <h2 className="text-sm font-semibold text-neutral-400 uppercase tracking-wide mb-2">
             Chosen window
           </h2>

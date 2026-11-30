@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { adminApi } from "@/lib/api";
+import { requireAdminViewer } from "@/lib/session";
 
 /**
  * Approve or refuse a change request. For a note on its own the admin chooses
  * explicitly whether it needs a new price; the API checks everything again.
  */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string; sid: string }> }) {
+  if (!(await requireAdminViewer())) return new NextResponse("Admins only", { status: 403 });
   const { id, sid } = await params;
   const form = await req.formData();
   const action = String(form.get("action") ?? "");

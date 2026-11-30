@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { adminApi } from "@/lib/api";
+import { requireAdminViewer } from "@/lib/session";
 
 /** The admin's side of the private plan conversation: send, close or reopen. */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  if (!(await requireAdminViewer())) return new NextResponse("Admins only", { status: 403 });
   const { id } = await params;
   const form = await req.formData();
   const action = String(form.get("action") ?? "");

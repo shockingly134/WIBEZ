@@ -1,5 +1,6 @@
 import { adminApi, formatCentsSGD, sgTime } from "@/lib/api";
 import { PAYMENT_NOTICE, PaymentClaim } from "@/components/payment-claim";
+import { PlanMoneySections, type MoneyDetail } from "@/components/plan-money-sections";
 import { changeAdviceHeadline, type AdminPayment, type ChangeAdvice, type ChangeSuggestion, type PaymentSummary, type PlanConversationState, type PlanMessage } from "@wibez/core";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +25,7 @@ type Detail = {
   paid: boolean;
   payment_summary: PaymentSummary;
   payments: (AdminPayment & { confirmed_by_name: string | null })[];
-};
+} & Pick<MoneyDetail, "refunds" | "cancellation" | "proposals" | "attendance" | "deposit_settlement">;
 
 const SUGGESTION_LABEL: Record<ChangeSuggestion["status"], string> = {
   awaiting_admin: "Waiting for you", approved: "Approved", refused: "Not approved", withdrawn: "Withdrawn",
@@ -295,6 +296,7 @@ export default async function RequestDetailPage({
               </h2>
               <Row label="Venue total">{formatCentsSGD(latest.venue_total_cents)}</Row>
               <Row label="WIBEZ fee">{formatCentsSGD(latest.platform_fee_cents)}</Row>
+              {latest.deposit_cents > 0 && <Row label="No-show deposit (refundable)">{formatCentsSGD(latest.deposit_cents)}</Row>}
               <Row label="Total">{formatCentsSGD(latest.total_cents)}</Row>
               <Row label="Per head">{formatCentsSGD(latest.per_head_cents)}</Row>
               <Row label="Expires">{sgTime(latest.expires_at)}</Row>
@@ -312,7 +314,7 @@ export default async function RequestDetailPage({
               </div>
               {closed && money.captured_cents > 0 && (
                 <p className="text-sm text-amber-300">
-                  This plan is closed and {formatCentsSGD(money.captured_cents)} was received. Refund it by hand.
+                  This plan is closed and {formatCentsSGD(money.captured_cents)} was received. Check the refunds below and send them by hand.
                 </p>
               )}
               {d.payments.map((p) => ["pending", "authorized"].includes(p.status) ? (
@@ -325,6 +327,8 @@ export default async function RequestDetailPage({
               ))}
             </section>
           )}
+
+          <PlanMoneySections id={id} plan={r as Parameters<typeof PlanMoneySections>[0]["plan"]} detail={d} />
 
           {r.status === "accepted" && (
             <section className="rounded-lg border border-neutral-800 p-4 space-y-3">
@@ -403,7 +407,7 @@ export default async function RequestDetailPage({
                   Review AI draft and approve quote
                 </a>
               )}
-              {d.actions.filter((a) => !["quoted", "accepted", "booked"].includes(a.to_status)).map((a) => (
+              {d.actions.filter((a) => !["quoted", "accepted", "booked"].includes(a.to_status) && !(r.status === "booked" && a.to_status === "cancelled")).map((a) => (
                 <form key={a.to_status} action={`/admin/requests/${id}/transition`} method="post">
                   <input type="hidden" name="to" value={a.to_status} />
                   <button type="submit"

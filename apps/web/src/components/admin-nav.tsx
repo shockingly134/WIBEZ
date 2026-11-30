@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 
 const destinations = [
   ["/admin", "Queue"], ["/admin/users", "People"], ["/admin/groups", "Groups"],
-  ["/admin/payments", "Payments"],
+  ["/admin/payments", "Payments"], ["/admin/refunds", "Refunds"],
   ["/admin/bookings", "Bookings"], ["/admin/receipts", "Receipts"], ["/admin/reports", "Reports"],
 ] as const;
 

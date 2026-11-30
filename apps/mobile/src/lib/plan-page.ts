@@ -159,7 +159,10 @@ export function nextStep(plan: TimelinePlan, viewer: NextStepViewer, now = Date.
       if (plan.pay_by && Date.parse(plan.pay_by) <= now) return "The payment deadline has passed, so don't send money for this quote. Not booked yet.";
       return "Quote accepted. Anyone in the group can pay with PayNow below; WIBEZ confirms it before booking. Not booked yet.";
     case "booked":
-      return planStage(plan) === "completed" ? "This plan is completed." : "WIBEZ has confirmed this booking.";
+      if (planStage(plan) === "completed") return "This plan is completed.";
+      return plan.paid === false && (plan.payment_summary?.due_cents ?? 0) > (plan.payment_summary?.captured_cents ?? 0)
+        ? "WIBEZ has confirmed this booking. An extra cost you agreed to is still to be paid below."
+        : "WIBEZ has confirmed this booking.";
     case "self_serve":
       return planStage(plan) === "completed" ? "This plan is completed." : "Confirmed. There is no booking through WIBEZ, so the group sorts out the rest.";
     case "declined":

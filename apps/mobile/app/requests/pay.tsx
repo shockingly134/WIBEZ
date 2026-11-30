@@ -43,7 +43,13 @@ export default function PayScreen() {
   const leftover = single && !planPaid && !!found && ["captured","failed"].includes(found.status);
   const selected = leftover ? undefined : found;
   const received = plan.data?.payment_summary?.captured_cents ?? 0;
-  const amount = leftover ? (quote?.total_cents ?? 0) - received : selected?.amount_cents ?? quote?.total_cents;
+  const due = plan.data?.payment_summary?.due_cents ?? quote?.total_cents ?? 0;
+  // An extra cost agreed after the quote was paid: one PayNow transfer, with no deadline.
+  const extra = !payment_id && !!quote && !planPaid && received >= quote.total_cents && due > received
+    && !["cancelled","expired","declined"].includes(plan.data?.status ?? "");
+  const openExtra = extra ? currentSinglePayment(rows) : undefined;
+  const amount = extra ? (openExtra && ["pending","authorized"].includes(openExtra.status) ? openExtra.amount_cents : due - received)
+    : leftover ? due - received : selected?.amount_cents ?? quote?.total_cents;
   // One payer: only captured money covering the quote counts. A share: that share's own row.
   const paid = single ? planPaid : selected?.status === "captured";
   const manual = !!selected && selected.rail === "paynow" && !selected.checkout_status;
@@ -56,10 +62,16 @@ export default function PayScreen() {
   const reloadMoney = () => Promise.all([payments.reload(), plan.reload()]);
   const currentGeneration = generation.current;
   return <Screen><ScrollView contentContainerStyle={s.content} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
-    <Text style={s.heading}>{paid ? "Payment received" : perMember ? "Pay your share" : "Pay for this plan"}</Text>
+    <Text style={s.heading}>{extra ? "Pay the extra cost" : paid ? "Payment received" : perMember ? "Pay your share" : "Pay for this plan"}</Text>
     <Text style={s.body}>{plan.data?.title}</Text>
     {error && <ErrorNotice message={error} />}
-    {missingShare ? <Text style={s.body}>There is no payment of yours to make for this plan.</Text> : <>
+    {extra ? <>
+      <Text style={s.amount}>{money(amount ?? 0)}</Text>
+      {openExtra?.status === "authorized" ? <><Pill label="Waiting for confirmation" tone="warn" /><Text style={s.body}>{CLAIMED_COPY}</Text></> : <>
+        <Text style={s.body}>The organiser agreed to this extra cost. Anyone in the group can pay it by PayNow.</Text>
+        <Card><PayNowPanel planId={id!} deadline={null} onClaimed={reloadMoney} /></Card>
+      </>}
+    </> : missingShare ? <Text style={s.body}>There is no payment of yours to make for this plan.</Text> : <>
       {amount != null && <Text style={s.amount}>{money(amount)}</Text>}
       {paid ? <><Pill label="Received" tone="good" /><Text style={s.body}>{plan.data?.status === "booked" ? "The booking is confirmed." : "Your payment is received. The booking will appear once the venue confirms it."}</Text></> : claimed ? <><Pill label="Waiting for confirmation" tone="warn" /><Text style={s.body}>{CLAIMED_COPY}</Text></> : terminal ? <Text style={s.body}>This payment is {selected.status}. Contact the organiser before making another payment.</Text> : !payable ? (lateClaim ? <LatePaymentClaim planId={id!} paymentId={lateClaim} onClaimed={reloadMoney} /> : <Text style={s.body}>{quote?.status === "accepted" && new Date(quote.expires_at).getTime() <= Date.now() ? DEADLINE_PASSED_COPY : "This quote is no longer payable. Return to the plan for its latest status."}</Text>) : <>
         <Text style={s.body}>{perMember ? "This is your individual activity payment to WIBEZ." : "One person pays the full quote to WIBEZ. Any repayments between friends happen separately."}</Text>

@@ -77,3 +77,29 @@ describe("the one payment a screen should show", () => {
     expect(currentSinglePayment([row({ collection_mode: "per_member" })])).toBeUndefined();
   });
 });
+
+describe("an extra cost agreed after the quote was paid", () => {
+  const paidRow = row({ status: "captured", amount_cents: 8800 });
+  const extras = (over: Partial<PaynowFacts> = {}) => facts({ rows: [paidRow], due_cents: 9800, now: Date.parse(quote.expires_at), ...over });
+
+  it("asks for the extra alone, with no deadline, even after the quote's", () => {
+    expect(paynowState(extras())).toEqual({ kind: "show_qr", amount_cents: 1000, received_cents: 8800, not_received: false, extra: true });
+  });
+
+  it("does so however the quote was collected", () => {
+    const rows = [row({ status: "captured", amount_cents: 4400, collection_mode: "per_member" }), row({ id: "p2", status: "captured", amount_cents: 4400, collection_mode: "per_member" })];
+    expect(paynowState(extras({ rows, cardsAvailable: true }))).toMatchObject({ kind: "show_qr", amount_cents: 1000, extra: true });
+    const byCard = row({ status: "captured", rail: "card", checkout_status: "paid" });
+    expect(paynowState(extras({ rows: [byCard], cardsAvailable: true }))).toMatchObject({ kind: "show_qr", extra: true });
+  });
+
+  it("shows a claim as a claim", () => {
+    const claim = row({ id: "p2", status: "authorized", amount_cents: 1000 });
+    expect(paynowState(extras({ rows: [paidRow, claim] }))).toEqual({ kind: "claimed", amount_cents: 1000 });
+  });
+
+  it("is still held to the deadline while the quote itself is unpaid", () => {
+    const short = row({ status: "captured", amount_cents: 5000 });
+    expect(paynowState(extras({ rows: [short] }))).toMatchObject({ kind: "expired" });
+  });
+});

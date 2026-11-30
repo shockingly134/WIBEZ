@@ -13,6 +13,10 @@ import { cronTick } from "../services/cron";
 import { planAdvice } from "../services/change-check";
 import { plansForViewer } from "../services/plan-privacy";
 import { paymentSummaries } from "../services/plan-payments";
+import { createProposal, planProposals, withdrawProposal } from "../services/change-proposals";
+import {
+  adminRefunds, bookedAttention, cancelBooking, cancelRefund, cancellationBreakdown, listRefunds, restoreRefund, sendRefund, settleDeposit,
+} from "../services/refunds";
 import {
   approveSuggestion, closeConversation, openConversation, readConversation, refuseSuggestion,
   sendAdminMessage, withdrawOpenSuggestions,
@@ -390,6 +394,11 @@ adminRoutes.get("/requests/:id", async (c) => {
     request: req,
     payments,
     ...(await paymentSummaries(sql, [id])).get(id),
+    refunds: await adminRefunds({ requestId: id }),
+    cancellation: await cancellationBreakdown(sql, id),
+    proposals: await planProposals(sql, id),
+    attendance: await sql`SELECT user_id, outcome FROM attendance WHERE request_id=${id}::uuid`,
+    deposit_settlement: (await sql`SELECT no_show_count, charged_cents, refund_cents, settled_at FROM deposit_settlements WHERE request_id=${id}::uuid`)[0] ?? null,
     quote_workflow: await quoteWorkflow(c.get("actor"), id),
     quote_draft: (await sql`SELECT * FROM quote_requests WHERE request_id=${id}::uuid ORDER BY revision_number DESC LIMIT 1`)[0] ?? null,
     members,
@@ -445,6 +454,28 @@ adminRoutes.post("/change-suggestions/:id/approve", requireAuth, requireAdmin, a
 adminRoutes.post("/change-suggestions/:id/refuse", requireAuth, requireAdmin, async (c) =>
   ok(c, await refuseSuggestion(c.get("actor"), c.req.param("id"), await jsonBody(c))));
 
+/**
+ * Money owed back, cancelling a booking, the deposit and proposed changes.
+ * Nothing here sends money. `requireAuth, requireAdmin` are named on each route
+ * as well as on the router (rule 9).
+ */
+adminRoutes.get("/refunds", requireAuth, requireAdmin, async (c) => ok(c, await listRefunds(c.req.query("status") ?? "pending")));
+adminRoutes.get("/booked-attention", requireAuth, requireAdmin, async (c) => ok(c, await bookedAttention()));
+adminRoutes.post("/refunds/:id/send", requireAuth, requireAdmin, async (c) =>
+  ok(c, await sendRefund(c.get("actor"), c.req.param("id"), await jsonBody(c))));
+adminRoutes.post("/refunds/:id/cancel", requireAuth, requireAdmin, async (c) =>
+  ok(c, await cancelRefund(c.get("actor"), c.req.param("id"), await jsonBody(c))));
+adminRoutes.post("/refunds/:id/restore", requireAuth, requireAdmin, async (c) =>
+  ok(c, await restoreRefund(c.req.param("id")), 201));
+adminRoutes.post("/requests/:id/cancel-booking", requireAuth, requireAdmin, async (c) =>
+  ok(c, plansForViewer(await cancelBooking(c.get("actor"), c.req.param("id"), await jsonBody(c)), c.get("actor"))));
+adminRoutes.post("/requests/:id/deposit/settle", requireAuth, requireAdmin, async (c) =>
+  ok(c, await settleDeposit(c.get("actor"), c.req.param("id"))));
+adminRoutes.post("/requests/:id/proposals", requireAuth, requireAdmin, async (c) =>
+  ok(c, await createProposal(c.get("actor"), c.req.param("id"), await jsonBody(c)), 201));
+adminRoutes.post("/requests/:id/proposals/:proposalId/withdraw", requireAuth, requireAdmin, async (c) =>
+  ok(c, await withdrawProposal(c.get("actor"), c.req.param("id"), c.req.param("proposalId"))));
+
 const LineItem = z.object({
   label: text(120),
   qty: z.number().int().positive(),
@@ -470,6 +501,8 @@ adminRoutes.post("/requests/:id/quote", async (c) => {
       end: z.string().datetime({ offset: true }),
     }),
     headcount: z.number().int().positive().optional(),
+    /** Refundable no-show deposit per person, integer cents. Part of the amount paid. */
+    deposit_per_head_cents: z.number().int().nonnegative().max(2_147_483_647).default(0),
     ttl_hours: z.number().int().min(1).max(336).optional(),
   }).safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) {
@@ -521,7 +554,8 @@ adminRoutes.post("/requests/:id/quote", async (c) => {
 
     const venueTotal = b.line_items.reduce((sum, li) => sum + li.qty * li.unit_cents, 0);
     const platformFee = PLATFORM_FEE_PER_HEAD_CENTS * headcount;
-    const total = venueTotal + platformFee;
+    const deposit = b.deposit_per_head_cents * headcount;
+    const total = venueTotal + platformFee + deposit;
 
     // Money is integer cents in an int4 column. A fat-fingered line item used to
     // reach the insert and come back as a 500; the real answer is that the number
@@ -542,10 +576,10 @@ adminRoutes.post("/requests/:id/quote", async (c) => {
     const [row] = await tx`
       INSERT INTO quotes (request_id, admin_id, quote_request_id, line_items, venue_total_cents,
                           platform_fee_cents, total_cents, per_head_cents,
-                          chosen_window, expires_at)
+                          chosen_window, expires_at, deposit_per_head_cents, deposit_cents)
       VALUES (${id}::uuid, ${actor.id}, ${b.quote_request_id}::uuid, ${JSON.stringify(b.line_items)}, ${venueTotal},
               ${platformFee}, ${total}, ${perHead},
-              ${JSON.stringify(b.chosen_window)}, ${expires.toISOString()})
+              ${JSON.stringify(b.chosen_window)}, ${expires.toISOString()}, ${b.deposit_per_head_cents}, ${deposit})
       RETURNING *`;
     await tx`UPDATE quote_requests SET status='approved',quote_id=${row!.id}::uuid,updated_at=now() WHERE id=${b.quote_request_id}::uuid`;
 
@@ -600,10 +634,12 @@ adminRoutes.post("/requests/:id/book", async (c) => {
   const result = await sql.begin(async (tx) => {
     const [plan] = await tx`SELECT * FROM activity_requests WHERE id=${id}::uuid FOR UPDATE`;
     if (plan?.status !== "accepted") throw conflict("request_not_bookable", "Accept the quote before booking");
-    const [accepted] = await tx`SELECT total_cents FROM quotes WHERE id=${quote.id}::uuid AND status='accepted'`;
-    const [paid] = await tx`SELECT coalesce(sum(amount_cents),0)::bigint AS total FROM payments
-      WHERE request_id=${id}::uuid AND kind='activity' AND status='captured'`;
-    if (!accepted || Number(paid!.total) < Number(accepted.total_cents)) throw conflict("payment_required", "Confirm full payment before booking");
+    const [accepted] = await tx`SELECT 1 FROM quotes WHERE id=${quote.id}::uuid AND status='accepted'`;
+    // The same sums as guard P0042: the quote and any accepted extra costs, against money held.
+    const [money] = await tx`SELECT plan_amount_due(${id}::uuid) AS due, plan_settled_cents(${id}::uuid) AS settled`;
+    if (!accepted || Number(money!.settled) < Number(money!.due)) throw conflict("payment_required", "Confirm full payment before booking");
+    const [waiting] = await tx`SELECT 1 FROM plan_change_proposals WHERE request_id=${id}::uuid AND status='open'`;
+    if (waiting) throw conflict("proposal_in_progress", "Wait for the organiser to answer your proposal, or withdraw it");
     const [booking] = await tx`
       INSERT INTO bookings (request_id, quote_id, venue_id, vendor, external_ref,
                             confirmation_url, booked_by, booked_at, status)

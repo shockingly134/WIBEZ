@@ -14,6 +14,8 @@ export type PaynowFacts = {
   quote: { status: string; total_cents: number; expires_at: string } | null;
   planStatus: string;
   paid: boolean;
+  /** Everything the plan owes: the quote plus accepted extra costs. */
+  due_cents?: number;
   /** Secure card checkout is connected. */
   cardsAvailable: boolean;
   now: number;
@@ -27,7 +29,8 @@ export type PaynowState =
   /** Past the quote's deadline. `claim_payment_id`: bank instructions were issued, so money may already be on its way. */
   | { kind: "expired"; claim_payment_id: string | null }
   | { kind: "pay_screen"; reason: "per_member" | "checkout" | "secure" }
-  | { kind: "show_qr"; amount_cents: number; received_cents: number; not_received: boolean };
+  /** `extra`: only an extra cost agreed after the quote is left, which has no deadline. */
+  | { kind: "show_qr"; amount_cents: number; received_cents: number; not_received: boolean; extra?: true };
 
 const OPEN = ["pending", "authorized"];
 const activity = (rows: readonly PaymentRow[]) => rows.filter((r) => r.kind === "activity" && r.status !== "cancelled");
@@ -38,10 +41,19 @@ export function currentSinglePayment<T extends PaymentRow>(rows: readonly T[]): 
   return [...single].reverse().find((r) => OPEN.includes(r.status)) ?? single.at(-1);
 }
 
-export function paynowState({ rows, quote, planStatus, paid, cardsAvailable, now }: PaynowFacts): PaynowState {
+export function paynowState({ rows, quote, planStatus, paid, due_cents, cardsAvailable, now }: PaynowFacts): PaynowState {
   if (paid) return { kind: "paid" };
   if (!quote || quote.status !== "accepted" || ["cancelled", "declined", "expired"].includes(planStatus)) return { kind: "closed" };
   const live = activity(rows);
+  const captured = live.filter((r) => r.status === "captured").reduce((sum, r) => sum + r.amount_cents, 0);
+  const due = due_cents ?? quote.total_cents;
+  // The quote is covered and more is owed: one transfer, whatever the quote used.
+  if (captured >= quote.total_cents && due > captured) {
+    const current = currentSinglePayment(live);
+    const open = current && OPEN.includes(current.status) ? current : undefined;
+    if (open?.status === "authorized") return { kind: "claimed", amount_cents: open.amount_cents };
+    return { kind: "show_qr", amount_cents: open?.amount_cents ?? due - captured, received_cents: captured, not_received: current?.status === "failed", extra: true };
+  }
   if (live.some((r) => r.collection_mode === "per_member")) return { kind: "pay_screen", reason: "per_member" };
   if (live.some((r) => ["creating", "open", "paid"].includes(r.checkout_status ?? ""))) return { kind: "pay_screen", reason: "checkout" };
 
@@ -54,11 +66,10 @@ export function paynowState({ rows, quote, planStatus, paid, cardsAvailable, now
   if (open && open.rail !== "paynow") return { kind: "pay_screen", reason: "secure" };
   if (cardsAvailable && !live.some((r) => r.rail === "paynow")) return { kind: "pay_screen", reason: "secure" };
 
-  const received = live.filter((r) => r.status === "captured").reduce((sum, r) => sum + r.amount_cents, 0);
   return {
     kind: "show_qr",
-    amount_cents: open?.amount_cents ?? quote.total_cents - received,
-    received_cents: received,
+    amount_cents: open?.amount_cents ?? due - captured,
+    received_cents: captured,
     not_received: current?.status === "failed",
   };
 }

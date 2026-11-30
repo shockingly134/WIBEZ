@@ -138,6 +138,9 @@ stripeWebhookRoutes.post("/webhooks/stripe", async c => {
   await sql.begin(async tx => {
     const [inserted] = await tx`INSERT INTO stripe_events(id,type) VALUES(${event.id},${event.type}) ON CONFLICT DO NOTHING RETURNING id`;
     if (!inserted || !relevant || !metadata?.checkout_id || !z.string().uuid().safeParse(metadata.checkout_id).success) return;
+    // Plan first, as everywhere that records money: a capture can add a refund on a closed plan.
+    await tx`SELECT r.id FROM activity_requests r JOIN payments p ON p.request_id=r.id JOIN merchant_checkouts mc ON mc.payment_id=p.id
+      WHERE mc.id=${metadata.checkout_id} FOR UPDATE OF r`;
     const [checkout] = await tx`SELECT * FROM merchant_checkouts WHERE id=${metadata.checkout_id} FOR UPDATE`;
     if (!checkout || (checkout.stripe_session_id && checkout.stripe_session_id !== session.id)) throw badRequest("checkout_mismatch", "Payment session does not match");
     if (checkout.status === "paid") return;

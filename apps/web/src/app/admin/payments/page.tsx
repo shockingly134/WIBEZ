@@ -38,7 +38,7 @@ export default async function AdminPaymentsPage({ searchParams }: { searchParams
               Due {plan.quote_total_cents === null ? "—" : formatCentsSGD(plan.quote_total_cents)} · received {formatCentsSGD(plan.captured_cents)} · claimed {formatCentsSGD(plan.collected_cents)}
             </p>
             {CLOSED.includes(plan.request_status) && (
-              <p className="text-sm text-amber-300">This plan is {plan.request_status}. Anything received has to be refunded by hand.</p>
+              <p className="text-sm text-amber-300">This plan is {plan.request_status}. Anything marked received gets a pending refund to send by hand.</p>
             )}
             {plan.payments.map((p) => <PaymentClaim key={p.id} payment={p} requestId={plan.request_id} from="queue" />)}
           </section>

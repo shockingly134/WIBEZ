@@ -55,7 +55,7 @@ Plans with no booking: Plan → Review → Confirmed → Completed.
 
 - Advice (PR 2c, migration 0044, table `plan_change_advice`): `GET /change-suggestions/:sid/model-input`, `POST .../check-output`, `.../check-failed`, `.../device-check`, all for the organiser who sent the request. `GET /admin/requests/:id` returns `change_advice`. Postgres holds no state that rejects, and refuses a verified concern without a citation.
 
-Apply migrations `0040_graceful_random.sql`, `0041_cute_colonel_america.sql`, `0042_plan_carry_votes.sql`, `0043_plan_conversation.sql` and `0044_change_advice.sql` before deploying the API and clients. Payment before booking adds no migration. Older clients that omit confirmation fields receive a validation error, and older clients that send a quote revision are told to suggest a change.
+Apply migrations `0040_graceful_random.sql`, `0041_cute_colonel_america.sql`, `0042_plan_carry_votes.sql`, `0043_plan_conversation.sql`, `0044_change_advice.sql` and `0045_refunds_and_deposits.sql` before deploying the API and clients. Payment before booking adds no migration. Older clients that omit confirmation fields receive a validation error, and older clients that send a quote revision are told to suggest a change.
 
 ## Money
 
@@ -65,7 +65,17 @@ Apply migrations `0040_graceful_random.sql`, `0041_cute_colonel_america.sql`, `0
 - If the venue cannot book, the admin offers alternatives; if the group declines, the plan is cancelled with a full refund, approved by the admin.
 - A no-show deposit is a refundable line inside the PayNow amount, charged or refunded by the admin after the plan's time.
 
-Cancellation fees, refunds and the deposit are not built yet (PR 4).
+### Refunds, fees and the deposit (PR 4)
+
+WIBEZ sends no money. A `refunds` row says what the admin owes by hand, against one payment; **Mark sent** records that they made the transfer.
+
+- **Closing before Booked** (member cancel, admin decline, any status change in Postgres) adds a pending full refund for each captured payment. So does money captured on a plan that is already closed.
+- **Cancelling a booked plan** takes the venue's fee in integer cents (`POST /admin/requests/:id/cancel-booking`). WIBEZ's 10% of that fee is rounded down. Everything else received, including the platform fee and any deposit, becomes pending refunds shared across the payments in proportion (largest remainder). Postgres refuses to close a booked plan without this record (P0048), and refuses a fee plus share above what was received.
+- **Limits** (migration 0045): the refunds on a payment never exceed it, including two at once (P0046); a sent or cancelled refund cannot be edited (P0047). A payment becomes `refunded` only when all of it is recorded as sent.
+- **Corrections.** The admin can cancel a pending refund with a reason, and put a cancelled one back once.
+- **Deposit.** The quote takes an optional amount per person; it is added to the total and shown as its own line. After a booked plan's time, the admin records attendance and settles once: one head's deposit is kept for each recorded no-show (excused is not a no-show), and the rest is added as refunds. With per-member collection a no-show's own share gets nothing back while the shares of those who came can hold the refund. Once settled, the booking can no longer be cancelled.
+- **Asking to cancel a booking.** The organiser, group owner or group admin taps **Ask WIBEZ to cancel**; the plan stays booked. Booked plans waiting on the admin are listed on the console's Refunds page.
+- **Seen by** every member: refunds (amount, status, reason) and a booked cancellation's breakdown. The admin's notes and bank references are not shown.
 
 ### Payment before booking (PR 3)
 
@@ -75,7 +85,7 @@ PayNow transfers are manual: WIBEZ does not move money and is not told when it m
 - **Deadline.** Payment is refused after the accepted quote's `expires_at`, and the QR card shows that time. A member who already sent money can still tap "I've paid" so the admin checks. There is no way yet to extend the deadline of an accepted quote.
 - **Short or missing transfers.** The admin records the amount that arrived, or "Not received". For the one-payer QR, the finished row stays as the record and the next QR asks only for what is still owed. A per-member share that was short or not received has no retry yet.
 - **Console.** Payments lists claims by plan; the plan page shows what is due, received and claimed, and offers Book once paid in full. Postgres refuses booking before that (P0042).
-- **Closed plans.** Money that landed is still recorded; the response says `refund_required` and the console says to refund it by hand. No refund is recorded or sent by WIBEZ yet.
+- **Closed plans.** Money that landed is still recorded; the response says `refund_required` and a pending refund is added (see below).
 - On capture, the payer and the organiser are told privately.
 
 ## Venue details and admin questions
@@ -110,8 +120,11 @@ PayNow transfers are manual: WIBEZ does not move money and is not told when it m
 ## After the quote is accepted
 
 - Once the quote is accepted, the organiser cannot suggest changes any more; they can still reply when the admin opens a conversation.
-- Admin-proposed changes (next point) are not built yet; they move to the payments and refunds work (PR 4).
 - **The admin can propose a change** to a paid plan awaiting booking whenever something would stop it being booked exactly as confirmed: new costs or additions, a different time, or the venue cannot book. The organiser accepts it or cancels with a full refund.
+  - One proposal can be open, with one to three options (label, optional new time, extra cost). Booking waits for the answer.
+  - Accepting a new time moves the plan and keeps votes. The quote record keeps the old time, and a booking already made is changed with the venue by hand.
+  - Accepting an extra cost raises what is due. It is paid by one PayNow transfer, even on a per-member plan, with no deadline. Booking waits for it (P0042). Card checkout does not take it.
+  - **Venue fell through after Booked:** the plan stays booked while alternatives are offered. If the organiser declines, the admin cancels with a fee of 0 (a fee is refused) and a full refund.
 
 ## Private notifications
 

@@ -11,6 +11,7 @@ import {
   canEditPlan,
   canVote,
   chosenTime,
+  isStewardRole,
   isUpcoming,
   withDefaultEnd,
 } from "@wibez/core";
@@ -26,6 +27,8 @@ import { plansForViewer } from "../services/plan-privacy";
 import { requireQuoteTime } from "../services/quote-workflow";
 import { addToBookingNote, withdrawOpenSuggestions } from "../services/plan-conversation";
 import { paymentSummaries } from "../services/plan-payments";
+import { cancellationBreakdown, planRefunds } from "../services/refunds";
+import { cancelRequested, planProposals } from "../services/change-proposals";
 
 const ok: typeof rawOk = (c, data, status) => rawOk(c, plansForViewer(data, c.get("actor")), status);
 
@@ -381,7 +384,8 @@ requestRoutes.get("/me/upcoming-plans", async (c) => {
 requestRoutes.get("/requests/:id", async (c) => {
   const actor = c.get("actor");
   const req = await loadRequest(c.req.param("id"));
-  await requireMember(req.group_id as string, actor);
+  const role = await requireMember(req.group_id as string, actor);
+  const isOrganiser = (req.organiser_id ?? req.created_by) === actor.id;
 
   const votes = await sql`
     SELECT v.user_id, v.vote, v.window_prefs, v.voted_at, u.display_name
@@ -405,6 +409,13 @@ requestRoutes.get("/requests/:id", async (c) => {
     ...tally(votes, ((req.preferred_windows ?? []) as unknown[]).length),
     quote: quote ?? null,
     booking: booking ?? null,
+    refunds: await planRefunds(sql, req.id as string),
+    cancellation: await cancellationBreakdown(sql, req.id as string),
+    // The same people as the private conversation: the organiser and a platform admin.
+    open_proposal: isOrganiser || actor.role === "admin"
+      ? (await planProposals(sql, req.id as string)).find((p) => p.status === "open") ?? null
+      : null,
+    cancel_requested: isStewardRole({ isOrganiser, role }) && req.status === "booked" && await cancelRequested(sql, req.id as string),
   });
 });
 
@@ -786,7 +797,8 @@ requestRoutes.post("/requests/:id/cancel", async (c) => {
     await withdrawOpenSuggestions(tx, req.id as string, "The plan was cancelled, so the open change request was withdrawn.");
     return cancelled!;
   }).catch((error: unknown) => { throw toQueueError(error); });
-  return ok(c, row);
+  // Postgres has already added a full pending refund for anything received.
+  return ok(c, { ...row, refunds: await planRefunds(sql, req.id as string) });
 });
 
 /** Accepting a quote is the group's decision, never the admin's. */

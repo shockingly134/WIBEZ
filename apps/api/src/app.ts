@@ -129,6 +129,9 @@ export function createApp() {
     if (code === "P0024") return fail(c, new HttpError(403, "not_a_member", "You are not a member of this group"));
     if (code === "P0025") return fail(c, new HttpError(409, "suggestions_not_shared", "Share these options with the group first."));
     if (code === "P0019") return fail(c, new HttpError(409, "payment_plan_mismatch", "That payment belongs to another member or plan"));
+    // Refund rules (0045), for writes outside the queue wrapper.
+    if (code === "P0046") return fail(c, new HttpError(409, "refund_exceeds_payment", "That would exceed the money received"));
+    if (code === "P0047") return fail(c, new HttpError(409, "refund_not_editable", "This money record can no longer be changed"));
     if (code === "22P02") {
       return fail(c, new HttpError(400, "invalid_id", "That is not a valid id"));
     }

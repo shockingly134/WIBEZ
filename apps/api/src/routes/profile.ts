@@ -227,6 +227,11 @@ profileRoutes.get("/me/export", async (c) => {
            p.created_at, p.captured_at, p.refunded_at, p.confirmed_at
     FROM payments p JOIN activity_requests r ON r.id = p.request_id
     WHERE p.user_id = ${me} ORDER BY p.created_at`;
+  // Refunds of this account's own transfers; the admin's notes are not included.
+  const refunds = await sql`
+    SELECT r.title, f.amount_cents, f.reason, f.status, f.created_at, f.sent_at
+    FROM refunds f JOIN payments p ON p.id = f.payment_id JOIN activity_requests r ON r.id = f.request_id
+    WHERE p.user_id = ${me} ORDER BY f.created_at`;
   const expenses = await sql`
     SELECT g.name AS group_name, e.id, e.description, e.total_cents, e.split_mode,
            e.collected_by, e.paid_by = ${me} AS paid_by_me, e.created_by = ${me} AS created_by_me,
@@ -304,7 +309,7 @@ profileRoutes.get("/me/export", async (c) => {
     payout_proxy: payout_proxy ?? null,
     groups, planning_constraints, planning_profile, invites_created, messages, reactions,
     plans, plan_messages, plan_change_suggestions, votes, nudges, attendance,
-    payments, expenses, expense_shares, settlements,
+    payments, refunds, expenses, expense_shares, settlements,
     posts, comments, likes, event_interests,
     follows, connections, stories, photos,
     reports_filed, blocks,

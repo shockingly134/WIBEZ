@@ -367,3 +367,11 @@ describe("an accepted quote says where payment stands", () => {
     expect(sentence).toBe("The payment deadline has passed, so don't send money for this quote. Not booked yet.");
   });
 });
+
+describe("money agreed after the quote", () => {
+  const viewer = { isOrganiser: true, organiserName: null, canAccept: true };
+  it("says an extra cost is still to pay on a booked plan", () => {
+    const plan = { status: "booked" as const, needs_booking: true, paid: false, payment_summary: { due_cents: 9800, captured_cents: 8800, claimed_cents: 0 } };
+    expect(nextStep(plan, viewer)).toBe("WIBEZ has confirmed this booking. An extra cost you agreed to is still to be paid below.");
+  });
+});

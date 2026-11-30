@@ -1,12 +1,16 @@
 import { Hono } from "hono";
 import { ok } from "../http";
 import { requireAuth } from "../middleware/auth";
+import { askToCancel, respondToProposal } from "../services/change-proposals";
 import { changeCheckModelInput, failChangeCheck, submitChangeCheck, submitDeviceCheck } from "../services/change-check";
 import { readConversation, sendOrganiserMessage, submitSuggestion, withdrawSuggestion } from "../services/plan-conversation";
 
 /** The organiser's side of the private conversation; the admin's side is in routes/admin.ts. */
 export const planConversationRoutes = new Hono();
 for (const path of ["/requests/:id/conversation", "/requests/:id/conversation/messages", "/requests/:id/change-suggestions", "/requests/:id/change-suggestions/:suggestionId/withdraw"]) {
+  planConversationRoutes.use(path, requireAuth);
+}
+for (const path of ["/requests/:id/conversation/cancel-request", "/requests/:id/proposals/:proposalId/respond"]) {
   planConversationRoutes.use(path, requireAuth);
 }
 const body = (c: { req: { json: () => Promise<unknown> } }) => c.req.json().catch(() => null);
@@ -20,6 +24,13 @@ planConversationRoutes.post("/requests/:id/change-suggestions", async (c) => {
 });
 planConversationRoutes.post("/requests/:id/change-suggestions/:suggestionId/withdraw", async (c) =>
   ok(c, await withdrawSuggestion(c.get("actor"), c.req.param("id"), c.req.param("suggestionId"))));
+
+planConversationRoutes.post("/requests/:id/conversation/cancel-request", async (c) => {
+  const { created } = await askToCancel(c.get("actor"), c.req.param("id"), await body(c));
+  return ok(c, { requested: true }, created ? 201 : 200);
+});
+planConversationRoutes.post("/requests/:id/proposals/:proposalId/respond", async (c) =>
+  ok(c, await respondToProposal(c.get("actor"), c.req.param("id"), c.req.param("proposalId"), await body(c))));
 
 /** W's advice, run by the organiser's browser. None of these changes the request's status. */
 planConversationRoutes.use("/change-suggestions/:suggestionId/*", requireAuth, async (c, next) => {

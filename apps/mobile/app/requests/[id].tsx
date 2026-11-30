@@ -11,7 +11,7 @@ import { money, sgTime as sgDate } from "@/lib/format";
 import { displayVotes, optionCounts, windowLabel, type Me } from "@/lib/plan-card";
 import { usePlanCards } from "@/lib/use-plan-cards";
 import {
-  CANCEL_CONFIRM, REBOOKABLE_STATUSES, attendanceGroups, attendanceSections, hasActions, nextStep,
+  REBOOKABLE_STATUSES, attendanceGroups, attendanceSections, hasActions, nextStep,
   planActions, planTimeline, popularWindow, type GroupRole, type PlanActionKind,
 } from "@/lib/plan-page";
 import {
@@ -23,6 +23,8 @@ import { PlanConversationPanel } from "@/components/plan-conversation";
 import { PlanTimeline } from "@/components/plan-timeline";
 import { PlanActionBar } from "@/components/plan-action-bar";
 import { PlanPayment } from "@/components/paynow-panel";
+import { CancelBookingRequest, ProposalCard, RefundsCard } from "@/components/plan-money";
+import { cancelConfirm } from "@/lib/plan-money";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 import { activityLabel } from "@/lib/plan-activities";
 
@@ -32,6 +34,7 @@ type Quote = {
   terms?: { kind: string; quote: string; source_url: string }[];
   venue_total_cents: number; platform_fee_cents: number;
   total_cents: number; per_head_cents: number; expires_at: string; status: string;
+  deposit_cents?: number; deposit_per_head_cents?: number;
 } | null;
 
 const tabular = { fontVariant: ["tabular-nums" as const] };
@@ -91,7 +94,7 @@ export default function RequestScreen() {
   }, [entryUpdated, dataUpdated]);
 
   // A claim or a confirmed payment leaves the plan row untouched, so watch the money too.
-  const moneyKey = (s?: { captured_cents: number; claimed_cents: number }) => s ? `${s.captured_cents}:${s.claimed_cents}` : "";
+  const moneyKey = (s?: { due_cents: number; captured_cents: number; claimed_cents: number }) => s ? `${s.due_cents}:${s.captured_cents}:${s.claimed_cents}` : "";
   const entryMoney = moneyKey(entry?.server.payment_summary);
   const dataMoney = moneyKey(data?.payment_summary);
   useEffect(() => {
@@ -122,9 +125,15 @@ export default function RequestScreen() {
   });
   const barShown = hasActions(actions);
   const canAccept = actions.primary === "accept_quote";
+  const quotedStart = quote?.booking_snapshot?.chosen_window?.start;
+  const planWindow = windows[r.selected_window_index ?? 0];
+  const movedTo = ["accepted", "booked"].includes(r.status) && quotedStart && planWindow
+    && Date.parse(planWindow.start) !== Date.parse(quotedStart) ? planWindow : null;
 
   const timeline = planTimeline(r);
-  const sentence = nextStep({ ...r, pay_by: quote?.status === "accepted" ? quote.expires_at : null }, {
+  // Once the quote is covered, only an agreed extra cost is left, and it has no deadline.
+  const extraOnly = !!quote && (r.payment_summary?.captured_cents ?? 0) >= quote.total_cents;
+  const sentence = nextStep({ ...r, pay_by: quote?.status === "accepted" && !extraOnly ? quote.expires_at : null }, {
     isOrganiser, canAccept, organiserName: entry?.server.organiser_name
       ?? (members.data ?? []).find((m) => m.user_id === (r.organiser_id ?? r.created_by))?.display_name ?? null,
   });
@@ -164,7 +173,7 @@ export default function RequestScreen() {
       void confirmReview();
     } else if (kind === "cancel") {
       confirmAction(
-        CANCEL_CONFIRM.title, CANCEL_CONFIRM.message,
+        cancelConfirm(r).title, cancelConfirm(r).message,
         () => run("cancel", async () => { await api.cancelRequest(id!); await refreshAll(); }, "Couldn't cancel."),
         "Cancel plan", { dismissLabel: "Keep plan" },
       );
@@ -230,6 +239,10 @@ export default function RequestScreen() {
 
         {isOrganiser && r.needs_booking && !archived && !["draft", "voting", "cancelled", "declined", "expired", "booked"].includes(r.status) && <QuoteWorkflowPanel plan={r} quoteId={quote?.id ?? null} onChanged={refreshAll} />}
 
+        {isOrganiser && !archived && r.open_proposal && <ProposalCard planId={r.id} status={r.status} proposal={r.open_proposal} onChanged={refreshAll} />}
+
+        <RefundsCard refunds={r.refunds ?? []} cancellation={r.cancellation ?? null} />
+
         {isOrganiser && !["draft", "voting"].includes(r.status) && <PlanConversationPanel plan={r} refreshKey={talkKey} onChanged={reload} />}
 
         <Card style={{ gap: space.md }}>
@@ -265,6 +278,8 @@ export default function RequestScreen() {
             <Text style={styles.sub}>{quote.booking_snapshot?.venue_name ?? r.venue_preference} · {activityLabel(quote.booking_snapshot?.activity_type ?? r.activity_type)}</Text>
             <Text style={styles.quiet}>{quote.headcount ?? quote.booking_snapshot?.headcount ?? r.headcount_requested} people · booking number, independent of votes</Text>
             {quote.booking_snapshot?.chosen_window && <Text style={styles.quiet}>{windowLabel(quote.booking_snapshot.chosen_window)}</Text>}
+            {/* An accepted alternative moves the plan after the quote was written. */}
+            {movedTo && <Text style={styles.sectionHead}>Since changed to {windowLabel(movedTo)}</Text>}
             <View style={styles.perHeadRow}>
               <Text style={styles.perHead}>{money(quote.per_head_cents)}</Text>
               <Text style={styles.perHeadLabel}>each</Text>
@@ -282,6 +297,10 @@ export default function RequestScreen() {
                 <Text style={styles.lineLabel}>WIBEZ fee</Text>
                 <Text style={styles.lineValue}>{money(quote.platform_fee_cents)}</Text>
               </View>
+              {!!quote.deposit_cents && <View style={styles.line}>
+                <Text style={styles.lineLabel}>Refundable no-show deposit</Text>
+                <Text style={styles.lineValue}>{money(quote.deposit_cents)}</Text>
+              </View>}
               <View style={[styles.line, styles.total]}>
                 <Text style={styles.totalLabel}>Total</Text>
                 <Text style={styles.totalValue}>{money(quote.total_cents)}</Text>
@@ -289,8 +308,9 @@ export default function RequestScreen() {
             </View>
 
             {!!quote.terms?.length && <View style={{ gap: space.sm }}><SectionLabel>Booking terms</SectionLabel>{quote.terms.map((term, i) => <Text key={i} style={styles.quiet} onPress={() => void Linking.openURL(term.source_url)} accessibilityRole="link">{term.kind.replace(/_/g, " ")}: {term.quote}</Text>)}</View>}
-            {r.status === "accepted" && !archived && (
-              <PlanPayment planId={r.id} planStatus={r.status} quote={quote} paid={!!r.paid}
+            {!!quote.deposit_cents && <Text style={styles.quiet}>The deposit is {money(quote.deposit_per_head_cents ?? 0)} a person, inside the total. After the plan, WIBEZ keeps it for anyone who didn&apos;t turn up and refunds the rest.</Text>}
+            {(r.status === "accepted" || (r.status === "booked" && r.paid === false)) && !archived && (
+              <PlanPayment planId={r.id} planStatus={r.status} quote={quote} paid={!!r.paid} dueCents={r.payment_summary?.due_cents}
                 refreshKey={`${talkKey}:${entryMoney}`} onChanged={refreshAll} />
             )}
             {r.status === "quoted" && (
@@ -300,6 +320,10 @@ export default function RequestScreen() {
             )}
           </LinearGradient>
         ) : null}
+
+        {r.status === "booked" && !archived && (isOrganiser || role === "owner" || role === "admin") && (
+          <CancelBookingRequest planId={r.id} requested={!!r.cancel_requested} onChanged={refreshAll} />
+        )}
 
         <Card style={{ gap: space.md }}>
           <SectionLabel>Who&apos;s in</SectionLabel>

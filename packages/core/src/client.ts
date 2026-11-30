@@ -2,6 +2,10 @@ import type { ConfirmPlanInput, PlanReviewSettings } from "./plan-review";
 import type { RequestQuoteInput, QuoteRequest, QuoteWorkflow } from "./quote-workflow";
 import type { QuoteDraftFailed, QuoteDraftGenerationState, QuoteDraftModelInput, QuoteDraftSubmit } from "./quote-draft";
 import type { UpcomingPlans } from "./plan-policy";
+import type {
+  AdminRefund, BookedAttention, CancelBookingInput, CancellationBreakdown, ChangeProposal, CreateProposalInput, PlanRefund,
+  RefundSendInput, RespondProposalInput,
+} from "./cancellation";
 import type { ChangeSuggestion, ChangeSuggestionInput, PlanConversation, PlanConversationState, PlanMessage, SuggestionApproval } from "./change-suggestions";
 import type { ChangeCheckFailed, ChangeCheckModelInput, ChangeCheckSubmit, DeviceCheck, SubmittedChangeSuggestion } from "./change-advice";
 import { PlanClashQuerySchema, type PlanClashQuery, type PlanClashResult } from "./plan-clashes";
@@ -332,7 +336,14 @@ export function createClient(opts: ClientOptions) {
     createRequest: (groupId: string, body: CreateActivityRequest) =>
       request<ActivityRequest>("POST", `/groups/${groupId}/requests`, body),
     getRequest: (id: string) =>
-      request<ActivityRequest & { votes: unknown[]; quote: unknown; booking: unknown; paid?: boolean; payment_summary?: PaymentSummary }>(
+      request<ActivityRequest & {
+        votes: unknown[]; quote: unknown; booking: unknown; paid?: boolean; payment_summary?: PaymentSummary;
+        /** Money WIBEZ owes back or has sent back on this plan, shown to every member. */
+        refunds?: PlanRefund[]; cancellation?: CancellationBreakdown | null;
+        /** Only the organiser (and a platform admin) is given this. */
+        open_proposal?: ChangeProposal | null;
+        cancel_requested?: boolean;
+      }>(
         "GET", `/requests/${id}`),
     /** `planVersion` is the version on screen; a stale one is a 409, not a vote. */
     vote: (id: string, vote: Vote, windowPrefs: number[] = [], planVersion?: number) =>
@@ -341,7 +352,12 @@ export function createClient(opts: ClientOptions) {
         { vote, window_prefs: windowPrefs, ...(planVersion ? { plan_version: planVersion } : {}) }),
     submitRequest: (id: string) =>
       request<{ request: ActivityRequest; priority: unknown }>("POST", `/requests/${id}/submit`),
-    cancelRequest: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/cancel`),
+    cancelRequest: (id: string) => request<ActivityRequest & { refunds?: PlanRefund[] }>("POST", `/requests/${id}/cancel`),
+    /** Asks WIBEZ to cancel a booked plan. Only the admin can cancel it. */
+    requestBookingCancellation: (id: string, note?: string) =>
+      request<{ requested: boolean }>("POST", `/requests/${id}/conversation/cancel-request`, note ? { note } : {}),
+    respondToProposal: (id: string, proposalId: string, body: RespondProposalInput) =>
+      request<ChangeProposal>("POST", `/requests/${id}/proposals/${proposalId}/respond`, body),
     acceptQuote: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/accept-quote`),
     rejectQuote: (id: string, quoteId: string) => request<ActivityRequest>("POST", `/requests/${id}/reject-quote`, { quote_id: quoteId }),
     /** The private organiser and admin conversation, with the change requests. */
@@ -547,7 +563,9 @@ export function createClient(opts: ClientOptions) {
     paynow: (requestId: string, paymentId?: string) => request<{
       payment_id: string; reference: string; qr_payload: string;
       amount_cents: number; per_head_cents: number; payee: string;
-      status: string; confirmation: "manual"; expires_at: string;
+      status: string; confirmation: "manual";
+      /** null for an extra cost agreed after the quote was paid: it has no deadline. */
+      expires_at: string | null;
     }>("GET", `/requests/${requestId}/paynow${paymentId ? `?payment_id=${encodeURIComponent(paymentId)}` : ""}`),
     markPaid: (requestId: string, note?: string, paymentId?: string) =>
       request<{ id: string; status: string; reference: string; message: string }>(
@@ -674,7 +692,7 @@ export function createClient(opts: ClientOptions) {
         quote_request_id: string;
         line_items: LineItem[];
         chosen_window: { start: string; end: string };
-        headcount?: number; ttl_hours?: number;
+        headcount?: number; ttl_hours?: number; deposit_per_head_cents?: number;
       }) => request<Record<string, unknown>>("POST", `/admin/requests/${id}/quote`, body),
       sendConversationMessage: (id: string, body: string) =>
         request<PlanMessage>("POST", `/admin/requests/${id}/conversation/messages`, { body }),
@@ -685,6 +703,18 @@ export function createClient(opts: ClientOptions) {
           needsNewPrice === undefined ? {} : { needs_new_price: needsNewPrice }),
       refuseSuggestion: (suggestionId: string, reason: string) =>
         request<ChangeSuggestion>("POST", `/admin/change-suggestions/${suggestionId}/refuse`, { reason }),
+      /** Money owed back. WIBEZ sends none of it: `sendRefund` records a transfer made by hand. */
+      refunds: (status: "pending" | "sent" | "cancelled" = "pending") => request<AdminRefund[]>("GET", `/admin/refunds?status=${status}`),
+      sendRefund: (refundId: string, body: RefundSendInput = {}) => request<unknown>("POST", `/admin/refunds/${refundId}/send`, body),
+      cancelRefund: (refundId: string, note: string) => request<unknown>("POST", `/admin/refunds/${refundId}/cancel`, { note }),
+      restoreRefund: (refundId: string) => request<unknown>("POST", `/admin/refunds/${refundId}/restore`, {}),
+      bookedAttention: () => request<BookedAttention[]>("GET", "/admin/booked-attention"),
+      cancelBooking: (id: string, body: CancelBookingInput) =>
+        request<{ cancellation: CancellationBreakdown; refunds: PlanRefund[] }>("POST", `/admin/requests/${id}/cancel-booking`, body),
+      settleDeposit: (id: string) => request<unknown>("POST", `/admin/requests/${id}/deposit/settle`, {}),
+      createProposal: (id: string, body: CreateProposalInput) => request<ChangeProposal>("POST", `/admin/requests/${id}/proposals`, body),
+      withdrawProposal: (id: string, proposalId: string) =>
+        request<ChangeProposal>("POST", `/admin/requests/${id}/proposals/${proposalId}/withdraw`, {}),
       book: (id: string, body: { vendor: string; external_ref?: string; confirmation_url?: string; venue_id?: string }) =>
         request<Record<string, unknown>>("POST", `/admin/requests/${id}/book`, body),
       reports: () => request<Record<string, unknown>[]>("GET", "/admin/reports"),

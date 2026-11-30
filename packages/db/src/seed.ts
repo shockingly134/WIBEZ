@@ -168,6 +168,7 @@ async function main() {
       user_follows, user_connections, user_stories, social_images,
       match_results, match_runs, match_pool,
       event_interests, post_comments, post_likes, post_media, posts,
+      refunds, cancellation_charges, deposit_settlements, plan_change_proposals,
       payments, receipts, bookings, quotes,
       request_votes, activity_requests,
       threads, group_invites, group_members, groups,

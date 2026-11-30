@@ -566,6 +566,9 @@ export const quotes = pgTable("quotes", {
   chosen_window:      jsonb("chosen_window").notNull(),
   expires_at:         timestamp("expires_at", { withTimezone: true }).notNull(),
   status:             quoteStatusEnum("status").notNull().default("sent"),
+  /** The refundable no-show deposit inside total_cents: per head, and times the number booked. */
+  deposit_per_head_cents: integer("deposit_per_head_cents").notNull().default(0),
+  deposit_cents:      integer("deposit_cents").notNull().default(0),
   created_at:         timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   /** Target of bookings' composite key, so a booking cannot cite another plan's quote. */
@@ -637,6 +640,72 @@ export const payments = pgTable("payments", {
    *  a generated migration would have tried to create it a second time. */
   reference_key:  uniqueIndex("payments_reference_key").on(t.reference)
                     .where(sql`reference IS NOT NULL`),
+}));
+
+/**
+ * Money WIBEZ owes back, one row per payment it came from. WIBEZ never sends it:
+ * an admin makes the transfer by hand and records it. Migration 0045 keeps the
+ * rows on a payment from ever exceeding it.
+ */
+export const refunds = pgTable("refunds", {
+  id:             uuid("id").primaryKey().defaultRandom(),
+  request_id:     uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
+  payment_id:     uuid("payment_id").notNull().references(() => payments.id),
+  amount_cents:   integer("amount_cents").notNull(),
+  reason:         text("reason").notNull(),
+  status:         text("status").notNull().default("pending"),
+  approved_by:    uuid("approved_by").references(() => users.id),
+  sent_at:        timestamp("sent_at", { withTimezone: true }),
+  bank_reference: varchar("bank_reference", { length: 100 }),
+  note:           text("note"),
+  /** The cancelled refund this one puts back; each can be restored once. */
+  replaces_id:    uuid("replaces_id"),
+  created_at:     timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  replaces_unique: unique("refunds_replaces_key").on(t.replaces_id),
+  request_idx:     index("refunds_request_idx").on(t.request_id),
+  payment_idx:     index("refunds_payment_idx").on(t.payment_id),
+  status_idx:      index("refunds_status_idx").on(t.status, t.created_at),
+}));
+
+/** What cancelling a booked plan cost, as recorded at the time. */
+export const cancellationCharges = pgTable("cancellation_charges", {
+  request_id:      uuid("request_id").primaryKey().references(() => activityRequests.id, { onDelete: "cascade" }),
+  captured_cents:  integer("captured_cents").notNull(),
+  venue_fee_cents: integer("venue_fee_cents").notNull(),
+  wibez_fee_cents: integer("wibez_fee_cents").notNull(),
+  refund_cents:    integer("refund_cents").notNull(),
+  entered_by:      uuid("entered_by").notNull().references(() => users.id),
+  reason:          text("reason"),
+  created_at:      timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const depositSettlements = pgTable("deposit_settlements", {
+  request_id:    uuid("request_id").primaryKey().references(() => activityRequests.id, { onDelete: "cascade" }),
+  no_show_count: integer("no_show_count").notNull(),
+  charged_cents: integer("charged_cents").notNull(),
+  refund_cents:  integer("refund_cents").notNull(),
+  settled_by:    uuid("settled_by").notNull().references(() => users.id),
+  settled_at:    timestamp("settled_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** A change the admin proposes to a paid plan; the organiser accepts an option or cancels. */
+export const planChangeProposals = pgTable("plan_change_proposals", {
+  id:           uuid("id").primaryKey().defaultRandom(),
+  request_id:   uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
+  kind:         text("kind").notNull(),
+  proposed_by:  uuid("proposed_by").notNull().references(() => users.id),
+  message:      text("message").notNull(),
+  /** [{ label, chosen_window?: { start, end }, extra_cents }] */
+  options:      jsonb("options").notNull(),
+  status:       text("status").notNull().default("open"),
+  chosen_index: integer("chosen_index"),
+  responded_by: uuid("responded_by").references(() => users.id),
+  responded_at: timestamp("responded_at", { withTimezone: true }),
+  created_at:   timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  one_open:    uniqueIndex("plan_change_proposals_one_open").on(t.request_id).where(sql`${t.status} = 'open'`),
+  request_idx: index("plan_change_proposals_request_idx").on(t.request_id, t.created_at),
 }));
 
 /** Payment instructions and provider checkout state are separate from the ledger. */

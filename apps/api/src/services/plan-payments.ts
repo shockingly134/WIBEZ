@@ -6,17 +6,19 @@ export type PlanPayment = { paid: boolean; payment_summary: PaymentSummary };
 
 /**
  * What each plan owes and what has landed, in integer cents. Due is the accepted
- * quote's total (0 before one is accepted). Captured is money an admin has seen
- * in the account; claimed is a member saying they sent it, which counts for
- * nothing until then. `paid` uses the same sum as booking (guard P0042).
+ * quote's total plus any accepted extra costs (0 before a quote is accepted).
+ * Captured is money an admin has seen arrive, including any since refunded;
+ * claimed is a member saying they sent it, which counts for nothing until then.
+ * `paid` uses the same Postgres sums as booking (guard P0042): captured, less
+ * refunds other than a returned deposit, covers what is due.
  */
 export async function paymentSummaries(db: DatabaseSql, requestIds: string[]): Promise<Map<string, PlanPayment>> {
   if (requestIds.length === 0) return new Map();
   const rows = await db`
     SELECT r.id,
-      coalesce((SELECT q.total_cents FROM quotes q WHERE q.request_id = r.id AND q.status = 'accepted'
-                ORDER BY q.created_at DESC LIMIT 1), 0) AS due_cents,
-      coalesce(sum(p.amount_cents) FILTER (WHERE p.status = 'captured'), 0) AS captured_cents,
+      coalesce(plan_amount_due(r.id), 0) AS due_cents,
+      plan_settled_cents(r.id) AS settled_cents,
+      coalesce(sum(p.amount_cents) FILTER (WHERE p.status IN ('captured','refunded')), 0) AS captured_cents,
       coalesce(sum(p.amount_cents) FILTER (WHERE p.status = 'authorized'), 0) AS claimed_cents
     FROM activity_requests r
     LEFT JOIN payments p ON p.request_id = r.id AND p.kind = 'activity'
@@ -29,9 +31,20 @@ export async function paymentSummaries(db: DatabaseSql, requestIds: string[]): P
       captured_cents: Number(row.captured_cents),
       claimed_cents: Number(row.claimed_cents),
     };
-    const paid = payment_summary.due_cents > 0 && payment_summary.captured_cents >= payment_summary.due_cents;
+    const paid = payment_summary.due_cents > 0 && Number(row.settled_cents) >= payment_summary.due_cents;
     return [row.id as string, { paid, payment_summary }];
   }));
+}
+
+/**
+ * For taking another transfer: what is still owed, and whether only an accepted
+ * extra cost is left. The quote's deadline governs the quote; once it is covered,
+ * an extra cost agreed later has no deadline of its own.
+ */
+export async function amountOutstanding(db: DatabaseSql, requestId: string, quoteTotalCents: number) {
+  const [row] = await db`SELECT coalesce(plan_amount_due(${requestId}::uuid), 0) AS due, plan_settled_cents(${requestId}::uuid) AS settled`;
+  const due = Number(row!.due), settled = Number(row!.settled);
+  return { outstanding: Math.max(0, due - settled), extrasOnly: settled >= quoteTotalCents && due > settled };
 }
 
 /**
@@ -43,7 +56,7 @@ export async function notifyPaymentReceived(payment: {
   id: string; payerId: string; organiserId: string; requestId: string; title: string; closed: boolean;
 }) {
   const body = payment.closed
-    ? `WIBEZ received a payment for ${payment.title}. This plan is closed, so it needs a refund from WIBEZ.`
+    ? `WIBEZ received a payment for ${payment.title}. This plan is closed, so WIBEZ will refund it.`
     : `WIBEZ received a payment for ${payment.title}.`;
   for (const userId of new Set([payment.payerId, payment.organiserId])) {
     await enqueueNotification({

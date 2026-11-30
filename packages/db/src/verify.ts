@@ -50,12 +50,22 @@ const TRIGGERS: [table: string, trigger: string][] = [
   ["plan_messages", "plan_message_guard"],
   ["plan_change_suggestions", "change_suggestion_guard"],
   ["activity_requests", "plan_booking_note_guard"],
+  // 0041 and 0045: booking, refunds and the booked-cancellation fee.
+  ["activity_requests", "quote_and_booking_stage"],
+  ["activity_requests", "refunds_on_close"],
+  ["payments", "payment_refund_guard"],
+  ["payments", "payment_capture_on_closed_plan"],
+  ["refunds", "refund_guard"],
+  ["cancellation_charges", "cancellation_charge_immutable"],
+  ["deposit_settlements", "deposit_settlement_immutable"],
+  ["plan_change_proposals", "change_proposal_guard"],
 ];
 
 const FUNCTIONS = [
   "transition_request", "is_active_member", "claim_host_run", "finish_host_run",
   "extend_host_run_lease", "grant_app_role",
   "require_live_private_owner", "require_live_planning_member", "purge_departed_planning_constraints",
+  "plan_amount_due", "plan_settled_cents", "add_full_refund",
   "require_live_suggestion_creator", "require_live_suggestion_reactor", "purge_departed_suggestion_drafts", "purge_departed_suggestion_sources",
 ];
 
@@ -77,13 +87,16 @@ const CONSTRAINTS = [
   "suggestions_hours_snippet_shape", "suggestions_no_booking_claims", "suggestion_reactions_value_known",
   "plan_change_suggestions_status_known", "plan_change_suggestions_not_empty", "plan_messages_body_present",
   "plan_change_advice_state_known", "plan_change_advice_verified_has_evidence",
+  "quotes_deposit_bounded", "refunds_amount_positive", "refunds_status_known", "refunds_sent_is_recorded",
+  "cancellation_charges_adds_up", "cancellation_charges_share_is_ten_percent",
+  "plan_change_proposals_options_valid", "plan_change_proposals_choice_matches",
 ];
 
 const UNIQUE_INDEXES = [
   "group_members_one_owner", "expenses_one_revision", "dev_messages_client_nonce_key",
   "activity_requests_intent_key", "host_runs_idempotency_key", "payments_reference_key",
   "waitlist_signups_email_key", "suggestion_sets_client_nonce_key", "suggestions_set_version_position_key",
-  "plan_change_suggestions_one_open",
+  "plan_change_suggestions_one_open", "plan_change_proposals_one_open", "refunds_replaces_key",
 ];
 
 type Result = { check: string; ok: boolean; detail?: string };

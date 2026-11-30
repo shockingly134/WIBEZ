@@ -6,7 +6,12 @@ const BUTTON = "bg-neutral-800 hover:bg-neutral-700 transition text-white px-3 p
 export const PAYMENT_NOTICE: Record<string, string> = {
   received: "Marked as received.",
   not_received: "Marked as not received. The group can send it again.",
-  refund: "Marked as received. This plan is closed, so the money has to be refunded by hand: WIBEZ does not send refunds from here yet.",
+  refund: "Marked as received. This plan is closed, so a pending refund was added. Send it by hand, then mark it sent under Refunds.",
+  booking_cancelled: "Booking cancelled. Send any refunds by hand, then mark them sent.",
+  proposed: "Sent to the organiser.",
+  proposal_withdrawn: "Proposal withdrawn.",
+  attendance: "Attendance saved.",
+  deposit_settled: "Deposit settled. Send the refunds by hand, then mark them sent.",
   booked: "Booking recorded.",
 };
 
