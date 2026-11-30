@@ -100,7 +100,7 @@ const useStyles = makeStyles((t) => ({
   head: { flexDirection: "row", alignItems: "center", gap: space.sm },
   panelTitle: { ...type.heading, color: t.text, flexShrink: 1 },
   line: { ...type.small, color: t.muted },
-  label: { ...type.micro, color: t.dim, marginBottom: 8, textTransform: "uppercase" },
+  label: { ...type.micro, color: t.dim, marginBottom: 8 },
   input: { backgroundColor: t.surface, borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: 13, minHeight: 48, ...type.body, color: t.text },
   multiline: { minHeight: 88, textAlignVertical: "top" },
   counter: { ...type.small, color: t.muted, textAlign: "right", marginTop: 4, fontVariant: ["tabular-nums"] },

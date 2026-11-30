@@ -118,7 +118,7 @@ function Navigation({ ready }: { ready: boolean }) {
         screenOptions={{
           animation: reduced ? "none" : "slide_from_right",
           headerStyle: { backgroundColor: t.bg },
-          headerTitleStyle: { fontWeight: "700" },
+          headerTitleStyle: { fontWeight: "600" },
           headerTintColor: t.text,
           contentStyle: { backgroundColor: t.bg },
           headerShadowVisible: false,

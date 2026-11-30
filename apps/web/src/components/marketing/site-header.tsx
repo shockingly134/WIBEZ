@@ -37,7 +37,7 @@ export function SiteHeader({ home = false }: { home?: boolean }) {
             </Link>
             <Link href="/about">About</Link>
           </nav>
-          <p className="wz-header-tag wz-mono">Invite-only beta · Singapore</p>
+          <p className="wz-header-tag wz-mono">Invite-only beta in Singapore</p>
         </div>
       </div>
     </header>

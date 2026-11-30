@@ -38,25 +38,25 @@ function Row({ plan, last }: { plan: UpcomingPlan; last: boolean }) {
       accessibilityLabel={`${plan.title}, ${plan.group_name}, ${when.relative}, ${when.range}. ${booked ? "Booked" : "Confirmed"}. Open in the chat`}
       onPress={() => router.push(`/groups/${plan.group_id}/chat?reveal=${plan.id}`)}
       style={[s.row, !last && s.divider]}>
-      <View style={[s.badge, { backgroundColor: t.greenSoft }]}>
-        <Ionicons name={booked ? "checkmark-circle-outline" : "calendar-outline"} size={18} color={t.green} />
+      <View style={s.badge}>
+        <Ionicons name={booked ? "checkmark-circle-outline" : "calendar-outline"} size={20} color={t.violet} />
       </View>
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={s.title} numberOfLines={1}>{plan.title}</Text>
         <Text style={s.meta} numberOfLines={1}>{`${plan.group_name} · ${when.range}`}</Text>
       </View>
-      <Text style={[s.when, { color: t.green }]}>{when.relative}</Text>
+      <Text style={s.when}>{when.relative}</Text>
     </Touchable>
   );
 }
 
 const useStyles = makeStyles((t) => ({
-  card: { backgroundColor: t.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: t.border, paddingHorizontal: space.md, paddingVertical: space.sm, marginBottom: space.md },
-  heading: { ...type.smallMed, color: t.muted, paddingVertical: space.xs },
+  card: { backgroundColor: t.surface, borderRadius: radius.md, borderWidth: 1, borderColor: t.border, paddingHorizontal: space.lg, paddingVertical: space.sm, marginBottom: space.md },
+  heading: { ...type.heading, color: t.text, paddingVertical: space.sm },
   row: { flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.sm, minHeight: 52 },
   divider: { borderBottomWidth: 1, borderBottomColor: t.border },
-  badge: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+  badge: { width: 40, height: 40, borderRadius: 10, backgroundColor: t.surfaceAlt, alignItems: "center", justifyContent: "center" },
   title: { ...type.bodyMed, color: t.text },
   meta: { ...type.small, fontSize: 13, color: t.muted },
-  when: { ...type.smallMed, fontSize: 13 },
+  when: { ...type.smallMed, fontSize: 13, color: t.brandText, fontVariant: ["tabular-nums"] },
 }));

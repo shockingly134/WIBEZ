@@ -13,7 +13,7 @@ export function Closing({ quiet = false }: { quiet?: boolean }) {
         <div className="wz-grid">
           <div className="wz-a">
             <h2 id="closing-title">
-              Say it to WIBEZ. The group <span className="wz-serif">only</span> hears the plan.
+              Say it to WIBEZ. The group only hears the plan.
             </h2>
           </div>
           <div className="wz-b">
@@ -21,8 +21,7 @@ export function Closing({ quiet = false }: { quiet?: boolean }) {
               <WaitlistForm apiUrl={apiUrl()} />
             ) : (
               <div id="waitlist" className="wz-waitlist">
-                <p className="wz-kicker wz-mono">Soon</p>
-                <strong>The waitlist opens soon.</strong>
+                                <strong>The waitlist opens soon.</strong>
                 <p>WIBEZ is an invite-only beta in Singapore for now.</p>
               </div>
             )}
@@ -40,7 +39,7 @@ export function SiteFooter() {
         <div className="wz-footer-row">
           <Brand />
           <span>Singapore</span>
-          <span className="wz-footer-tag wz-mono">Invite-only beta · Singapore</span>
+          <span className="wz-footer-tag wz-mono">Invite-only beta in Singapore</span>
           <nav className="wz-footer-nav" aria-label="Footer">
             <Link href="/how-it-works">How it works</Link>
             <Link href="/about">About</Link>

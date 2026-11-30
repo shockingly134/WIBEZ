@@ -73,7 +73,7 @@ export function PlanPeek({ planId }: { planId: string }) {
 const useStyles = makeStyles(t => ({
   card: { padding: 20, gap: 22, backgroundColor: t.surface, borderRadius: 20 },
   intro: { gap: 8, maxWidth: 560 },
-  title: { color: t.text, fontSize: 21, lineHeight: 28, fontWeight: "700", letterSpacing: -.3 },
+  title: { color: t.text, fontSize: 21, lineHeight: 28, fontWeight: "600", letterSpacing: -.3 },
   description: { color: t.muted, fontSize: 15, lineHeight: 23 },
   facts: { gap: 14, maxWidth: 560 },
   fact: { flexDirection: "row", alignItems: "flex-start", gap: 12 },

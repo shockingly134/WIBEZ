@@ -46,7 +46,7 @@ function Row({ entry, last, onAnswer, onCollapse, onRemove }: {
     if (reduced || measured.current === 0) { onRemove(); return; }
     height.setValue(measured.current);
     const animation = Animated.timing(height, {
-      toValue: 0, duration: COLLAPSE_MS, easing: Easing.out(Easing.cubic), useNativeDriver: false,
+      toValue: 0, duration: COLLAPSE_MS, easing: Easing.out(Easing.exp), useNativeDriver: false,
     });
     animation.start(({ finished }) => { if (finished) onRemove(); });
     return () => animation.stop();
@@ -193,8 +193,8 @@ const useStyles = makeStyles((t) => ({
   section: { gap: space.sm },
   heading: { flexDirection: "row", alignItems: "center", gap: space.sm },
   headingText: { ...type.heading, color: t.text },
-  headingCount: { ...type.micro, color: t.onViolet, backgroundColor: t.violet, borderRadius: radius.pill, minWidth: 22, textAlign: "center", paddingHorizontal: 7, paddingVertical: 2, overflow: "hidden" },
-  card: { backgroundColor: t.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: t.border, overflow: "hidden" },
+  headingCount: { ...type.micro, color: t.onBrand, backgroundColor: t.brand, borderRadius: radius.pill, minWidth: 22, textAlign: "center", paddingHorizontal: 7, paddingVertical: 2, overflow: "hidden" },
+  card: { backgroundColor: t.surface, borderRadius: radius.md, borderWidth: 1, borderColor: t.border, overflow: "hidden" },
 
   row: { paddingHorizontal: space.md, paddingVertical: space.sm },
   rowRule: { borderBottomWidth: 1, borderBottomColor: t.border },
@@ -207,17 +207,17 @@ const useStyles = makeStyles((t) => ({
   answersStacked: { flexDirection: "column" },
   answerSlot: { flex: 1, minWidth: 0 },
   answer: {
-    minHeight: 48, paddingHorizontal: space.sm, borderRadius: radius.md,
+    minHeight: 48, paddingHorizontal: space.sm, borderRadius: 10,
     backgroundColor: t.surfaceAlt, borderWidth: 1, borderColor: t.border,
     alignItems: "center", justifyContent: "center",
   },
-  answerOn: { backgroundColor: t.violet, borderColor: t.violet },
+  answerOn: { backgroundColor: t.brand, borderColor: t.brand },
   answerText: { ...type.smallMed, color: t.text },
-  answerTextOn: { color: t.onViolet },
+  answerTextOn: { color: t.onBrand },
   foot: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, minWidth: 0 },
   answered: { ...type.micro, letterSpacing: 0, color: t.dim, flexShrink: 1 },
   openLink: { minHeight: 48, justifyContent: "center", paddingHorizontal: space.xs, flexShrink: 1 },
-  linkText: { ...type.smallMed, color: t.violet },
+  linkText: { ...type.smallMed, color: t.brandText },
   notice: { ...type.small, paddingBottom: space.xs },
   noticeWarn: { color: t.amber },
   noticeBad: { color: t.red },

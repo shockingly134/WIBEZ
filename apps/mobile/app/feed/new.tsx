@@ -294,7 +294,6 @@ const useStylesSheet = makeStyles((t) => ({
     ...type.micro,
     color: t.dim,
     marginBottom: 8,
-    textTransform: "uppercase",
   },
   input: {
     backgroundColor: t.surfaceAlt,

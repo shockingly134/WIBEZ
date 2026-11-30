@@ -267,7 +267,7 @@ const useStyles = makeStyles((t) => ({
   banner: { gap: 2, padding: space.md, borderRadius: radius.md },
   bannerTitle: { ...type.bodyMed, color: t.text },
   list: { gap: space.md },
-  count: { ...type.micro, color: t.dim, textTransform: "uppercase", fontVariant: ["tabular-nums"] },
+  count: { ...type.micro, color: t.dim, fontVariant: ["tabular-nums"] },
   option: { padding: space.lg, gap: space.sm, borderRadius: radius.lg },
   removeButton: { minHeight: 48, alignSelf: "flex-start", justifyContent: "center", paddingHorizontal: space.sm },
   removeText: { ...type.smallMed, color: t.red },

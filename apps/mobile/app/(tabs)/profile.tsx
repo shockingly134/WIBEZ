@@ -1,6 +1,5 @@
 import { RefreshControl, ScrollView, Text, View } from "react-native";
 import { router } from "expo-router";
-import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
@@ -58,7 +57,7 @@ export default function ProfileScreen() {
         }
       >
         <View style={[s.profileLayout, split && { flexDirection: "row", alignItems: "flex-start" }]}>
-        <LinearGradient colors={[t.violetSoft, t.surface]} style={[s.hero, { width: split ? 352 : "100%" }]}>
+        <View style={[s.hero, { width: split ? 352 : "100%" }]}>
           <View style={s.heroTop}>
             <Touchable
               accessibilityLabel="Profile settings"
@@ -118,10 +117,11 @@ export default function ProfileScreen() {
             <Button
               full={false}
               label="Add friends"
+              variant="secondary"
               onPress={() => router.push("/people")}
             />
           </View>
-        </LinearGradient>
+        </View>
         <View style={[s.profileBody, split && { flex: 1 }]}>
         {social.error && (
           <ErrorNotice message={social.error} onRetry={social.reload} />
@@ -133,7 +133,7 @@ export default function ProfileScreen() {
             onPress={() => router.push("/people?mode=requests")}
             style={s.notice}
           >
-            <Ionicons name="person-add-outline" size={24} color={t.violet} />
+            <Ionicons name="person-add-outline" size={24} color={t.muted} />
             <Text style={s.name}>
               {
                 connections.data.filter(
@@ -142,7 +142,7 @@ export default function ProfileScreen() {
               }{" "}
               connection requests
             </Text>
-            <Ionicons name="chevron-forward" size={20} color={t.violet} />
+            <Ionicons name="chevron-forward" size={20} color={t.dim} />
           </Touchable>
         )}
         <View style={s.stats}>
@@ -162,12 +162,12 @@ export default function ProfileScreen() {
           onPress={() => router.push("/wallet")}
           style={s.notice}
         >
-          <Ionicons name="wallet-outline" size={25} color={t.violet} />
+          <Ionicons name="wallet-outline" size={24} color={t.muted} />
           <View style={{ flex: 1 }}>
             <Text style={s.name}>Your wallet</Text>
             <Text style={s.meta}>Group balances, PayNow QR & activity</Text>
           </View>
-          <Ionicons name="chevron-forward" size={20} color={t.violet} />
+          <Ionicons name="chevron-forward" size={20} color={t.dim} />
         </Touchable>
         {planningLimitsEnabled() && (
           <Touchable
@@ -175,12 +175,12 @@ export default function ProfileScreen() {
             onPress={() => router.push("/onboarding?from=profile")}
             style={s.notice}
           >
-            <Ionicons name="compass-outline" size={25} color={t.violet} />
+            <Ionicons name="compass-outline" size={24} color={t.muted} />
             <View style={{ flex: 1 }}>
               <Text style={s.name}>Your planning profile</Text>
               <Text style={s.meta}>Home base, travel, budget and what matters. Only you see it</Text>
             </View>
-            <Ionicons name="chevron-forward" size={20} color={t.violet} />
+            <Ionicons name="chevron-forward" size={20} color={t.dim} />
           </Touchable>
         )}
         <Touchable
@@ -188,12 +188,12 @@ export default function ProfileScreen() {
           onPress={() => router.push("/settings/privacy")}
           style={s.notice}
         >
-          <Ionicons name="shield-checkmark-outline" size={25} color={t.violet} />
+          <Ionicons name="shield-checkmark-outline" size={24} color={t.muted} />
           <View style={{ flex: 1 }}>
             <Text style={s.name}>What left your device</Text>
             <Text style={s.meta}>Every AI action, where it ran and what was sent</Text>
           </View>
-          <Ionicons name="chevron-forward" size={20} color={t.violet} />
+          <Ionicons name="chevron-forward" size={20} color={t.dim} />
         </Touchable>
         {!!p.interests.length && (
           <View style={s.wrap}>
@@ -208,7 +208,7 @@ export default function ProfileScreen() {
           <Text style={s.section}>Activity history</Text>
           {p.history.map((h) => (
             <View key={`${h.id}-${h.recorded_at}`} style={s.history}>
-              <Ionicons name={h.outcome === "attended" ? "checkmark-circle-outline" : "calendar-outline"} size={24} color={t.violet} />
+              <Ionicons name={h.outcome === "attended" ? "checkmark-circle-outline" : "calendar-outline"} size={24} color={t.muted} />
               <View style={{ flex: 1, gap: 3 }}><Text style={s.name}>{h.title}</Text><Text style={s.meta}>{h.group_name} · {sgDate(h.recorded_at)} · {h.outcome.replace("_", " ")}</Text></View>
             </View>
           ))}
@@ -251,11 +251,14 @@ const styles = makeStyles((t) => ({
   profileLayout: { gap: 32 },
   profileBody: { minWidth: 0, gap: 22 },
   hero: {
-    borderRadius: 30,
+    borderRadius: 16,
+    backgroundColor: t.surface,
+    borderWidth: 1,
+    borderColor: t.border,
     alignItems: "center",
     gap: 12,
     paddingHorizontal: 16,
-    paddingBottom: 22,
+    paddingBottom: 24,
   },
   heroTop: {
     alignSelf: "stretch",
@@ -266,26 +269,26 @@ const styles = makeStyles((t) => ({
   icon: {
     height: 44,
     width: 44,
-    borderRadius: 22,
-    backgroundColor: t.surface,
+    borderRadius: 12,
+    backgroundColor: t.surfaceAlt,
     alignItems: "center",
     justifyContent: "center",
   },
   avatarRing: {
     padding: 5,
     borderRadius: 60,
-    borderWidth: 2,
-    borderColor: t.violet,
+    borderWidth: 1,
+    borderColor: t.border,
   },
-  title: { ...type.display, color: t.text, fontSize: 32, textAlign: "center" },
+  title: { ...type.title, color: t.text, fontSize: 28, textAlign: "center" },
   body: { ...type.small, color: t.muted, lineHeight: 21 },
   meta: { ...type.micro, color: t.muted, letterSpacing: 0 },
   stats: {
     flexDirection: "row",
     alignSelf: "stretch",
-    paddingVertical: 10,
-    backgroundColor: t.surface,
-    borderRadius: 22,
+    paddingVertical: 8,
+    backgroundColor: t.surfaceAlt,
+    borderRadius: 12,
   },
   stat: {
     flex: 1,
@@ -305,9 +308,12 @@ const styles = makeStyles((t) => ({
     flexDirection: "row",
     gap: 12,
     alignItems: "center",
-    padding: 18,
-    borderRadius: 24,
-    backgroundColor: t.violetSoft,
+    padding: 16,
+    minHeight: 64,
+    borderRadius: 14,
+    backgroundColor: t.surface,
+    borderWidth: 1,
+    borderColor: t.border,
   },
   name: { ...type.bodyMed, color: t.text },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
@@ -315,7 +321,9 @@ const styles = makeStyles((t) => ({
     backgroundColor: t.surface,
     paddingHorizontal: 14,
     paddingVertical: 10,
-    borderRadius: 22,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: t.border,
   },
   chipText: { ...type.small, color: t.muted },
   tabs: { flexDirection: "row", borderBottomWidth: 1, borderColor: t.border },
@@ -341,8 +349,10 @@ const styles = makeStyles((t) => ({
   tileCaption: { ...type.smallMed, color: t.text },
   history: {
     padding: 16,
-    borderRadius: 22,
+    borderRadius: 14,
     backgroundColor: t.surface,
+    borderWidth: 1,
+    borderColor: t.border,
     flexDirection: "row",
     gap: 12,
     alignItems: "center",
@@ -353,5 +363,5 @@ const styles = makeStyles((t) => ({
     justifyContent: "space-between",
     gap: 12,
   },
-  section: { ...type.title, color: t.text, fontSize: 20 },
+  section: { ...type.heading, color: t.text, fontSize: 20 },
 }));

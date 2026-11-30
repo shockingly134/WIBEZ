@@ -1,6 +1,5 @@
 import { Linking, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
-import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -273,10 +272,7 @@ export default function RequestScreen() {
         </Card>}
 
         {quote && ["quoted", "accepted", "booked"].includes(r.status) ? (
-          <LinearGradient
-            colors={[t.brandSoft, "rgba(201,24,74,0.06)"]}
-            style={styles.quote}
-          >
+          <View style={styles.quote}>
             <SectionLabel>Admin-approved quote</SectionLabel>
             <Text style={styles.sub}>{quote.booking_snapshot?.venue_name ?? r.venue_preference} · {activityLabel(quote.booking_snapshot?.activity_type ?? r.activity_type)}</Text>
             <Text style={styles.quiet}>{quote.headcount ?? quote.booking_snapshot?.headcount ?? r.headcount_requested} people · booking number, independent of votes</Text>
@@ -321,7 +317,7 @@ export default function RequestScreen() {
                 Quote expires {sgDate(quote.expires_at)}. Prices and availability need rechecking after expiry.
               </Text>
             )}
-          </LinearGradient>
+          </View>
         ) : null}
 
         {r.status === "booked" && !archived && (isOrganiser || role === "owner" || role === "admin") && (
@@ -401,7 +397,7 @@ export default function RequestScreen() {
               style={{ minHeight: 96, padding: 12, borderWidth: 1, borderColor: t.border, borderRadius: radius.md, color: t.text, backgroundColor: t.surface }} />
             <Text style={styles.quiet}>{bookingNote.length}/500</Text>
             {reviewPrompt && <View style={{ gap: space.sm }} accessibilityLiveRegion="polite">
-              <Text style={{ color: t.text, fontWeight: "700" }}>Are you sure this is the exact number?</Text>
+              <Text style={{ color: t.text, fontWeight: "600" }}>Are you sure this is the exact number?</Text>
               <Text style={styles.quiet}>You entered {reviewHeadcount} people. This does not change anyone’s vote.</Text>
               <Touchable accessibilityRole="checkbox" checked={skipHeadcountPrompt} accessibilityLabel="Don't show this headcount warning again"
                 onPress={() => setSkipHeadcountPrompt(value => !value)} style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 48 }}>
@@ -452,9 +448,9 @@ const useStylesSheet = makeStyles((t) => ({
   title: { ...type.display, color: t.text },
   sub: { ...type.small, color: t.dim, textTransform: "capitalize" },
 
-  quote: { borderRadius: radius.lg, padding: space.lg, gap: space.md },
+  quote: { borderRadius: radius.md, padding: space.lg, gap: space.md, backgroundColor: t.surface, borderWidth: 1, borderColor: t.border },
   perHeadRow: { flexDirection: "row", alignItems: "baseline", gap: 6 },
-  perHead: { fontSize: 40, fontWeight: "800", color: t.text, letterSpacing: -1.2, fontVariant: ["tabular-nums"] },
+  perHead: { fontSize: 40, fontWeight: "600", color: t.text, letterSpacing: -0.8, fontVariant: ["tabular-nums"] },
   perHeadLabel: { ...type.small, color: t.muted },
   lines: { gap: 7 },
   line: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
@@ -474,7 +470,7 @@ const useStylesSheet = makeStyles((t) => ({
   nudgedMeta: { ...type.micro, color: t.dim, marginTop: 2, letterSpacing: 0 },
   nudge: {
     flexDirection: "row", alignItems: "center", gap: 5,
-    backgroundColor: t.violetSoft, borderRadius: radius.pill,
+    backgroundColor: t.violetSoft, borderRadius: 10, minHeight: 44,
     paddingHorizontal: 12, paddingVertical: 8,
   },
   nudgeText: { ...type.smallMed, color: t.violet },

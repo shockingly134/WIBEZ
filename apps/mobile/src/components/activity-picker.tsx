@@ -191,7 +191,7 @@ const useStyles = makeStyles((t) => ({
   },
   count: { ...type.small, color: t.muted },
   group: { gap: space.sm },
-  groupTitle: { ...type.micro, color: t.dim, textTransform: "uppercase" },
+  groupTitle: { ...type.micro, color: t.dim },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
   chip: {
     minHeight: 48, paddingHorizontal: space.md, borderRadius: radius.pill, justifyContent: "center",
@@ -202,7 +202,7 @@ const useStyles = makeStyles((t) => ({
   chipText: { ...type.smallMed, color: t.text },
 
   otherField: { gap: 0, marginTop: space.sm },
-  label: { ...type.micro, color: t.dim, marginBottom: 8, textTransform: "uppercase" },
+  label: { ...type.micro, color: t.dim, marginBottom: 8 },
   hint: { ...type.small, color: t.muted, marginTop: space.sm },
   problem: { flexDirection: "row", alignItems: "flex-start", gap: 6, marginTop: space.sm },
   problemText: { ...type.small, color: t.red, flex: 1 },

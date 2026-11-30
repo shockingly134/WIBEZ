@@ -32,27 +32,29 @@ type Palette = Record<
 >;
 
 const light: Palette = {
-  /** The floor. Everything sits on this. */
-  bg:         "#F8F6FD",
+  /** The floor. A warm off-white, like paper under evening light. */
+  bg:         "#F6F3EE",
   /** Cards, rows, bubbles. One step, not two tints stacked. */
   surface:    "#FFFFFF",
   /** Inputs, chips, pressed states. */
-  surfaceAlt: "#EEEAF7",
+  surfaceAlt: "#EFEBE4",
   /** Hairlines only. Spacing separates things first. */
-  border:     "#DCD6EA",
+  border:     "#E3DDD3",
 
-  text:       "#20162F",
+  text:       "#1F1B16",
   /** Secondary copy. Readable, not shouted. */
-  muted:      "#62596E",
+  muted:      "#5E554A",
   /** Timestamps, counts, the quiet layer. */
-  dim:        "#70647E",
-  /** Anything sitting on the brand gradient. */
+  dim:        "#6B6256",
+  /** Anything sitting on the brand fill. */
   onBrand:    "#FFFFFF",
 
-  brand:      "#C83A4F",
-  brandDeep:  "#AC2444",
-  brandSoft:  "#FBE6EC",
-  brandText:  "#B72742",
+  /** Coral #FF4D6D, darkened so white text on it reaches 4.5:1. */
+  brand:      "#D6304E",
+  brandDeep:  "#BF2442",
+  brandSoft:  "#F9E4E5",
+  /** Coral as text on light surfaces, 4.5:1 or better. */
+  brandText:  "#C42445",
 
   amber:      "#8D5300",
   amberSoft:  "rgba(255,163,26,0.16)",
@@ -63,27 +65,28 @@ const light: Palette = {
   blue:       "#145FAD",
   blueSoft:   "rgba(40,150,240,0.13)",
 
-  /** Elevation. One soft shadow, used on cards that lift off the floor. */
-  shadow:     "#2A1B3D",
-  violet: "#6730CA", violetSoft: "#E9DDFB", onViolet: "#FFFFFF", focus: "#6730CA",
-  sun: "#FFE28A", onSun: "#36220A", warm: "#AF3D1F", warmDeep: "#84250F",
-  walletStart: "#6730CA", walletEnd: "#38206F", onWallet: "#FFFFFF", walletMuted: "#F1E7FF", qrInk: "#34303B",
+  /** Elevation. One soft neutral shadow on cards that lift off the floor. */
+  shadow:     "#1F1B16",
+  /** Ink for icons, links and selected states. Not a colour: the accent stays rare. */
+  violet: "#2B2620", violetSoft: "#EFEBE4", onViolet: "#FFFFFF", focus: "#C42445",
+  sun: "#F3E7C8", onSun: "#3A2C0F", warm: "#AF3D1F", warmDeep: "#84250F",
+  walletStart: "#2B2620", walletEnd: "#1F1B16", onWallet: "#FFFFFF", walletMuted: "#E6DED2", qrInk: "#1F1B16",
 };
 
 const dark: Palette = {
-  bg:         "#0D0A14",
-  surface:    "#181321",
-  surfaceAlt: "#251D32",
-  border:     "#3A2F4B",
+  bg:         "#16130F",
+  surface:    "#1F1B16",
+  surfaceAlt: "#2A2520",
+  border:     "#383128",
 
-  text:       "#FCF8FF",
-  muted:      "#BBB0C8",
-  dim:        "#B0A1C2",
+  text:       "#F1EBE0",
+  muted:      "#B8AFA2",
+  dim:        "#A8A094",
   onBrand:    "#FFFFFF",
 
   brand:      "#CE3453",
   brandDeep:  "#B9254B",
-  brandSoft:  "#3B1929",
+  brandSoft:  "#3A1E26",
   brandText:  "#FF8AA0",
 
   amber:      "#FFB020",
@@ -96,9 +99,9 @@ const dark: Palette = {
   blueSoft:   "rgba(76,194,255,0.14)",
 
   shadow:     "#000000",
-  violet: "#C2A2FF", violetSoft: "#342248", onViolet: "#211035", focus: "#C2A2FF",
-  sun: "#FFE28A", onSun: "#36220A", warm: "#AF3D1F", warmDeep: "#84250F",
-  walletStart: "#743AD6", walletEnd: "#39206E", onWallet: "#FFFFFF", walletMuted: "#F1E7FF", qrInk: "#34303B",
+  violet: "#F1EBE0", violetSoft: "#2A2520", onViolet: "#1F1B16", focus: "#FF8AA0",
+  sun: "#F3E7C8", onSun: "#3A2C0F", warm: "#AF3D1F", warmDeep: "#84250F",
+  walletStart: "#2A2520", walletEnd: "#1F1B16", onWallet: "#FFFFFF", walletMuted: "#E6DED2", qrInk: "#1F1B16",
 };
 
 export const palettes = { light, dark } as const;
@@ -126,8 +129,8 @@ export const space = {
  */
 export const elevationFor = (p: Palette) => ({
   shadowColor: p.shadow,
-  shadowOpacity: p === dark ? 0.35 : 0.06,
-  shadowRadius: 14,
+  shadowOpacity: p === dark ? 0.35 : 0.05,
+  shadowRadius: 12,
   shadowOffset: { width: 0, height: 4 },
   elevation: 2,
 });
@@ -137,16 +140,16 @@ export const elevationFor = (p: Palette) => ({
  * system font's default spacing reads loose and cheap.
  */
 export const type = {
-  display: { fontSize: 36, fontWeight: "800" as const, letterSpacing: -1.1 },
-  title:   { fontSize: 24, fontWeight: "700" as const, letterSpacing: -0.6 },
-  heading: { fontSize: 17, fontWeight: "700" as const, letterSpacing: -0.2 },
-  body:    { fontSize: 16, fontWeight: "400" as const, letterSpacing: -0.1 },
-  bodyMed: { fontSize: 16, fontWeight: "600" as const, letterSpacing: -0.1 },
+  display: { fontSize: 36, fontWeight: "600" as const, letterSpacing: -0.7 },
+  title:   { fontSize: 24, fontWeight: "600" as const, letterSpacing: -0.3 },
+  heading: { fontSize: 17, fontWeight: "600" as const, letterSpacing: 0 },
+  body:    { fontSize: 16, fontWeight: "400" as const, letterSpacing: 0 },
+  bodyMed: { fontSize: 16, fontWeight: "600" as const, letterSpacing: 0 },
   small:   { fontSize: 14, fontWeight: "400" as const },
   smallMed:{ fontSize: 14, fontWeight: "600" as const },
-  micro:   { fontSize: 12, fontWeight: "600" as const, letterSpacing: 0.3 },
-  /** Section labels. Uppercase at this size needs the extra tracking. */
-  label:   { fontSize: 12, fontWeight: "700" as const, letterSpacing: 1.1 },
+  micro:   { fontSize: 12, fontWeight: "600" as const, letterSpacing: 0.2 },
+  /** Section labels. Sentence case, quiet; size and colour carry the hierarchy. */
+  label:   { fontSize: 13, fontWeight: "600" as const, letterSpacing: 0.1 },
 } as const;
 
 /**
@@ -156,14 +159,14 @@ export const type = {
  * with the one accent that means "act on this".
  */
 const AVATAR_GRADIENTS: readonly (readonly [string, string])[] = [
-  ["#79508D", "#533361"],
-  ["#6259B4", "#443B89"],
-  ["#247858", "#16543E"],
-  ["#94601D", "#704611"],
-  ["#356F9C", "#254F77"],
-  ["#9D5139", "#763B29"],
-  ["#7850B1", "#52347F"],
-  ["#257778", "#195456"],
+  ["#6B5A4A", "#5C4C3E"],
+  ["#4F6470", "#425660"],
+  ["#4A6B50", "#3E5C44"],
+  ["#8A6A2E", "#765A24"],
+  ["#5B6E8A", "#4D5F78"],
+  ["#8A5848", "#764A3C"],
+  ["#6A5B73", "#5A4C62"],
+  ["#4C6E6A", "#405E5A"],
 ];
 
 export function avatarGradient(seed: string): readonly [string, string] {

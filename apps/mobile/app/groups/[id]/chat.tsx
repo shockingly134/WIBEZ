@@ -7,7 +7,6 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Stack, router, useLocalSearchParams } from "expo-router";
-import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { statusCopy } from "@/lib/plan-card";
 import { useReducedMotion } from "@/lib/motion";
@@ -234,13 +233,9 @@ function Bubble({ row, mine, onLongPress, onToggleReaction }: {
           delayLongPress={280}
         >
           {mine ? (
-            <LinearGradient
-              colors={[t.brand, t.brandDeep]}
-              start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
-              style={[styles.bubble, corners, row.pending && { opacity: 0.6 }]}
-            >
+            <View style={[styles.bubble, corners, { backgroundColor: t.brand }, row.pending && { opacity: 0.6 }]}>
               {/* Inside the bubble, not above it: on an outgoing message the
-                  quote's light text has to sit on the gradient, not on the page. */}
+                  quote's light text has to sit on the bubble, not on the page. */}
               {message.reply_to && (
                 <View style={[styles.quote, styles.quoteMine]}>
                   <Text style={[styles.quoteName, { color: "rgba(255,255,255,0.92)" }]}
@@ -257,7 +252,7 @@ function Bubble({ row, mine, onLongPress, onToggleReaction }: {
                 {message.deleted ? "This message was deleted" : message.body}
               </Text>
               {meta}
-            </LinearGradient>
+            </View>
           ) : (
             <View style={[
               styles.bubble,
@@ -629,7 +624,7 @@ export default function ChatScreen() {
           {cards.error && !cards.state.loaded && <Pressable accessibilityRole="button" style={styles.planChip} onPress={() => void cards.refresh()}><Text style={styles.planChipTitle}>Plans unavailable · Retry</Text></Pressable>}
           {!group.data?.archived_at && <Pressable accessibilityRole="button" accessibilityLabel="Create another plan"
             style={styles.planChip} onPress={() => router.push(`/groups/${id}/plan`)}>
-            <Ionicons name="add-circle-outline" size={18} color={t.violet} />
+            <Ionicons name="add" size={18} color={t.violet} />
             <Text style={styles.planChipTitle}>{stripList.length ? "New plan" : "Plan something"}</Text>
           </Pressable>}
         </ScrollView>
@@ -697,9 +692,8 @@ export default function ChatScreen() {
           }
           ListEmptyComponent={
             <Empty
-              emoji="👋"
-              title="Nobody has said anything yet"
-              body="Someone has to go first. It may as well be you."
+              title="No messages yet"
+              body="Say something to get the plan started."
             />
           }
           renderItem={({ item: entry }) => {
@@ -880,7 +874,7 @@ export default function ChatScreen() {
 const useStylesSheet = makeStyles((t) => ({
   planStrip: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border },
   planStripContent: { paddingHorizontal: 16, paddingVertical: 8, gap: 8 },
-  planChip: { minHeight: 44, maxWidth: 300, paddingHorizontal: 12, borderRadius: 14, backgroundColor: t.violetSoft, flexDirection: "row", alignItems: "center", gap: 7 },
+  planChip: { minHeight: 44, maxWidth: 300, paddingHorizontal: 12, borderRadius: 10, backgroundColor: t.surfaceAlt, flexDirection: "row", alignItems: "center", gap: 7 },
   planChipTitle: { ...type.smallMed, color: t.text, flexShrink: 1 },
   planChipStatus: { ...type.micro, color: t.muted },
   headerTitle: { flexDirection: "row", alignItems: "center", gap: space.sm },
@@ -905,12 +899,12 @@ const useStylesSheet = makeStyles((t) => ({
   bubbleRow: { flexDirection: "row", alignItems: "flex-end", gap: space.sm },
   gutter: { width: 28 },
   author: { ...type.micro, color: t.muted, marginBottom: 4, marginLeft: 2 },
-  bubble: { borderRadius: radius.lg, paddingHorizontal: 13, paddingVertical: 9 },
+  bubble: { borderRadius: 16, paddingHorizontal: 13, paddingVertical: 9 },
   body: { ...type.body, color: t.text, lineHeight: 21 },
   bodyMine: { ...type.body, color: t.onBrand, lineHeight: 21 },
   metaRow: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end",
              gap: 4, marginTop: 3 },
-  time: { fontSize: 10, color: t.dim },
+  time: { fontSize: 12, color: t.dim, fontVariant: ["tabular-nums"] },
 
   reactions: { flexDirection: "row", flexWrap: "wrap", gap: 4, marginTop: 5 },
   reaction: {
@@ -929,7 +923,7 @@ const useStylesSheet = makeStyles((t) => ({
   quoteMine: { borderLeftColor: "rgba(255,255,255,0.7)" },
   quoteName: { ...type.micro, color: t.brandText, letterSpacing: 0 },
   quoteBody: { ...type.micro, color: t.dim, letterSpacing: 0, marginTop: 1 },
-  tombstone: { fontStyle: "italic", opacity: 0.6 },
+  tombstone: { opacity: 0.6 },
 
   sheet: { alignItems: "center", gap: space.sm },
   actions: {
@@ -987,17 +981,17 @@ const useStylesSheet = makeStyles((t) => ({
     backgroundColor: t.bg,
   },
   plan: {
-    width: 48, height: 48, borderRadius: 24, backgroundColor: t.surfaceAlt,
+    width: 48, height: 48, borderRadius: 12, backgroundColor: t.surfaceAlt,
     alignItems: "center", justifyContent: "center",
   },
   input: {
     flex: 1, minHeight: 38, maxHeight: 130,
-    backgroundColor: t.surfaceAlt, borderRadius: radius.lg,
+    backgroundColor: t.surfaceAlt, borderRadius: 12,
     paddingHorizontal: 14, paddingTop: 9, paddingBottom: 9,
     ...type.body, color: t.text,
   },
   send: {
-    width: 48, height: 48, borderRadius: 24, backgroundColor: t.brand,
+    width: 48, height: 48, borderRadius: 12, backgroundColor: t.brand,
     alignItems: "center", justifyContent: "center",
   },
 }));

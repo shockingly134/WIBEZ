@@ -1,8 +1,7 @@
 import { useMemo, useRef, useState } from "react";
-import { FlatList, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
+import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { LinearGradient } from "expo-linear-gradient";
 import type { GroupSummary } from "@wibez/core";
 import { api } from "@/lib/session";
 import { useApi } from "@/lib/use-api";
@@ -51,17 +50,10 @@ function RingedAvatar({ group, unread }: { group: GroupSummary; unread: boolean 
 
   return (
     <View>
-      <LinearGradient
-        // Unread rings in the brand colour; read ones stay quiet, so the ring
-        // carries information rather than decorating every row identically.
-        colors={unread ? [t.violet, t.brand] : [t.violetSoft, t.border]}
-        start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
-        style={styles.ring}
-      >
-        <View style={styles.ringInner}>
-          <Avatar name={group.name} url={group.avatar_url} size={54} />
-        </View>
-      </LinearGradient>
+      {/* Unread rings in the accent; read ones stay a quiet hairline. */}
+      <View style={[styles.ring, { borderColor: unread ? t.brand : t.border }]}>
+        <Avatar name={group.name} url={group.avatar_url} size={52} />
+      </View>
 
       {group.kind === "matched" && (
         <View style={styles.kindDot}>
@@ -157,7 +149,7 @@ function GroupRow({ group, index }: { group: GroupSummary; index: number }) {
         surfaceFeedback expanded={expanded}
         accessibilityLabel={`${expanded ? "Close" : "Preview"} latest plan for ${group.name}`}
         onPress={() => setExpandedPlan(expanded ? null : live.id)}
-        style={{ marginLeft: 80, marginTop: -10, minHeight: 48, flexDirection: "row", alignItems: "center", gap: 6, paddingRight: 8 }}
+        style={{ marginLeft: 76, marginTop: -8, minHeight: 48, flexDirection: "row", alignItems: "center", gap: 6, paddingRight: 8 }}
       >
         <View style={[styles.liveDot, { backgroundColor: toneColour(statusTone(live.status)) }]} />
         <View style={{ flex: 1, gap: 3 }}>
@@ -256,7 +248,7 @@ export default function GroupsScreen() {
                   value={query}
                   onChangeText={setQuery}
                   accessibilityLabel="Search chats"
-                  placeholder="Search chats…"
+                  placeholder="Search chats"
                   placeholderTextColor={t.dim}
                   style={styles.searchInput}
                   returnKeyType="search"
@@ -340,13 +332,9 @@ export default function GroupsScreen() {
       {all.length > 0 && (
         <View ref={fab} collapsable={false} style={[styles.fab, split && { right: 324 + space.lg }]}>
           <Touchable accessibilityLabel="Create" accessibilityHint="Plan something or start a new group" onPress={openCreate} haptic="medium">
-            <LinearGradient
-              colors={[t.brand, t.brandDeep]}
-              start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
-              style={styles.fabInner}
-            >
+            <View style={styles.fabInner}>
               <Ionicons name="add" size={26} color={t.onBrand} />
-            </LinearGradient>
+            </View>
           </Touchable>
         </View>
       )}
@@ -377,16 +365,16 @@ const useStylesSheet = makeStyles((t) => ({
 
   searchBox: {
     flexDirection: "row", alignItems: "center", gap: space.sm,
-    backgroundColor: t.surfaceAlt, borderRadius: radius.pill,
-    paddingHorizontal: space.md, paddingVertical: 14,
+    backgroundColor: t.surfaceAlt, borderRadius: 12, minHeight: 48,
+    paddingHorizontal: space.md, paddingVertical: 12,
   },
   searchInput: { flex: 1, ...type.body, color: t.text, padding: 0 },
 
   filterRow: { gap: space.xs, paddingRight: space.lg },
   filter: {
     flexDirection: "row", alignItems: "center", gap: 6,
-    paddingHorizontal: 16, paddingVertical: 12,
-    borderRadius: radius.pill, borderWidth: 1, borderColor: t.border,
+    paddingHorizontal: 16, paddingVertical: 12, minHeight: 44,
+    borderRadius: 10, borderWidth: 1, borderColor: t.border,
   },
   filterOn: { borderColor: t.violet, backgroundColor: t.violet },
   filterText: { ...type.smallMed, color: t.muted },
@@ -398,19 +386,15 @@ const useStylesSheet = makeStyles((t) => ({
   filterCountOn: { backgroundColor: t.surface },
   // On the inactive pill the badge is surfaceAlt, so white text vanishes into
   // it on the light palette. The text follows the badge, not the brand.
-  filterCountText: { ...type.micro, color: t.muted, letterSpacing: 0, fontSize: 10 },
+  filterCountText: { ...type.micro, color: t.muted, letterSpacing: 0 },
   filterCountTextOn: { color: t.violet },
 
   row: { flexDirection: "row", alignItems: "center", gap: 16, paddingVertical: 18 },
   rowBody: { flex: 1, gap: 4 },
-  separator: { height: 1, backgroundColor: t.border, marginLeft: 68 },
+  separator: { height: StyleSheet.hairlineWidth, backgroundColor: t.border, marginLeft: 76 },
 
   ring: {
-    width: 64, height: 64, borderRadius: 32,
-    alignItems: "center", justifyContent: "center",
-  },
-  ringInner: {
-    width: 58, height: 58, borderRadius: 29, backgroundColor: t.bg,
+    width: 60, height: 60, borderRadius: 30, borderWidth: 2,
     alignItems: "center", justifyContent: "center",
   },
   kindDot: {
@@ -421,7 +405,7 @@ const useStylesSheet = makeStyles((t) => ({
   },
 
   rowTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm },
-  groupName: { ...type.heading, fontSize: 19, color: t.text, flexShrink: 1 },
+  groupName: { ...type.heading, fontSize: 18, color: t.text, flexShrink: 1 },
   when: { ...type.micro, color: t.dim, letterSpacing: 0, maxWidth: "35%" },
   whenUnread: { color: t.brandText },
   rowBottom: { flexDirection: "row", alignItems: "center", gap: space.sm },
@@ -436,20 +420,20 @@ const useStylesSheet = makeStyles((t) => ({
   live: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap", marginTop: 4 },
   liveDot: { width: 6, height: 6, borderRadius: 3 },
   liveTitle: { ...type.micro, color: t.muted, letterSpacing: 0, flexShrink: 1 },
-  liveStatus: { ...type.micro, color: t.violet, letterSpacing: 0, flexShrink: 1 },
+  liveStatus: { ...type.micro, color: t.muted, letterSpacing: 0, flexShrink: 1 },
 
   chips: { flexDirection: "row", gap: 6 },
   chip: {
     backgroundColor: t.surfaceAlt, borderRadius: 6,
     paddingHorizontal: 7, paddingVertical: 3,
   },
-  chipText: { ...type.micro, color: t.muted, letterSpacing: 0, fontSize: 10 },
+  chipText: { ...type.micro, color: t.muted, letterSpacing: 0 },
 
   fab: { position: "absolute", right: space.lg, bottom: space.lg },
   fabInner: {
-    width: 64, height: 64, borderRadius: 32,
+    width: 56, height: 56, borderRadius: 16, backgroundColor: t.brand,
     alignItems: "center", justifyContent: "center",
-    shadowColor: t.brand, shadowOpacity: 0.35, shadowRadius: 14,
-    shadowOffset: { width: 0, height: 6 }, elevation: 6,
+    shadowColor: t.shadow, shadowOpacity: 0.12, shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 }, elevation: 4,
   },
 }));

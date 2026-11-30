@@ -63,8 +63,8 @@ export default function NotificationsScreen() {
   </ScrollView></Screen>;
 }
 const useStyles = makeStyles(t => ({
-  content: { padding: 20, paddingBottom: 48, gap: 18, maxWidth: 640, width: "100%", alignSelf: "center" }, heading: { gap: 10, paddingVertical: 12 }, title: { color: t.text, fontSize: 26, fontWeight: "800" },
-  section: { color: t.text, fontSize: 18, fontWeight: "700", marginBottom: 10 }, label: { color: t.text, fontSize: 15, fontWeight: "600" }, hint: { color: t.muted, fontSize: 13, lineHeight: 20, marginVertical: 6 },
+  content: { padding: 20, paddingBottom: 48, gap: 18, maxWidth: 640, width: "100%", alignSelf: "center" }, heading: { gap: 10, paddingVertical: 12 }, title: { color: t.text, fontSize: 26, fontWeight: "600" },
+  section: { color: t.text, fontSize: 18, fontWeight: "600", marginBottom: 10 }, label: { color: t.text, fontSize: 15, fontWeight: "600" }, hint: { color: t.muted, fontSize: 13, lineHeight: 20, marginVertical: 6 },
   row: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: 52 }, flex: { flex: 1 }, choices: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginVertical: 8 }, choice: { paddingHorizontal: 14, paddingVertical: 13, borderRadius: 18, minHeight: 46 }, setting: { marginVertical: 10 },
   input: { borderWidth: 1, borderColor: t.border, color: t.text, borderRadius: 14, padding: 14, fontSize: 18, minHeight: 50, backgroundColor: t.surfaceAlt }, smallButton: { padding: 12, minHeight: 44 }, date: { color: t.muted, fontSize: 11, marginTop: 8 },
 }));

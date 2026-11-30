@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Redact } from "./redact";
 
 export function Hero() {
@@ -16,39 +17,45 @@ export function Hero() {
               and nobody learns whose limit shaped it.
             </p>
             <div className="wz-hero-actions">
-              <span className="wz-tag wz-mono">In development</span>
-              <span className="wz-mono" style={{ fontSize: "0.8rem", color: "var(--muted)" }}>
-                The solver is built and tested but not yet in the app. The preview below is a simplified version of it.
-              </span>
+              <a className="wz-btn" href="#demo">
+                Try the demo
+              </a>
+              <Link className="wz-textlink" href="/how-it-works">
+                How it works
+              </Link>
             </div>
+            <p className="wz-hero-status wz-mono">
+              In development: the solver is built and tested but not yet in the app. The preview
+              below is a simplified version of it.
+            </p>
           </div>
           <aside className="wz-aside" aria-label="What a sealed record looks like">
             <div className="wz-record wz-mono">
               <header>
                 <span>Sealed record</span>
-                <span>Fictional</span>
+                <span>Fictional example</span>
               </header>
               <dl>
                 <div>
                   <dt>budget ceiling</dt>
                   <dd>
-                    <Redact w={6} delay={900} tone="violet" label="hidden" />
+                    <Redact w={6} delay={900} tone="accent" label="hidden" />
                   </dd>
                 </div>
                 <div>
                   <dt>diet</dt>
                   <dd>
-                    <Redact w={9} delay={1050} tone="violet" label="hidden" />
+                    <Redact w={9} delay={1050} tone="accent" label="hidden" />
                   </dd>
                 </div>
                 <div>
                   <dt>travel</dt>
                   <dd>
-                    <Redact w={4} delay={1200} tone="violet" label="hidden" />
+                    <Redact w={4} delay={1200} tone="accent" label="hidden" />
                   </dd>
                 </div>
               </dl>
-              <p>The design: seen by the engine only.</p>
+              <p>In the design, only the engine sees these.</p>
             </div>
           </aside>
         </div>

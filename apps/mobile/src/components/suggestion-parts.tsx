@@ -158,7 +158,7 @@ export function DirectionsLink({ url, venue }: { url: string; venue: string }) {
 
 const useStyles = makeStyles((t) => ({
   mark: { alignItems: "center", justifyContent: "center", borderWidth: 1.5 },
-  markText: { fontWeight: "800", letterSpacing: -0.5 },
+  markText: { fontWeight: "600", letterSpacing: -0.5 },
   byRow: { flexDirection: "row", alignItems: "center", gap: space.sm, flexWrap: "wrap" },
   byText: { ...type.smallMed, color: t.blue, flexShrink: 1 },
 
@@ -193,9 +193,9 @@ const useStyles = makeStyles((t) => ({
   availRow: { flexDirection: "row", alignItems: "flex-start", gap: 6 },
   availText: { ...type.small, color: t.muted, flex: 1 },
   availability: { gap: 2 },
-  availLabel: { ...type.micro, color: t.dim, textTransform: "uppercase" },
+  availLabel: { ...type.micro, color: t.dim },
   availQuote: { ...type.small, color: t.text, fontStyle: "italic" },
   why: { gap: 6 },
-  whyLabel: { ...type.micro, color: t.dim, textTransform: "uppercase" },
+  whyLabel: { ...type.micro, color: t.dim },
   whyText: { ...type.body, fontSize: 15, lineHeight: 23, color: t.text },
 }));

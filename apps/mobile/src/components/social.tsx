@@ -206,8 +206,8 @@ const styles = makeStyles((t) => ({
   add: {
     width: 48,
     height: 48,
-    borderRadius: 24,
-    backgroundColor: t.brandDeep,
+    borderRadius: 12,
+    backgroundColor: t.brand,
     alignItems: "center",
     justifyContent: "center",
   },

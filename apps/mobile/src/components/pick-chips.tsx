@@ -43,7 +43,7 @@ export function PickChips({ selected, onRemove }: { selected: readonly string[];
 
 const useStyles = makeStyles((t) => ({
   root: { gap: space.sm },
-  title: { ...type.micro, color: t.dim, textTransform: "uppercase" },
+  title: { ...type.micro, color: t.dim },
   empty: { ...type.small, color: t.muted },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
   chip: {

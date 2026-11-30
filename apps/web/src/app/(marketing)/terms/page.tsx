@@ -24,7 +24,7 @@ export default function TermsPage() {
         <section className="wz-hero wz-legal-hero" aria-labelledby="terms-title">
           <div className="wz-wrap">
             <h1 id="terms-title">
-              Website <span className="wz-serif">terms</span>
+              Website terms
             </h1>
             <p className="wz-hero-copy">
               These terms are for this website only. They are a draft and are not yet in effect.
