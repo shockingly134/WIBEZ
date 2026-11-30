@@ -2,7 +2,7 @@
 
 ## Current status
 
-The approved script, narration, draft subtitles and 175-second timeline are prepared. The user has confirmed that human voiceover is not recorded. No founder clips or app video recordings were found in the workspace. Runtime checks below remain pending; reading code is not evidence that a provider worked during filming. No finished MP4 or public upload is claimed.
+The revised script, narration, draft subtitles and 175-second timeline are prepared. The user has confirmed that human voiceover is not recorded. No founder clips or app video recordings were found in the workspace. Runtime checks below remain pending; reading code is not evidence that a provider worked during filming. No finished MP4 or public upload is claimed.
 
 Read [the script](../VIDEO-SCRIPT.md) first. Use [narration.txt](narration.txt) for the human read and [timeline.json](timeline.json) for exact scene boundaries. [captions-draft.srt](captions-draft.srt) is an editing guide, not subtitles aligned to a recording.
 
@@ -14,9 +14,9 @@ Read [the script](../VIDEO-SCRIPT.md) first. Use [narration.txt](narration.txt) 
 - [ ] Use one fictional group and one Saturday outing. Keep people, activity, dates and headcount consistent between shots.
 - [ ] Prepare a short synthetic personal note in the device-local profile and review the public plan description before searching. Use fictional information only.
 - [ ] Have at least four source-checked options in the current result set, so Show more can reveal an existing alternative.
-- [ ] Complete a live Google Document AI receipt extraction after the consent dialog. Review and correct the result. Keep the sample receipt and its amounts visible enough to follow.
+- [ ] Prepare the genuine booking-review result and a reviewed sample bill with an assigned split. Fresh OCR is omitted from this cut; do not claim a manual bill proves OCR.
 - [ ] Prepare a separate unsupported-device recording for the manual fallback. Do not change the ready setup halfway through the main demonstration.
-- [ ] Record the founder introduction, founder closing and approved human narration. Do not replace these with a synthetic founder or voice.
+- [ ] Record the founder introduction, founder closing and revised human narration. Do not replace these with a synthetic founder or voice.
 - [ ] Supply and verify the public project URL. Update the null project_url in timeline.json before making the end card.
 
 Do not reseed a live database, replace accounts, clear an existing privacy ledger, send a real booking request or make a payment to obtain footage. Use existing demo data or a separately prepared disposable recording setup. Reopen the ledger after each group of actions; a second tab left open may be stale.
@@ -32,7 +32,7 @@ Keep evidence separately from the polished video. Label a result with its captur
 | Option reuse | Start with held options, capture network activity, then Show more. It reveals existing options without a new search or generation request. Unrelated chat polling may continue. | No new privacy-ledger row alone; the ledger does not cover Tavily traffic. | Pending |
 | Private fit | The personal-note model check runs locally and the result stays in the individual UI. | A positive fit produced only by the deterministic budget/halal checks. | Pending |
 | Manual fallback | A real unsupported or unready setup offers a usable form and makes no cloud-model request for that private task. | A mocked error or a cloud response presented as local fallback. | Pending |
-| Receipt OCR | Consent appears before the uploaded sample is processed; live extraction is reviewed, assigned and reconciled before saving. | Typing sample OCR output into the UI or using an old saved expense as proof of a fresh scan. | Pending |
+| Bill split | Show a reviewed sample bill, assigned shares and reconciled total. Clearly cut forward from planning to after the outing. | A scan claim without fresh consent and actual OCR evidence; a share shown as paid without confirmation. | Pending |
 | Ledger | Reopen What left your device after the recorded actions and show their current individual rows. | Treating its aggregate character count or local-action share as measured total tokens or savings. | Pending |
 
 Firebase's response may supply inferenceSource. The wrapper currently derives a source from the selected mode when this field is absent. That derived label is not independent proof of execution location: retain the SDK-provided source when available and correlate it with the actual request trace and completed action.
@@ -46,12 +46,12 @@ Names below are expected asset labels for the future edit, not files already sup
 | Asset | Edited position | Capture instructions |
 |---|---|---|
 | 01-problem.mp4 | 0:00–0:17 | Illustrate the same group's Saturday question, copy/paste loop and objections. Keep Illustrated scenario visible. Use a generic AI list; do not show fabricated billing amounts. |
-| 02-founder-intro.mp4 | 0:17–0:30 | Founder on camera with room for a Device / Cloud diagram. Record the approved introduction. |
+| 02-founder-intro.mp4 | 0:17–0:30 | Founder on camera with room for a Device / Cloud diagram. Record the revised introduction. |
 | 03-private-draft-fit.mp4 | 0:30–0:55 | Group chat → Plan something → Draft. Show the filled fields being reviewed; then the same group's individual Would this work for me? result. |
 | 04-public-research-share.mp4 | 0:55–1:15 | Find options with W, source evidence, resulting cards, public share note and a vote. Show each mode caption only beside its matching task. |
 | 05-pool-budget.mp4 | 1:15–1:37 | Show the first three options, reveal a held option with Show more, then Try a different budget. Keep network verification in a separate technical take. |
 | 06-manual-fallback.mp4 | 1:37–1:55 | Record the actual fallback on the separate setup. Keep When private AI is unavailable visible to explain the change. |
-| 07-booking-receipt-wallet.mp4 | 1:55–2:15 | Assemble 5 seconds of booking terms, 3 of receipt consent, 5 of reviewed extraction, 4 of assigned split and 3 of wallet. Keep Sample receipt visible. Do not show an unconfirmed request as booked or an unpaid share as paid. |
+| 07-booking-bill-split.mp4 | 1:55–2:15 | Show source-backed terms for 8s, request status for 4s and a reviewed sample bill with assigned split for 8s. Label the time cut and sample bill. No fresh OCR claim. |
 | 08-examples-ledger.mp4 | 2:15–2:40 | Replay a genuine Singlish-to-draft moment with a labelled explanatory prompting overlay, then reopen the ledger and show the current per-task rows. Do not present the example overlay as new user input or a literal prompt dump. |
 | 09-founder-close.mp4 | 2:40–2:50 | Founder returns over the same group's plan. Add Privacy → allowed route → cost, capacity and verification. |
 | End card | 2:50–2:55 | Real WIBEZ logo, verified public project URL and Built with Firebase AI Logic. No narration. A localhost URL is not the public project URL. |
@@ -61,11 +61,11 @@ Keep the best-fit badge out of the selected framing; do not remove it from the a
 ## Human narration
 
 - Read narration.txt in scene order, with a clean pause between paragraphs. Record the two founder camera passages as well as the remaining voiceover.
-- The script contains 313 whitespace-delimited words. The available narrated scenes total 170 seconds; the end card takes the last five seconds.
+- The script contains 294 whitespace-delimited words. The available narrated scenes total 170 seconds; the end card takes the last five seconds.
 - Aim for a comfortable spoken read around 130–145 words per minute and use the remaining time for clicks and readable results. This is an editing target, not a measured recording duration.
 - Rehearse each paragraph against its scene. The short founder closing has a tighter read than the longer demonstrations; retake rather than speeding up the whole voice track.
 - Capture in a quiet room with consistent microphone distance. Keep music below speech; notification sounds belong only in the illustrated opening.
-- Replace draft subtitle timing with alignment to the recorded voice. Keep the approved words and code identifiers unchanged.
+- Replace draft subtitle timing with alignment to the recorded voice. Keep the revised words and code identifiers unchanged.
 
 ## Terminology and claim limits
 

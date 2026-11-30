@@ -1,25 +1,21 @@
 # Recording package validation
 
-Checked on 26 November 2026. This report covers the script and editing guides, not a rendered video or live provider session.
+Checked on 30 November 2026. This report covers the revised writing and editing guides, not a rendered film or live provider session. The user confirmed that voiceover is not yet recorded and requested tighter copy.
 
 ## Completed checks
 
-- Ten contiguous scenes span 0:00–2:55 without gaps or overlaps.
-- Five boundary chapters are present. Booking and finance occupy exactly 20 seconds; the silent end card occupies five seconds.
-- All 313 spoken words match across the canonical timeline, main script, narration text and subtitle text.
-- The 37 draft SRT cues have increasing timestamps, remain inside their own scenes and end before the silent end card. Each cue has at most two lines, each at most 42 characters, and remains visible for at least one second.
-- All local Markdown links in the script and recording checklist resolve.
-- The bundled Avoid AI Writing detector ran on narration with technical context and plain-text source mode. It reported no issues.
-- The bundled quote normalizer made no changes to the approved narration's marks. The preservation validator found no mechanical preservation errors against the canonical approved narration.
-- git diff --check passed for the document changes.
+- Ten contiguous scenes span 0:00–2:55 without gaps or overlaps; the last five seconds are a silent end card.
+- Five boundary chapters remain, with one group story and simpler spoken language.
+- All **294 whitespace-delimited spoken words** match across the canonical timeline, main script, narration text and subtitle text.
+- The **25 draft SRT cues** have increasing timestamps, stay within the narrated 170 seconds, remain visible for at least one second, and contain at most two lines of 42 characters. Timing still needs alignment to the human recording.
+- Local Markdown links in the script and recording checklist resolve.
+- The verification scene now shows booking review, request status and a reviewed bill split. Fresh receipt OCR is omitted; the film must not imply that manual bill entry demonstrates OCR.
+- Implementation and claim review distinguishes device-only model input from ordinary backend reads, routing labels from execution proof, and the ledger from a complete network/billing audit.
 
-## Editorial verification
+## Remaining gates
 
-- **Editing passes:** zero wording edits to the approved spoken copy. New recording instructions and caption line breaks were authored around it.
-- **Checks:** deterministic consistency, timing, line-length, link, marks and preservation checks ran. Source accuracy and spoken clarity were reviewed manually against the approved plan and cited implementation. No claim of measured model accuracy follows from these checks.
-- **Residuals:** subtitle timing is deliberately provisional. Founder footage, human narration, actual app recordings, runtime inference evidence and a verified public project URL remain missing. Null URLs and expected asset names in the timeline are intentional recording-package fields.
-- **Stop reason:** the recording package is complete; recording, audio alignment, rendering and publication require the missing media and runtime evidence.
+Human narration, founder clips, genuine app recordings, actual local/cloud inference evidence and a verified public project URL remain pending in this workspace. Null URL fields and expected asset names in the timeline are placeholders, not completed media.
 
-## Not performed
+Record authentic results before narrating them as demonstrated. In particular, a code-only fit verdict does not prove Nano ran, and a seeded option card does not prove a fresh cloud call. If a required hybrid action cannot be captured, revise the demonstration and claims rather than stage successful output.
 
-No application code, API schema, provider configuration or database data was changed. No model, search, OCR, booking or payment call was made for this package. No human voice was synthesized. No MP4 was rendered and no YouTube video or contest submission was published.
+No model, search, OCR, booking or payment call was made to validate this writing package. No human voice was synthesized, no MP4 was rendered and no upload or submission occurred. See [the release handoff](../JUDGE-POLISH-2026-11-30.md) for separate application test and local browser results.
