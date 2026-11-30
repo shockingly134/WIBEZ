@@ -245,10 +245,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 }
 
 /**
- * The group chat's own light palette: a pale sky surface, so a conversation
- * feels lighter than the rest of the app. Only the surfaces and the greys that
- * sit on them change; text, the orange and status colours stay the same.
- * Dark mode keeps the app's palette. Defined once so stylesheets cache it.
+ * The group chat's own palettes: a pale sky surface in light mode and a deep
+ * navy in dark mode, so a conversation feels lighter than the rest of the app.
+ * Only the surfaces and the greys that sit on them change; text, the orange and
+ * status colours stay the same. Defined once so stylesheets cache them.
  */
 const skyLight: Palette = {
   ...palettes.light,
@@ -261,10 +261,25 @@ const skyLight: Palette = {
 };
 const skyLightElevation = elevationFor(skyLight);
 
+/** Greys lifted so they still read on the navy chips (APCA Lc 63-70). */
+const skyDark: Palette = {
+  ...palettes.dark,
+  bg: "#071523",
+  surface: "#111F2E",
+  surfaceAlt: "#1C2D3E",
+  border: "#2D3C4C",
+  muted: "#BAC6D1",
+  dim: "#B4BFCA",
+  violetSoft: "#1C2D3E",
+};
+const skyDarkElevation = elevationFor(skyDark);
+
 export function ChatPalette({ children }: { children: ReactNode }) {
   const parent = useTheme();
   const value = useMemo<ThemeValue>(
-    () => parent.scheme === "light" ? { ...parent, t: skyLight, elevation: skyLightElevation } : parent,
+    () => parent.scheme === "light"
+      ? { ...parent, t: skyLight, elevation: skyLightElevation }
+      : { ...parent, t: skyDark, elevation: skyDarkElevation },
     [parent],
   );
   return createElement(ThemeContext.Provider, { value }, children);

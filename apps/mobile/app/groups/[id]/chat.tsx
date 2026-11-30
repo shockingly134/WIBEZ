@@ -283,7 +283,7 @@ function Bubble({ row, mine, onLongPress, onToggleReaction }: {
   );
 }
 
-/** The chat screen sits on its own sky palette (light mode); the rest of the app stays warm grey. */
+/** The chat screen sits on its own sky (light) or navy (dark) palette; the rest of the app stays warm. */
 export default function ChatScreen() {
   return <ChatPalette><ChatScreenBody /></ChatPalette>;
 }
