@@ -1,6 +1,7 @@
 import { recomputeOpenRequests } from "@wibez/db";
 import { sql } from "../db";
 import { expirePastWindows, expireStaleQuotes } from "./expiry";
+import { purgeBookingContacts } from "./booking-contacts";
 import { checkLedgerDrift } from "./expenses";
 
 /**
@@ -33,11 +34,13 @@ export type CronTickResult = {
   recomputed: number;
   /** Expenses that would break the ledger's zero-sum property. Always empty. */
   ledger_drift: string[];
+  /** Venue contact requests closed and emptied because the event passed. */
+  contacts_deleted: number;
   duration_ms: number;
 };
 
 const SKIPPED: Omit<CronTickResult, "duration_ms"> = {
-  skipped: true, quotes_expired: 0, windows_expired: 0, recomputed: 0, ledger_drift: [],
+  skipped: true, quotes_expired: 0, windows_expired: 0, recomputed: 0, ledger_drift: [], contacts_deleted: 0,
 };
 
 /**
@@ -66,6 +69,8 @@ export async function cronTick(now = new Date()): Promise<CronTickResult> {
     }
 
     try {
+      // First, so nothing later in the tick can keep personal details past their time.
+      const contacts = await purgeBookingContacts(now);
       const quotes = await expireStaleQuotes(now);
       const windows = await expirePastWindows(now);
       const recomputed = await recomputeOpenRequests(sql, now);
@@ -101,6 +106,7 @@ export async function cronTick(now = new Date()): Promise<CronTickResult> {
         windows_expired: windows.length,
         recomputed,
         ledger_drift: drift,
+        contacts_deleted: contacts,
         duration_ms,
       };
     } finally {

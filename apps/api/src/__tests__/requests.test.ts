@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { sql } from "../db";
-import { cleanupUsers, daysFromNow, get, makeUser, patch, post, put } from "./helpers";
+import { cleanupUsers, daysFromNow, get, makeUser, patch, post, put, quotePlan } from "./helpers";
 
 let owner: string, m2: string, m3: string, m4: string, stranger: string, admin: string;
 let groupId: string;
@@ -229,15 +229,14 @@ describe("reading and cancelling", () => {
     async function quotedPlan() {
       const mine = await post(m2, `/groups/${groupId}/requests`, {
         activity_type: "badminton", title: "Quoted plan", preferred_windows: window(7),
-        headcount_requested: 3, budget_per_head_cents: 1500,
+        headcount_requested: 3, budget_per_head_cents: 1500, venue_preference: "Test Hall",
       });
       const id = mine.body.data.id as string;
       for (const u of [owner, m2, m3]) expect((await put(u, `/requests/${id}/vote`, { vote: "in" })).status).toBe(200);
-      expect((await post(m2, `/requests/${id}/decide`)).status).toBe(200);
+      expect((await post(m2, `/requests/${id}/decide`, { window_index: 0, headcount: 3 })).status).toBe(200);
       await post(admin, `/admin/requests/${id}/transition`, { to: "under_review" });
-      await post(admin, `/admin/requests/${id}/quote`, {
+      await quotePlan(m2, admin, id, {
         line_items: [{ label: "Court", qty: 1, unit_cents: 4200 }],
-        chosen_window: { start: daysFromNow(7), end: daysFromNow(7.1) },
       });
       return id;
     }
@@ -257,9 +256,12 @@ describe("reading and cancelling", () => {
       expect(again.body.data.status).toBe("accepted");
     });
 
-    it("lets the group owner accept a quote on a plan they do not organise", async () => {
+    // docs/PLAN-LIFECYCLE.md, Permissions: only the organiser accepts the quote.
+    it("refuses the group owner accepting a quote on a plan they do not organise", async () => {
       const id = await quotedPlan();
-      expect((await post(owner, `/requests/${id}/accept-quote`)).body.data.status).toBe("accepted");
+      const r = await post(owner, `/requests/${id}/accept-quote`);
+      expect(r.status).toBe(403);
+      expect(r.body.error.code).toBe("plan_organiser_required");
     });
   });
 

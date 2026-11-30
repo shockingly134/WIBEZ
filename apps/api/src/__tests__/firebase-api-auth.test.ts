@@ -3,8 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DecodedIdToken } from "firebase-admin/auth";
 const { verify } = vi.hoisted(() => ({ verify: vi.fn() }));
 vi.mock("firebase-admin/auth", () => ({ getAuth: () => ({ verifyIdToken: verify }) }));
-vi.mock("firebase-admin/app", () => ({ getApps: () => [], cert: () => ({}), initializeApp: () => ({ name: "wibez-api-auth" }) }));
-vi.mock("../env", async original => ({ ...await original<typeof import("../env")>(), firebaseConfigured: () => true }));
+vi.mock("firebase-admin/app", () => ({ getApps: () => [], applicationDefault: () => ({}), cert: () => ({}), initializeApp: () => ({ name: "wibez-api-auth" }) }));
+vi.mock("../env", async original => {
+  const actual = await original<typeof import("../env")>();
+  return { ...actual, firebaseConfigured: () => true, env: { ...actual.env,
+    FIREBASE_PROJECT_ID: "wibezhackathon", FIREBASE_AUTH_CREDENTIAL_MODE: "certificate",
+    FIREBASE_CLIENT_EMAIL: "synthetic@wibezhackathon.iam.gserviceaccount.com", FIREBASE_PRIVATE_KEY: "mock-sdk-key" } };
+});
 import { app, cleanupUsers, makeUser, post } from "./helpers";
 import { sql } from "../db";
 import { createSession } from "../services/auth-session";

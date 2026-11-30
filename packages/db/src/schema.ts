@@ -115,6 +115,7 @@ export const users = pgTable("users", {
   password_hash: text("password_hash"),
   password_changed_at: timestamp("password_changed_at", { withTimezone: true }),
   role:         userRoleEnum("role").notNull().default("member"),
+  skip_headcount_confirmation: boolean("skip_headcount_confirmation").notNull().default(false),
   created_at:   timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   deleted_at:   timestamp("deleted_at", { withTimezone: true }),
 }, (t) => ({
@@ -452,10 +453,110 @@ export const requestVoteHistory = pgTable("request_vote_history", {
 // QUOTES · BOOKINGS · RECEIPTS · PAYMENTS — money is always integer cents
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Each reservation consumes one daily allowance, including rejected/failed drafts. */
+export const quoteRequests = pgTable("quote_requests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  request_id: uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
+  requested_by: uuid("requested_by").notNull().references(() => users.id),
+  idempotency_key: uuid("idempotency_key").notNull(),
+  revision_number: integer("revision_number").notNull(),
+  status: text("status").notNull().default("preparing"),
+  snapshot: jsonb("snapshot").notNull(),
+  admin_note: text("admin_note"),
+  system_prompt: text("system_prompt"),
+  model_prompt: text("model_prompt"),
+  response_schema: jsonb("response_schema"),
+  evidence: jsonb("evidence"),
+  model_output: jsonb("model_output"),
+  model_source: text("model_source"),
+  model_name: text("model_name"),
+  error: text("error"),
+  generation_claim: uuid("generation_claim").notNull().defaultRandom(),
+  generation_version: integer("generation_version").notNull().default(1),
+  quote_id: uuid("quote_id"),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updated_at: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  intent_key: unique("quote_requests_intent_key").on(t.requested_by, t.idempotency_key),
+  revision_key: unique("quote_requests_revision_key").on(t.request_id, t.revision_number),
+  daily_idx: index("quote_requests_daily_idx").on(t.requested_by, t.created_at),
+}));
+
+/** The private organiser and admin conversation (migration 0043). Rows are append-only. */
+export const planConversations = pgTable("plan_conversations", {
+  request_id: uuid("request_id").primaryKey().references(() => activityRequests.id, { onDelete: "cascade" }),
+  status:     text("status").notNull().default("closed"),
+  opened_by:  uuid("opened_by").references(() => users.id),
+  opened_at:  timestamp("opened_at", { withTimezone: true }),
+  closed_by:  uuid("closed_by").references(() => users.id),
+  closed_at:  timestamp("closed_at", { withTimezone: true }),
+  updated_at: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Change requests from the organiser; only the status, decision and a note redaction may change. */
+export const planChangeSuggestions = pgTable("plan_change_suggestions", {
+  id:                 uuid("id").primaryKey().defaultRandom(),
+  request_id:         uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
+  author_id:          uuid("author_id").notNull().references(() => users.id),
+  idempotency_key:    uuid("idempotency_key").notNull(),
+  input_hash:         text("input_hash").notNull(),
+  status:             text("status").notNull().default("awaiting_admin"),
+  proposed_window:    jsonb("proposed_window"),
+  proposed_headcount: integer("proposed_headcount"),
+  note:               text("note"),
+  base:               jsonb("base").notNull(),
+  needs_new_price:    boolean("needs_new_price"),
+  admin_id:           uuid("admin_id").references(() => users.id),
+  admin_reason:       text("admin_reason"),
+  decided_at:         timestamp("decided_at", { withTimezone: true }),
+  quote_request_id:   uuid("quote_request_id").references(() => quoteRequests.id),
+  created_at:         timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updated_at:         timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  intent_key: unique("plan_change_suggestions_intent_key").on(t.author_id, t.idempotency_key),
+  one_open:   uniqueIndex("plan_change_suggestions_one_open").on(t.request_id).where(sql`${t.status} = 'awaiting_admin'`),
+}));
+
+/** AI advice attached to a change request, for the admin only. Nothing reads it to decide the request's status. */
+export const planChangeAdvice = pgTable("plan_change_advice", {
+  suggestion_id:       uuid("suggestion_id").primaryKey().references(() => planChangeSuggestions.id, { onDelete: "cascade" }),
+  state:               text("state").notNull().default("pending"),
+  error:               text("error"),
+  claim:               uuid("claim"),
+  claimed_at:          timestamp("claimed_at", { withTimezone: true }),
+  /** Fetched public pages: [{ id, url, title, content }] */
+  evidence:            jsonb("evidence"),
+  evidence_fetched_at: timestamp("evidence_fetched_at", { withTimezone: true }),
+  reason:              text("reason"),
+  citations:           jsonb("citations").notNull().default([]),
+  model_name:          text("model_name"),
+  checked_at:          timestamp("checked_at", { withTimezone: true }),
+  device_verdict:      text("device_verdict"),
+  device_reason:       text("device_reason"),
+  created_at:          timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updated_at:          timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const planMessages = pgTable("plan_messages", {
+  id:            uuid("id").primaryKey().defaultRandom(),
+  request_id:    uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
+  /** null for lines the system wrote */
+  author_id:     uuid("author_id").references(() => users.id),
+  author_role:   text("author_role").notNull(),
+  kind:          text("kind").notNull(),
+  body:          text("body").notNull(),
+  suggestion_id: uuid("suggestion_id").references(() => planChangeSuggestions.id),
+  redacted_at:   timestamp("redacted_at", { withTimezone: true }),
+  created_at:    timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  request_idx: index("plan_messages_request_idx").on(t.request_id, t.created_at),
+}));
+
 export const quotes = pgTable("quotes", {
   id:                 uuid("id").primaryKey().defaultRandom(),
   request_id:         uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
   admin_id:           uuid("admin_id").notNull().references(() => users.id),
+  quote_request_id:   uuid("quote_request_id").references(() => quoteRequests.id),
   /** [{ label, qty, unit_cents }] */
   line_items:         jsonb("line_items").notNull().default([]),
   venue_total_cents:  integer("venue_total_cents").notNull(),
@@ -465,6 +566,9 @@ export const quotes = pgTable("quotes", {
   chosen_window:      jsonb("chosen_window").notNull(),
   expires_at:         timestamp("expires_at", { withTimezone: true }).notNull(),
   status:             quoteStatusEnum("status").notNull().default("sent"),
+  /** The refundable no-show deposit inside total_cents: per head, and times the number booked. */
+  deposit_per_head_cents: integer("deposit_per_head_cents").notNull().default(0),
+  deposit_cents:      integer("deposit_cents").notNull().default(0),
   created_at:         timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   /** Target of bookings' composite key, so a booking cannot cite another plan's quote. */
@@ -536,6 +640,101 @@ export const payments = pgTable("payments", {
    *  a generated migration would have tried to create it a second time. */
   reference_key:  uniqueIndex("payments_reference_key").on(t.reference)
                     .where(sql`reference IS NOT NULL`),
+}));
+
+/**
+ * Money WIBEZ owes back, one row per payment it came from. WIBEZ never sends it:
+ * an admin makes the transfer by hand and records it. Migration 0045 keeps the
+ * rows on a payment from ever exceeding it.
+ */
+export const refunds = pgTable("refunds", {
+  id:             uuid("id").primaryKey().defaultRandom(),
+  request_id:     uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
+  payment_id:     uuid("payment_id").notNull().references(() => payments.id),
+  amount_cents:   integer("amount_cents").notNull(),
+  reason:         text("reason").notNull(),
+  status:         text("status").notNull().default("pending"),
+  approved_by:    uuid("approved_by").references(() => users.id),
+  sent_at:        timestamp("sent_at", { withTimezone: true }),
+  bank_reference: varchar("bank_reference", { length: 100 }),
+  note:           text("note"),
+  /** The cancelled refund this one puts back; each can be restored once. */
+  replaces_id:    uuid("replaces_id"),
+  created_at:     timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  replaces_unique: unique("refunds_replaces_key").on(t.replaces_id),
+  request_idx:     index("refunds_request_idx").on(t.request_id),
+  payment_idx:     index("refunds_payment_idx").on(t.payment_id),
+  status_idx:      index("refunds_status_idx").on(t.status, t.created_at),
+}));
+
+/** What cancelling a booked plan cost, as recorded at the time. */
+export const cancellationCharges = pgTable("cancellation_charges", {
+  request_id:      uuid("request_id").primaryKey().references(() => activityRequests.id, { onDelete: "cascade" }),
+  captured_cents:  integer("captured_cents").notNull(),
+  venue_fee_cents: integer("venue_fee_cents").notNull(),
+  wibez_fee_cents: integer("wibez_fee_cents").notNull(),
+  refund_cents:    integer("refund_cents").notNull(),
+  entered_by:      uuid("entered_by").notNull().references(() => users.id),
+  reason:          text("reason"),
+  created_at:      timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const depositSettlements = pgTable("deposit_settlements", {
+  request_id:    uuid("request_id").primaryKey().references(() => activityRequests.id, { onDelete: "cascade" }),
+  no_show_count: integer("no_show_count").notNull(),
+  charged_cents: integer("charged_cents").notNull(),
+  refund_cents:  integer("refund_cents").notNull(),
+  settled_by:    uuid("settled_by").notNull().references(() => users.id),
+  settled_at:    timestamp("settled_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** A change the admin proposes to a paid plan; the organiser accepts an option or cancels. */
+export const planChangeProposals = pgTable("plan_change_proposals", {
+  id:           uuid("id").primaryKey().defaultRandom(),
+  request_id:   uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
+  kind:         text("kind").notNull(),
+  proposed_by:  uuid("proposed_by").notNull().references(() => users.id),
+  message:      text("message").notNull(),
+  /** [{ label, chosen_window?: { start, end }, extra_cents }] */
+  options:      jsonb("options").notNull(),
+  status:       text("status").notNull().default("open"),
+  chosen_index: integer("chosen_index"),
+  responded_by: uuid("responded_by").references(() => users.id),
+  responded_at: timestamp("responded_at", { withTimezone: true }),
+  created_at:   timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  one_open:    uniqueIndex("plan_change_proposals_one_open").on(t.request_id).where(sql`${t.status} = 'open'`),
+  request_idx: index("plan_change_proposals_request_idx").on(t.request_id, t.created_at),
+}));
+
+/**
+ * The organiser's contact details for one booking (migration 0046). Personal
+ * data: held only while `status = 'provided'` and deleted after the event.
+ */
+export const bookingContacts = pgTable("booking_contacts", {
+  id:            uuid("id").primaryKey().defaultRandom(),
+  request_id:    uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
+  booking_id:    uuid("booking_id").references(() => bookings.id, { onDelete: "set null" }),
+  /** The organiser who was asked. */
+  user_id:       uuid("user_id").notNull().references(() => users.id),
+  venue_name:    text("venue_name").notNull(),
+  fields:        text("fields").array().notNull(),
+  reason:        text("reason"),
+  status:        text("status").notNull().default("requested"),
+  requested_by:  uuid("requested_by").notNull().references(() => users.id),
+  requested_at:  timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+  contact_name:  text("contact_name"),
+  contact_phone: text("contact_phone"),
+  contact_email: text("contact_email"),
+  consent_text:  text("consent_text"),
+  consented_at:  timestamp("consented_at", { withTimezone: true }),
+  declined_at:   timestamp("declined_at", { withTimezone: true }),
+  deleted_at:    timestamp("deleted_at", { withTimezone: true }),
+}, (t) => ({
+  one_live:    uniqueIndex("booking_contacts_one_live").on(t.request_id).where(sql`${t.status} IN ('requested','provided')`),
+  request_idx: index("booking_contacts_request_idx").on(t.request_id, t.requested_at),
+  user_idx:    index("booking_contacts_user_idx").on(t.user_id),
 }));
 
 /** Payment instructions and provider checkout state are separate from the ledger. */

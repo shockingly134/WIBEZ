@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 const state = vi.hoisted(() => ({ result: { data: null as unknown, loading: false, error: null as string | null, reload: vi.fn() }, buttons: [] as { label: string; onPress?: () => Promise<void> }[], mounted: true, replace: vi.fn() }));
 vi.mock("react-native", () => {
   const element = ({ children }: { children: React.ReactNode }) => createElement("div", null, children);
-  return { View: element, Text: element, ScrollView: element, RefreshControl: () => null, Pressable: element, Platform: { OS: "web" }, Alert: {}, Share: {} };
+  return { View: element, Text: element, ScrollView: element, Switch: () => null, RefreshControl: () => null, Pressable: element, Platform: { OS: "web" }, Alert: {}, Share: {} };
 });
 vi.mock("expo-linear-gradient", () => ({ LinearGradient: "div" }));
 vi.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CANCELLABLE_STATUSES, CONFIRMED_STATUSES, UPCOMING_STATUSES, PLAN_DEFAULT_DURATION_MS, REBOOKABLE_STATUSES, VOTABLE_STATUSES,
-  canCancel, canEditPlan, canRebook, canVote, chosenTime, isActivePlan, isStewardRole, isUpcoming, planStage, timeOptions, withDefaultEnd,
+  canCancel, canEditPlan, canRebook, canVote, chosenTime, countsCurrentMembers, isActivePlan, isStewardRole, isUpcoming, planStage, timeOptions, withDefaultEnd,
 } from "../plan-policy";
 
 const NOW = Date.parse("2026-12-01T04:00:00Z");
@@ -16,18 +16,24 @@ const plan = (over: Record<string, unknown> = {}) => ({
 
 describe("stage: where a plan is in its life", () => {
   it.each([
-    ["draft", "proposed"], ["voting", "proposed"],
+    ["draft", "plan"], ["voting", "review"],
     ["queued", "review"], ["under_review", "review"], ["info_needed", "review"], ["held", "review"],
     ["quoted", "quote"],
-    ["cancelled", "closed"], ["declined", "closed"], ["expired", "closed"],
+    ["cancelled", "cancelled"], ["declined", "cancelled"], ["expired", "cancelled"],
   ])("%s is %s", (status, stage) => {
     expect(planStage(plan({ status }), NOW)).toBe(stage);
   });
 
-  it("an accepted quote stays at Quote until the admin captures the payment", () => {
-    expect(planStage(plan({ status: "accepted" }), NOW)).toBe("quote");
-    expect(planStage(plan({ status: "accepted", paid: false }), NOW)).toBe("quote");
-    expect(planStage(plan({ status: "accepted", paid: true }), NOW)).toBe("confirmed");
+  it("an accepted quote reaches Finalised for payment and stays there until booked", () => {
+    expect(planStage(plan({ status: "accepted" }), NOW)).toBe("finalised");
+    expect(planStage(plan({ status: "accepted", paid: false }), NOW)).toBe("finalised");
+    expect(planStage(plan({ status: "accepted", paid: true }), NOW)).toBe("finalised");
+  });
+
+  it("confirmed booking details reach Confirmed before a quote is published", () => {
+    for (const status of ["queued", "under_review", "info_needed", "held"]) {
+      expect(planStage(plan({ status, decided_at: "2026-11-30T00:00:00Z" }), NOW)).toBe("confirmed");
+    }
   });
 
   it("a plan with no booking is confirmed by its organiser", () => {
@@ -41,7 +47,7 @@ describe("stage: where a plan is in its life", () => {
   });
 
   it("an unknown status is never silently treated as confirmed", () => {
-    expect(planStage(plan({ status: "something_new" }), NOW)).toBe("proposed");
+    expect(planStage(plan({ status: "something_new" }), NOW)).toBe("plan");
   });
 });
 
@@ -152,9 +158,30 @@ describe("what may happen now (today's rules, shared by the API and the app)", (
     expect(canCancel("booked")).toBe(false);
   });
 
-  it("rebooks only a finished plan (DECISIONS 2026-11-27)", () => {
+  it("rebooks only a completed or cancelled plan (DECISIONS 2026-11-27)", () => {
     expect([...REBOOKABLE_STATUSES].sort()).toEqual(["booked", "cancelled", "declined", "expired", "self_serve"]);
-    expect(canRebook("voting")).toBe(false);
+    for (const status of ["cancelled", "declined", "expired"]) expect(canRebook(plan({ status }), NOW)).toBe(true);
+    for (const status of ["draft", "voting", "queued", "under_review", "info_needed", "held", "quoted", "accepted"]) {
+      // Not even once the time has passed: nothing was booked or confirmed to finish.
+      expect(canRebook(plan({ status, decided_at: "2026-11-30T00:00:00Z" }), at("2027-01-01T00:00:00Z"))).toBe(false);
+    }
+  });
+
+  it("rebooks a booked or no-booking plan only once its time has ended", () => {
+    for (const status of ["booked", "self_serve"]) {
+      expect(canRebook(plan({ status }), NOW)).toBe(false);
+      expect(canRebook(plan({ status }), at("2026-12-06T12:59:59Z"))).toBe(false);
+      expect(canRebook(plan({ status }), at("2026-12-06T13:00:00Z"))).toBe(true);
+    }
+    // With no readable time it never counts as finished.
+    expect(canRebook(plan({ status: "booked", preferred_windows: [] }), at("2027-01-01T00:00:00Z"))).toBe(false);
+  });
+
+  it("keeps the headcount current until a plan is booked, confirmed without booking, or closed", () => {
+    for (const status of ["draft", "voting", "queued", "under_review", "info_needed", "held", "quoted", "accepted"]) {
+      expect(countsCurrentMembers(status)).toBe(true);
+    }
+    for (const status of ["booked", "self_serve", "cancelled", "declined", "expired"]) expect(countsCurrentMembers(status)).toBe(false);
   });
 
   it("counts accepted, booked and no-booking plans as committed for reminders and calendar", () => {

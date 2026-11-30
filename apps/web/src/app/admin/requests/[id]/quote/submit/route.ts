@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
+import { parseDecimalCents } from "@wibez/core";
 import { adminApi } from "@/lib/api";
+import { requireAdminViewer } from "@/lib/session";
 
 /**
  * Turns the quote form into line items. Every figure stays an integer number of
@@ -9,6 +11,7 @@ export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  if (!(await requireAdminViewer())) return new NextResponse("Admins only", { status: 403 });
   const { id } = await params;
   const form = await req.formData();
 
@@ -30,8 +33,19 @@ export async function POST(
     return NextResponse.redirect(back, { status: 303 });
   }
 
+  // Parsed from the typed text, so no float ever touches the deposit.
+  const typed = String(form.get("deposit_dollars") ?? "").trim();
+  const deposit_per_head_cents = typed ? parseDecimalCents(typed) : 0;
+  if (deposit_per_head_cents === null) {
+    back.searchParams.set("error", "Enter the deposit as, for example, 5.00");
+    return NextResponse.redirect(back, { status: 303 });
+  }
+
   try {
     await (await adminApi()).admin.quote(id, {
+      deposit_per_head_cents,
+      quote_request_id: String(form.get("quote_request_id") ?? ""),
+      headcount: Number(form.get("headcount")),
       line_items,
       chosen_window: {
         start: new Date(String(form.get("start"))).toISOString(),

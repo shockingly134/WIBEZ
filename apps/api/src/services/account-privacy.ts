@@ -1,5 +1,6 @@
 import type postgres from "postgres";
 import { purgeSuggestionPersonalData } from "./plan-suggestions";
+import { purgeContactsForUser } from "./booking-contacts";
 
 /** Purge personal working data in the account-deletion transaction. Financial
  * expenses, shares, settlements, immutable receipts, attendance and host audit
@@ -33,6 +34,16 @@ export async function purgeAccountPrivateData(tx:postgres.TransactionSql,userId:
   await tx`DELETE FROM user_planning_profiles WHERE user_id=${userId}`;
   // Suggestion prompts and queries are the creator's words; shared options stay as group content.
   await purgeSuggestionPersonalData(tx,userId);
+  // The plan conversation stays as the admin's record of who asked for what, but
+  // the account's own words are removed (migration 0043 allows only this edit).
+  await tx`UPDATE plan_change_suggestions SET status='withdrawn', decided_at=now(), updated_at=now() WHERE author_id=${userId} AND status='awaiting_admin'`;
+  await tx`UPDATE plan_change_suggestions SET note='', updated_at=now() WHERE author_id=${userId} AND note IS NOT NULL AND note<>''`;
+  // AI text about a request may repeat the note.
+  await tx`UPDATE plan_change_advice a SET reason=NULL, device_reason=NULL, updated_at=now()
+    FROM plan_change_suggestions s WHERE s.id=a.suggestion_id AND s.author_id=${userId}`;
+  await tx`UPDATE plan_messages SET body='', redacted_at=now() WHERE author_id=${userId} AND redacted_at IS NULL`;
+  // Contact details given to a venue; the consent sentence (no values) stays.
+  await purgeContactsForUser(tx,userId);
   await tx`DELETE FROM sessions WHERE user_id=${userId}`;
   await tx`DELETE FROM payout_proxies WHERE user_id=${userId}`;
   await tx`DELETE FROM personality WHERE user_id=${userId}`;

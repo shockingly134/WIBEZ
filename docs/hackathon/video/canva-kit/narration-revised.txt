@@ -1,0 +1,29 @@
+00:00–00:17
+Someone says, ‘Saturday?’ You paste the chat into AI, get a list, and paste it back. ‘Too expensive.’ ‘Too far.’ Another prompt, another list. More quota used, and still no plan.
+
+00:17–00:30
+But what would you have to share for a better answer? WIBEZ uses hybrid inference through Firebase AI Logic: Gemini Nano on the device, and Gemini in the cloud.
+
+00:30–00:55
+Start with privacy and data ownership. Draft from chat uses Gemini Nano on the device. I review the public plan before venue research begins. My private fit check runs here too. Raw chat is excluded from these cloud AI prompts.
+
+00:55–01:15
+For venue research, cloud Gemini works from retrieved sources. Short public share notes prefer the device. Public prompts over our device character budget become cloud-only. The group can compare the options and vote in the same chat.
+
+01:15–01:37
+Then there’s token usage and cost. One option set serves the group. ‘Show more’ reveals choices already fetched, without another search or model call. Trying a different budget uses deterministic code.
+
+01:37–01:55
+Device capacity and network availability matter too. If Nano isn’t ready for a private task, WIBEZ offers a manual form. That private task stays out of cloud AI, even when the device can’t run it.
+
+01:55–02:15
+For reasoning and verification, models read public booking terms; code calculates totals. Receipt scanning uses a separate service, Google Document AI, with consent. We review the extracted items, assign the split, and track who owes what.
+
+02:15–02:40
+For accuracy, control and transparency, few-shot prompting gives Nano examples of Singlish. Code validates the structured answer. The privacy ledger shows the recorded inference route and declared cloud fields, so we can inspect how these hybrid tasks were handled.
+
+02:40–02:50
+Privacy sets the rules. Cost, capacity and verification work within them. That’s WIBEZ: helping the group turn ‘Saturday?’ into a plan it can use.
+
+02:50–02:55
+[No narration. Hold end card.]

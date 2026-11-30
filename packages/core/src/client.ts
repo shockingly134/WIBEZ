@@ -1,4 +1,14 @@
+import type { BookingContact, ContactRequestInput, ContactResponseInput } from "./booking-contacts";
+import type { ConfirmPlanInput, PlanReviewSettings } from "./plan-review";
+import type { RequestQuoteInput, QuoteRequest, QuoteWorkflow } from "./quote-workflow";
+import type { QuoteDraftFailed, QuoteDraftGenerationState, QuoteDraftModelInput, QuoteDraftSubmit } from "./quote-draft";
 import type { UpcomingPlans } from "./plan-policy";
+import type {
+  AdminRefund, BookedAttention, CancelBookingInput, CancellationBreakdown, ChangeProposal, CreateProposalInput, PlanRefund,
+  RefundSendInput, RespondProposalInput,
+} from "./cancellation";
+import type { ChangeSuggestion, ChangeSuggestionInput, PlanConversation, PlanConversationState, PlanMessage, SuggestionApproval } from "./change-suggestions";
+import type { ChangeCheckFailed, ChangeCheckModelInput, ChangeCheckSubmit, DeviceCheck, SubmittedChangeSuggestion } from "./change-advice";
 import { PlanClashQuerySchema, type PlanClashQuery, type PlanClashResult } from "./plan-clashes";
 /**
  * Typed API client — one place that knows the shape of every endpoint, so the
@@ -10,7 +20,7 @@ import { PlanClashQuerySchema, type PlanClashQuery, type PlanClashResult } from 
 import type { SplitInput } from "./split";
 import type { Group } from "./schemas/group";
 import type { GroupMember } from "./schemas/group-member";
-import type { ActivityRequest, CreateActivityRequest, GroupPlanCards, PlansNeedingVote, Vote } from "./schemas/activity-request";
+import type { ActivityRequest, CreateActivityRequest, GroupPlanCards, PaymentSummary, PlansNeedingVote, Vote } from "./schemas/activity-request";
 import type { PrivateUser, RegisterUser, UserRole } from "./schemas/user";
 import type { ChatMessage } from "./chat";
 import type { MemberPlanningConstraints, PlanningConstraintsInput } from "./schemas/planning-constraints";
@@ -20,6 +30,18 @@ import { createAssistantClient } from "./assistant";
 import { createNotificationsClient } from "./notifications";
 import { createWalletPlusClient } from "./wallet-plus";
 import { createPlanSuggestionsClient } from "./plan-suggestions";
+
+/** One payment row as the console reconciles it. */
+export type AdminPayment = {
+  id: string; kind: string; rail: string; status: string; amount_cents: number;
+  reference: string | null; payer_name: string; payer_note: string | null; created_at: string;
+};
+
+export type AdminPlanPayments = {
+  request_id: string; title: string; group_name: string; request_status: string;
+  quote_total_cents: number | null; captured_cents: number; collected_cents: number;
+  payments: AdminPayment[];
+};
 
 export type ApiEnvelope<T> =
   | { data: T; error?: never }
@@ -108,7 +130,10 @@ export type QueueRow = {
   decided_at: string | null;
   group_id: string; group_name: string;
   neighbourhood: string | null; member_count: number; group_reliability: number | null;
-  is_bookable: boolean; hours_waiting: number;
+  is_bookable: boolean;
+  hours_waiting: number;
+  /** Change requests waiting for the admin. */
+  open_suggestions: number;
 };
 
 export type LineItem = { label: string; qty: number; unit_cents: number };
@@ -312,7 +337,14 @@ export function createClient(opts: ClientOptions) {
     createRequest: (groupId: string, body: CreateActivityRequest) =>
       request<ActivityRequest>("POST", `/groups/${groupId}/requests`, body),
     getRequest: (id: string) =>
-      request<ActivityRequest & { votes: unknown[]; quote: unknown; booking: unknown }>(
+      request<ActivityRequest & {
+        votes: unknown[]; quote: unknown; booking: unknown; paid?: boolean; payment_summary?: PaymentSummary;
+        /** Money WIBEZ owes back or has sent back on this plan, shown to every member. */
+        refunds?: PlanRefund[]; cancellation?: CancellationBreakdown | null;
+        /** Only the organiser (and a platform admin) is given this. */
+        open_proposal?: ChangeProposal | null;
+        cancel_requested?: boolean;
+      }>(
         "GET", `/requests/${id}`),
     /** `planVersion` is the version on screen; a stale one is a 409, not a vote. */
     vote: (id: string, vote: Vote, windowPrefs: number[] = [], planVersion?: number) =>
@@ -321,13 +353,41 @@ export function createClient(opts: ClientOptions) {
         { vote, window_prefs: windowPrefs, ...(planVersion ? { plan_version: planVersion } : {}) }),
     submitRequest: (id: string) =>
       request<{ request: ActivityRequest; priority: unknown }>("POST", `/requests/${id}/submit`),
-    cancelRequest: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/cancel`),
+    cancelRequest: (id: string) => request<ActivityRequest & { refunds?: PlanRefund[] }>("POST", `/requests/${id}/cancel`),
+    /** Asks WIBEZ to cancel a booked plan. Only the admin can cancel it. */
+    requestBookingCancellation: (id: string, note?: string) =>
+      request<{ requested: boolean }>("POST", `/requests/${id}/conversation/cancel-request`, note ? { note } : {}),
+    respondToProposal: (id: string, proposalId: string, body: RespondProposalInput) =>
+      request<ChangeProposal>("POST", `/requests/${id}/proposals/${proposalId}/respond`, body),
+    /** Venue contact details: the current organiser's own routes. */
+    contactRequest: (id: string) => request<BookingContact | null>("GET", `/requests/${id}/contact-request`),
+    respondContactRequest: (id: string, body: ContactResponseInput) =>
+      request<BookingContact>("POST", `/requests/${id}/contact-request/respond`, body),
     acceptQuote: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/accept-quote`),
+    rejectQuote: (id: string, quoteId: string) => request<ActivityRequest>("POST", `/requests/${id}/reject-quote`, { quote_id: quoteId }),
+    /** The private organiser and admin conversation, with the change requests. */
+    planConversation: (id: string) => request<PlanConversation>("GET", `/requests/${id}/conversation`),
+    sendPlanMessage: (id: string, body: string) => request<PlanMessage>("POST", `/requests/${id}/conversation/messages`, { body }),
+    suggestChange: (id: string, body: ChangeSuggestionInput) => request<SubmittedChangeSuggestion>("POST", `/requests/${id}/change-suggestions`, body),
+    /** W's advice on a change request. None of these changes the request itself. */
+    changeCheckModelInput: (suggestionId: string) => request<ChangeCheckModelInput>("GET", `/change-suggestions/${suggestionId}/model-input`),
+    submitChangeCheck: (suggestionId: string, body: ChangeCheckSubmit) => request<unknown>("POST", `/change-suggestions/${suggestionId}/check-output`, body),
+    failChangeCheck: (suggestionId: string, body: ChangeCheckFailed) => request<unknown>("POST", `/change-suggestions/${suggestionId}/check-failed`, body),
+    submitDeviceCheck: (suggestionId: string, body: DeviceCheck) => request<unknown>("POST", `/change-suggestions/${suggestionId}/device-check`, body),
+    withdrawSuggestion: (id: string, suggestionId: string) =>
+      request<ChangeSuggestion>("POST", `/requests/${id}/change-suggestions/${suggestionId}/withdraw`),
+    reviewRequest: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/review`),
+    quoteWorkflow: (id: string) => request<QuoteWorkflow>("GET", `/requests/${id}/quote-workflow`),
+    requestQuote: (id: string, body: RequestQuoteInput) => request<QuoteRequest>("POST", `/requests/${id}/quote-requests`, body),
+    /** Server-built prompt for the cloud quote draft; never reserves quota. */
+    quoteDraftModelInput: (id: string) => request<QuoteDraftModelInput>("GET", `/quote-requests/${id}/model-input`),
+    submitQuoteDraft: (id: string, body: QuoteDraftSubmit) => request<QuoteDraftGenerationState>("POST", `/quote-requests/${id}/output`, body),
+    failQuoteDraft: (id: string, body: QuoteDraftFailed) => request<QuoteDraftGenerationState>("POST", `/quote-requests/${id}/failed`, body),
     /** Sets the plan for the group rather than waiting for a quorum to vote. */
     transferPlanOrganiser: (id: string, userId: string) => request<ActivityRequest>("POST", `/requests/${id}/organiser`, { user_id: userId }),
-    decideRequest: (id: string, windowIndex = 0) =>
+    decideRequest: (id: string, confirmation: ConfirmPlanInput) =>
       request<{ request: ActivityRequest; decided_by: string }>(
-        "POST", `/requests/${id}/decide`, { window_index: windowIndex }),
+        "POST", `/requests/${id}/decide`, confirmation),
     /** Who has not answered yet, and whether they have already been chased. */
     pendingVoters: (id: string) =>
       request<{
@@ -342,6 +402,9 @@ export function createClient(opts: ClientOptions) {
     rebook: (id: string) =>
       request<{ request: ActivityRequest; rebooked_from: string }>(
         "POST", `/requests/${id}/rebook`),
+
+    planReviewSettings: () => request<PlanReviewSettings>("GET", "/me/plan-review-settings"),
+    updatePlanReviewSettings: (body: PlanReviewSettings) => request<PlanReviewSettings>("PUT", "/me/plan-review-settings", body),
 
     // ── profile and settings ──────────────────────────────────────────────
     myProfile: () => request<MyProfile>("GET", "/me/profile"),
@@ -505,7 +568,9 @@ export function createClient(opts: ClientOptions) {
     paynow: (requestId: string, paymentId?: string) => request<{
       payment_id: string; reference: string; qr_payload: string;
       amount_cents: number; per_head_cents: number; payee: string;
-      status: string; confirmation: "manual"; expires_at: string;
+      status: string; confirmation: "manual";
+      /** null for an extra cost agreed after the quote was paid: it has no deadline. */
+      expires_at: string | null;
     }>("GET", `/requests/${requestId}/paynow${paymentId ? `?payment_id=${encodeURIComponent(paymentId)}` : ""}`),
     markPaid: (requestId: string, note?: string, paymentId?: string) =>
       request<{ id: string; status: string; reference: string; message: string }>(
@@ -629,11 +694,36 @@ export function createClient(opts: ClientOptions) {
       transition: (id: string, to: ActivityRequest["status"], reason?: string) =>
         request<ActivityRequest>("POST", `/admin/requests/${id}/transition`, { to, reason }),
       quote: (id: string, body: {
+        quote_request_id: string;
         line_items: LineItem[];
         chosen_window: { start: string; end: string };
-        headcount?: number; ttl_hours?: number;
+        headcount?: number; ttl_hours?: number; deposit_per_head_cents?: number;
       }) => request<Record<string, unknown>>("POST", `/admin/requests/${id}/quote`, body),
-      book: (id: string, body: { vendor: string; external_ref?: string; venue_id?: string }) =>
+      requestContact: (id: string, body: ContactRequestInput) =>
+        request<BookingContact>("POST", `/admin/requests/${id}/contact-request`, body),
+      useCompanyEmail: (id: string) => request<BookingContact>("POST", `/admin/requests/${id}/contact-request/company-email`, {}),
+      sendConversationMessage: (id: string, body: string) =>
+        request<PlanMessage>("POST", `/admin/requests/${id}/conversation/messages`, { body }),
+      openConversation: (id: string) => request<PlanConversationState>("POST", `/admin/requests/${id}/conversation/open`, {}),
+      closeConversation: (id: string) => request<PlanConversationState | null>("POST", `/admin/requests/${id}/conversation/close`, {}),
+      approveSuggestion: (suggestionId: string, needsNewPrice?: boolean) =>
+        request<SuggestionApproval>("POST", `/admin/change-suggestions/${suggestionId}/approve`,
+          needsNewPrice === undefined ? {} : { needs_new_price: needsNewPrice }),
+      refuseSuggestion: (suggestionId: string, reason: string) =>
+        request<ChangeSuggestion>("POST", `/admin/change-suggestions/${suggestionId}/refuse`, { reason }),
+      /** Money owed back. WIBEZ sends none of it: `sendRefund` records a transfer made by hand. */
+      refunds: (status: "pending" | "sent" | "cancelled" = "pending") => request<AdminRefund[]>("GET", `/admin/refunds?status=${status}`),
+      sendRefund: (refundId: string, body: RefundSendInput = {}) => request<unknown>("POST", `/admin/refunds/${refundId}/send`, body),
+      cancelRefund: (refundId: string, note: string) => request<unknown>("POST", `/admin/refunds/${refundId}/cancel`, { note }),
+      restoreRefund: (refundId: string) => request<unknown>("POST", `/admin/refunds/${refundId}/restore`, {}),
+      bookedAttention: () => request<BookedAttention[]>("GET", "/admin/booked-attention"),
+      cancelBooking: (id: string, body: CancelBookingInput) =>
+        request<{ cancellation: CancellationBreakdown; refunds: PlanRefund[] }>("POST", `/admin/requests/${id}/cancel-booking`, body),
+      settleDeposit: (id: string) => request<unknown>("POST", `/admin/requests/${id}/deposit/settle`, {}),
+      createProposal: (id: string, body: CreateProposalInput) => request<ChangeProposal>("POST", `/admin/requests/${id}/proposals`, body),
+      withdrawProposal: (id: string, proposalId: string) =>
+        request<ChangeProposal>("POST", `/admin/requests/${id}/proposals/${proposalId}/withdraw`, {}),
+      book: (id: string, body: { vendor: string; external_ref?: string; confirmation_url?: string; venue_id?: string }) =>
         request<Record<string, unknown>>("POST", `/admin/requests/${id}/book`, body),
       reports: () => request<Record<string, unknown>[]>("GET", "/admin/reports"),
       resolveReport: (id: string, status: "investigating" | "resolved" | "dismissed") =>
@@ -672,8 +762,11 @@ export function createClient(opts: ClientOptions) {
         request<Record<string, unknown>[]>("GET", `/admin/payments?status=${status}`),
       confirmPayment: (id: string, body: {
         received?: boolean; amount_cents?: number; note?: string;
-      } = {}) => request<Record<string, unknown>>(
+      } = {}) => request<Record<string, unknown> & { refund_required: boolean }>(
         "POST", `/admin/payments/${id}/confirm`, body),
+      /** Payments in one status, grouped by plan, with the amount due and already received. */
+      paymentsByRequest: (status = "authorized") =>
+        request<AdminPlanPayments[]>("GET", `/admin/payments/by-request?status=${status}`),
       recomputePriority: () =>
         request<{ recomputed: number }>("POST", "/admin/priority/recompute"),
     },

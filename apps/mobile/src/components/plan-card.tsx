@@ -144,12 +144,12 @@ export const PlanCard = memo(function PlanCard({
         style={[s.card, s.cardCompact, { backgroundColor: tint.interpolate({ inputRange: [0, 1], outputRange: [t.surface, t.violetSoft] }) }]}
       >
         <View style={s.head}>
-          <View accessible accessibilityLabel={closedCardLabel(plan.title, plan.status, summary)} style={s.compactBody}>
+          <View accessible accessibilityLabel={closedCardLabel(plan.title, plan.status, summary, plan.paid)} style={s.compactBody}>
             <Text accessibilityRole="header" style={s.compactTitle}>{plan.title}</Text>
             <Text style={s.tallyText}>{summary}</Text>
             {closedReason && <Text style={s.hint}>{closedReason}</Text>}
           </View>
-          <Pill label={statusCopy(plan.status)} tone={statusTone(plan.status)} />
+          <Pill label={statusCopy(plan.status, plan.paid)} tone={statusTone(plan.status)} />
         </View>
         <Touchable surfaceFeedback accessibilityLabel={`Details for ${plan.title}`}
           onPress={() => router.push(`/requests/${plan.id}`)} style={s.details}>
@@ -182,7 +182,7 @@ export const PlanCard = memo(function PlanCard({
       {!page && (
         <View style={s.head}>
           <Text accessibilityRole="header" style={s.title}>{plan.title}</Text>
-          <Pill label={statusCopy(plan.status)} tone={statusTone(plan.status)} />
+          <Pill label={statusCopy(plan.status, plan.paid)} tone={statusTone(plan.status)} />
         </View>
       )}
       {!page && !!meta && <Text style={s.meta}>{meta}</Text>}

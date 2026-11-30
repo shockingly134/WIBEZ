@@ -1,5 +1,6 @@
 import { devAuthAllowed as allowed } from "@wibez/core";
 import { loadRootEnv, requireRootEnv } from "@wibez/core/node";
+import { adminConfigurationReady } from "./services/firebase-admin-options";
 
 loadRootEnv();
 
@@ -30,6 +31,7 @@ export const env = {
   },
 
   FIREBASE_PROJECT_ID: process.env.FIREBASE_PROJECT_ID ?? "",
+  FIREBASE_AUTH_CREDENTIAL_MODE: process.env.FIREBASE_AUTH_CREDENTIAL_MODE ?? "certificate",
   FIREBASE_CLIENT_EMAIL: process.env.FIREBASE_CLIENT_EMAIL ?? "",
   FIREBASE_PRIVATE_KEY: (process.env.FIREBASE_PRIVATE_KEY ?? "").replace(/\\n/g, "\n"),
 
@@ -38,7 +40,8 @@ export const env = {
 export const isProduction = () => process.env.NODE_ENV === "production";
 
 export const firebaseConfigured = () =>
-  Boolean(env.FIREBASE_PROJECT_ID && env.FIREBASE_CLIENT_EMAIL && env.FIREBASE_PRIVATE_KEY);
+  adminConfigurationReady({ projectId: env.FIREBASE_PROJECT_ID, mode: env.FIREBASE_AUTH_CREDENTIAL_MODE,
+    clientEmail: env.FIREBASE_CLIENT_EMAIL, privateKey: env.FIREBASE_PRIVATE_KEY });
 
 /**
  * Lets a request name its own user with `x-dev-user-id`, for the seeded account

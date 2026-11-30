@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { z } from "zod";
 import {
+  CHANGE_CHECK_RESPONSE_SCHEMA,
+  CHANGE_PRECHECK_RESPONSE_SCHEMA,
+  ChangeAdviceVerdictSchema,
+  ChangeCheckModelOutputSchema,
+  ChangePrecheckModelOutputSchema,
   CHAT_BRIEF_RESPONSE_SCHEMA,
   ChatBriefModelOutputSchema,
   FIT_VERDICT_RESPONSE_SCHEMA,
@@ -38,8 +43,20 @@ describe("model output schemas", () => {
     expectParity(LIMITS_NOTE_RESPONSE_SCHEMA, LimitsNoteModelOutputSchema);
   });
 
+  it("change advice: both steps agree with their Zod twins and offer no way to reject", () => {
+    expectParity(CHANGE_PRECHECK_RESPONSE_SCHEMA, ChangePrecheckModelOutputSchema);
+    expectParity(CHANGE_CHECK_RESPONSE_SCHEMA, ChangeCheckModelOutputSchema);
+    expect(CHANGE_PRECHECK_RESPONSE_SCHEMA.properties.verdict.enum).toEqual(ChangeAdviceVerdictSchema.options);
+    expect(CHANGE_CHECK_RESPONSE_SCHEMA.properties.verdict.enum).toEqual(ChangeAdviceVerdictSchema.options);
+    expect(ChangeAdviceVerdictSchema.options).toEqual(["looks_possible", "concern"]);
+    const citation = CHANGE_CHECK_RESPONSE_SCHEMA.properties.citations.items;
+    expect([...citation.required].sort()).toEqual(Object.keys(citation.properties).sort());
+    // Gemini refuses an empty string inside an enum.
+    expect(JSON.stringify(CHANGE_CHECK_RESPONSE_SCHEMA)).not.toContain('""');
+  });
+
   it("uses no keyword the two model APIs disagree on", () => {
-    const text = JSON.stringify([CHAT_BRIEF_RESPONSE_SCHEMA, FIT_VERDICT_RESPONSE_SCHEMA, LIMITS_NOTE_RESPONSE_SCHEMA]);
+    const text = JSON.stringify([CHAT_BRIEF_RESPONSE_SCHEMA, FIT_VERDICT_RESPONSE_SCHEMA, LIMITS_NOTE_RESPONSE_SCHEMA, CHANGE_PRECHECK_RESPONSE_SCHEMA, CHANGE_CHECK_RESPONSE_SCHEMA]);
     expect(text).not.toMatch(/nullable|anyOf|oneOf|"null"/);
   });
 
@@ -72,7 +89,19 @@ describe("cloud field allow-list", () => {
 
   it("never lists chat, names, notes or limits for any task", () => {
     const banned = /chat|name|note|limit|budget|allerg|calendar|receipt/i;
-    for (const task of HybridTaskSchema.options) for (const f of TASK_CLOUD_FIELDS[task]) expect(f, `${task}: ${f}`).not.toMatch(banned);
+    for (const task of HybridTaskSchema.options) for (const f of TASK_CLOUD_FIELDS[task]) {
+      // The one exception, disclosed on the note box: the organiser's note to the admin.
+      if (task === "change_check" && f === "change request note") continue;
+      expect(f, `${task}: ${f}`).not.toMatch(banned);
+    }
+  });
+
+  it("reads a change note on the device first, and sends the cloud only the listed fields", () => {
+    expect(isDeviceOnly("change_precheck")).toBe(true);
+    expect(TASK_CLOUD_FIELDS.change_precheck).toEqual([]);
+    expect(isDeviceOnly("change_check")).toBe(false);
+    expect(disallowedCloudFields("change_check", [...TASK_CLOUD_FIELDS.change_check])).toEqual([]);
+    expect(disallowedCloudFields("change_check", ["venue pages", "booking note", "chat"])).toEqual(["booking note", "chat"]);
   });
 
   it("names any declared field that is not on the task's list", () => {

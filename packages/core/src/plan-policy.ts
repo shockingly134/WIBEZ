@@ -9,7 +9,8 @@
  * loaded before the plan changed can still offer an action the server refuses.
  */
 
-export type PlanStage = "proposed" | "review" | "quote" | "confirmed" | "booked" | "completed" | "closed";
+/** Declined and expired plans fall under "cancelled"; screens keep their own labels for them. */
+export type PlanStage = "plan" | "review" | "confirmed" | "quote" | "finalised" | "booked" | "completed" | "cancelled";
 
 /** What the policy needs to know about a plan. Rows from the API or the app both fit. */
 export type PlanFacts = {
@@ -43,13 +44,25 @@ export const EDITABLE_STATUSES = set("draft", "voting");
 export const CANCELLABLE_STATUSES = set(
   "draft", "voting", "queued", "under_review", "info_needed", "held", "quoted", "accepted", "self_serve",
 );
-/** Rebook copies a finished plan forward (DECISIONS 2026-08-27 and 2026-11-27). */
+/**
+ * The statuses a plan can be done again from, for narrowing a query. canRebook
+ * decides: booked and no-booking plans qualify only once their time has ended.
+ */
 export const REBOOKABLE_STATUSES = set("booked", "declined", "expired", "cancelled", "self_serve");
 
 export const canVote = (status: string) => VOTABLE_STATUSES.has(status);
 export const canEditPlan = (status: string) => EDITABLE_STATUSES.has(status);
 export const canCancel = (status: string) => CANCELLABLE_STATUSES.has(status);
-export const canRebook = (status: string) => REBOOKABLE_STATUSES.has(status);
+
+/**
+ * Plans still being organised, whose "in" headcount follows the group as it is
+ * now. A booked, no-booking or closed plan keeps its number as history
+ * (DECISIONS 2026-11-27).
+ */
+export const HEADCOUNT_STATUSES = set(
+  "draft", "voting", "queued", "under_review", "info_needed", "held", "quoted", "accepted",
+);
+export const countsCurrentMembers = (status: string) => HEADCOUNT_STATUSES.has(status);
 
 /** Cancelling and accepting a quote: the plan's organiser, or the group's owner or an admin. */
 export const isStewardRole = ({ isOrganiser, role }: { isOrganiser: boolean; role: string | null | undefined }) =>
@@ -95,14 +108,21 @@ function hasEnded(plan: PlanFacts, now: number): boolean {
 
 export function planStage(plan: PlanFacts, now: number = Date.now()): PlanStage {
   const { status } = plan;
-  if (CLOSED.has(status)) return "closed";
+  if (CLOSED.has(status)) return "cancelled";
   if (status === "booked") return hasEnded(plan, now) ? "completed" : "booked";
   if (status === "self_serve") return hasEnded(plan, now) ? "completed" : "confirmed";
-  if (status === "accepted") return plan.paid ? "confirmed" : "quote";
+  if (status === "accepted") return "finalised";
   if (status === "quoted") return "quote";
-  if (REVIEW.has(status)) return "review";
-  // draft, voting, and any status this module does not know yet: never assume commitment.
-  return "proposed";
+  if (REVIEW.has(status)) return plan.decided_at ? "confirmed" : "review";
+  if (status === "voting") return "review";
+  // draft, and any status this module does not know yet: never assume commitment.
+  return "plan";
+}
+
+/** Rebook copies a finished plan forward: completed or cancelled only (DECISIONS 2026-08-27 and 2026-11-27). */
+export function canRebook(plan: PlanFacts, now: number = Date.now()): boolean {
+  const stage = planStage(plan, now);
+  return stage === "completed" || stage === "cancelled";
 }
 
 /** The only statuses a plan can be upcoming in. Lets a query narrow first; isUpcoming decides. */
@@ -115,12 +135,12 @@ export function isUpcoming(plan: PlanFacts, now: number = Date.now()): boolean {
 }
 
 /**
- * Still being organised: Proposed, Review, Quote, or paid but not yet booked.
+ * Still being organised: Plan, Review, Confirmed details, Quote or Finalised before booking.
  * Shown behind the "Active plans" button in its group chat.
  */
 export function isActivePlan(plan: PlanFacts, now: number = Date.now()): boolean {
   const stage = planStage(plan, now);
-  return stage === "proposed" || stage === "review" || stage === "quote" || (stage === "confirmed" && plan.status !== "self_serve");
+  return stage === "plan" || stage === "review" || stage === "quote" || stage === "finalised" || (stage === "confirmed" && plan.status !== "self_serve");
 }
 
 /** One row of Home's Upcoming list (GET /me/upcoming-plans). Times are ISO strings; an unknown end uses the default. */

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { sql } from "../db";
-import { cleanupUsers, daysFromNow, get, makeUser, post, put } from "./helpers";
+import { cleanupUsers, daysFromNow, get, makeUser, post, put, quotePlan } from "./helpers";
 
 let owner: string, m2: string, m3: string, m4: string, admin: string;
 let groupId: string;
@@ -34,10 +34,11 @@ async function queuedRequest() {
     preferred_windows: [{ start: daysFromNow(7), end: daysFromNow(7.1), preference: 0 }],
     headcount_requested: 4,
     budget_per_head_cents: 1500,
+    venue_preference: "Console Hall",
   });
   const id = r.body.data.id as string;
   for (const u of [owner, m2, m3, m4]) await put(u, `/requests/${id}/vote`, { vote: "in" });
-  await post(owner, `/requests/${id}/submit`);
+  await post(owner, `/requests/${id}/decide`, { window_index: 0, headcount: 4 });
   return id;
 }
 
@@ -146,7 +147,7 @@ describe("console actions", () => {
 
   it("rejects an illegal transition with a 400, not a 500", async () => {
     const id = await queuedRequest();
-    const r = await post(admin, `/admin/requests/${id}/transition`, { to: "booked" });
+    const r = await post(admin, `/admin/requests/${id}/transition`, { to: "draft" });
     expect(r.status).toBe(400);
     expect(r.body.error.code).toBe("illegal_transition");
   });
@@ -161,9 +162,8 @@ describe("console actions", () => {
 describe("quoting", () => {
   it("computes every total from integer cents and moves the request to quoted", async () => {
     const id = await queuedRequest();
-    const r = await post(admin, `/admin/requests/${id}/quote`, {
+    const r = await quotePlan(owner, admin, id, {
       line_items: [{ label: "Two lanes, 2 hours", qty: 2, unit_cents: 4200 }],
-      chosen_window: { start: daysFromNow(7), end: daysFromNow(7.1) },
     });
     expect(r.status).toBe(201);
     expect(r.body.data.venue_total_cents).toBe(8400);
@@ -177,9 +177,8 @@ describe("quoting", () => {
 
   it("rounds the per-head split up, never down", async () => {
     const id = await queuedRequest();
-    const r = await post(admin, `/admin/requests/${id}/quote`, {
+    const r = await quotePlan(owner, admin, id, {
       line_items: [{ label: "Odd total", qty: 1, unit_cents: 1001 }],
-      chosen_window: { start: daysFromNow(7), end: daysFromNow(7.1) },
     });
     // (1001 + 800) / 4 = 450.25
     expect(r.body.data.per_head_cents).toBe(451);
@@ -212,13 +211,14 @@ describe("quoting", () => {
 describe("the full round trip", () => {
   it("goes request, quote, group accepts, admin books", async () => {
     const id = await queuedRequest();
-    await post(admin, `/admin/requests/${id}/quote`, {
+    await quotePlan(owner, admin, id, {
       line_items: [{ label: "Two lanes", qty: 2, unit_cents: 4200 }],
-      chosen_window: { start: daysFromNow(7), end: daysFromNow(7.1) },
     });
 
     const accepted = await post(owner, `/requests/${id}/accept-quote`);
     expect(accepted.body.data.status).toBe("accepted");
+    await sql`INSERT INTO payments (user_id, request_id, kind, rail, amount_cents, status, captured_at)
+              VALUES (${owner}, ${id}, 'activity', 'paynow', 9200, 'captured', now())`;
 
     const booked = await post(admin, `/admin/requests/${id}/book`, {
       vendor: "Console Hall", external_ref: "REF-123",
@@ -234,9 +234,8 @@ describe("the full round trip", () => {
 
   it("refuses to book before the group has accepted", async () => {
     const id = await queuedRequest();
-    await post(admin, `/admin/requests/${id}/quote`, {
+    await quotePlan(owner, admin, id, {
       line_items: [{ label: "Two lanes", qty: 2, unit_cents: 4200 }],
-      chosen_window: { start: daysFromNow(7), end: daysFromNow(7.1) },
     });
     const r = await post(admin, `/admin/requests/${id}/book`, { vendor: "Console Hall" });
     expect(r.status).toBe(400);

@@ -202,6 +202,11 @@ export default async function AdminQueuePage({
                   <span className={`text-xs px-2 py-0.5 rounded ${STATUS_STYLE[r.status] ?? "bg-neutral-800 text-neutral-300"}`}>
                     {r.status.replace(/_/g, " ")}
                   </span>
+                  {r.open_suggestions > 0 && (
+                    <span className="block mt-1 text-xs text-amber-300">
+                      {r.open_suggestions} change request{r.open_suggestions === 1 ? "" : "s"}
+                    </span>
+                  )}
                 </td>
                 <td className="py-3">
                   <a href={`/admin/requests/${r.id}`}

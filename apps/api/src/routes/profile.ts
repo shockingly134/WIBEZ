@@ -1,6 +1,7 @@
+import { ownBookingContacts } from "../services/booking-contacts";
 import { Hono } from "hono";
 import { z } from "zod";
-import { BUDGET_COMFORT_ABOVE_LIMIT, PlanningProfileInputSchema, normaliseMobile, normaliseUen, text, wibezBand } from "@wibez/core";
+import { PlanReviewSettingsSchema, BUDGET_COMFORT_ABOVE_LIMIT, PlanningProfileInputSchema, normaliseMobile, normaliseUen, text, wibezBand } from "@wibez/core";
 import { sql } from "../db";
 import { badRequest, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
@@ -9,9 +10,23 @@ import { purgeAccountPrivateData } from "../services/account-privacy";
 import { revokeDeletedCalendarGrant } from "../services/calendar";
 import { deleteOwnPlanningProfile, readOwnPlanningProfile, upsertOwnPlanningProfile } from "../services/planning-profile";
 import { planningLimitsEnabled } from "../env";
+import { lockPlansForRecount, recountPlans, rescorePlans } from "../services/plan-headcount";
 
 export const profileRoutes = new Hono();
 profileRoutes.use("*", requireAuth);
+
+// Account-wide, private preference. It never changes server validation.
+profileRoutes.get("/me/plan-review-settings", async (c) => {
+  const [row] = await sql`SELECT skip_headcount_confirmation FROM users WHERE id = ${c.get("actor").id}`;
+  return ok(c, row);
+});
+profileRoutes.put("/me/plan-review-settings", async (c) => {
+  const parsed = PlanReviewSettingsSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) throw badRequest("invalid_body", "Choose whether to show headcount confirmations");
+  const [row] = await sql`UPDATE users SET skip_headcount_confirmation = ${parsed.data.skip_headcount_confirmation}
+    WHERE id = ${c.get("actor").id} RETURNING skip_headcount_confirmation`;
+  return ok(c, row);
+});
 
 // ── first-run planning profile (sealed: only the member, and the ranking engine) ──
 profileRoutes.use("/me/planning-profile", async (_c, next) => {
@@ -130,6 +145,7 @@ const RETAINED_AFTER_DELETION = [
   "Expenses, shares and confirmed settlements stay, because they are other members' balances.",
   "Votes stay in each plan's history so other members can see how a plan was decided.",
   "Messages you wrote stay in their group chats under 'Deleted user'.",
+  "A record that you agreed to share contact details with a venue stays, without the details.",
 ] as const;
 
 /**
@@ -187,6 +203,16 @@ profileRoutes.get("/me/export", async (c) => {
            r.created_at
     FROM activity_requests r JOIN groups g ON g.id = r.group_id
     WHERE r.created_by = ${me} OR r.organiser_id = ${me} ORDER BY r.created_at`;
+  // Only what this account wrote in the private plan conversations.
+  const plan_messages = await sql`
+    SELECT r.title, m.kind, m.body, m.created_at, m.redacted_at
+    FROM plan_messages m JOIN activity_requests r ON r.id = m.request_id
+    WHERE m.author_id = ${me} ORDER BY m.created_at`;
+  const plan_change_suggestions = await sql`
+    SELECT r.title, s.status, s.proposed_window, s.proposed_headcount, s.note, s.created_at, s.decided_at
+    FROM plan_change_suggestions s JOIN activity_requests r ON r.id = s.request_id
+    WHERE s.author_id = ${me} ORDER BY s.created_at`;
+  const booking_contacts = await ownBookingContacts(me);
   const votes = await sql`
     SELECT r.title, h.plan_version, h.vote, h.window_prefs, h.action, h.recorded_at
     FROM request_vote_history h JOIN activity_requests r ON r.id = h.request_id
@@ -205,6 +231,11 @@ profileRoutes.get("/me/export", async (c) => {
            p.created_at, p.captured_at, p.refunded_at, p.confirmed_at
     FROM payments p JOIN activity_requests r ON r.id = p.request_id
     WHERE p.user_id = ${me} ORDER BY p.created_at`;
+  // Refunds of this account's own transfers; the admin's notes are not included.
+  const refunds = await sql`
+    SELECT r.title, f.amount_cents, f.reason, f.status, f.created_at, f.sent_at
+    FROM refunds f JOIN payments p ON p.id = f.payment_id JOIN activity_requests r ON r.id = f.request_id
+    WHERE p.user_id = ${me} ORDER BY f.created_at`;
   const expenses = await sql`
     SELECT g.name AS group_name, e.id, e.description, e.total_cents, e.split_mode,
            e.collected_by, e.paid_by = ${me} AS paid_by_me, e.created_by = ${me} AS created_by_me,
@@ -281,8 +312,8 @@ profileRoutes.get("/me/export", async (c) => {
     personality: personality ?? null, match_pool: match_pool ?? null,
     payout_proxy: payout_proxy ?? null,
     groups, planning_constraints, planning_profile, invites_created, messages, reactions,
-    plans, votes, nudges, attendance,
-    payments, expenses, expense_shares, settlements,
+    plans, plan_messages, plan_change_suggestions, booking_contacts, votes, nudges, attendance,
+    payments, refunds, expenses, expense_shares, settlements,
     posts, comments, likes, event_interests,
     follows, connections, stories, photos,
     reports_filed, blocks,
@@ -420,10 +451,12 @@ profileRoutes.delete("/me", async (c) => {
     );
   }
 
+  let recounted: string[] = [];
   const privacy=await sql.begin(async (tx) => {
     // Same lock order as Google mutations: calendar operation, then account.
     // A callback cannot attach another grant while deletion is committing.
     await tx`SELECT pg_advisory_xact_lock(hashtext(${`calendar:${actor.id}`}))`;
+    const plans=await lockPlansForRecount(tx,actor.id);
     const [account]=await tx`SELECT email FROM users WHERE id=${actor.id} AND deleted_at IS NULL FOR UPDATE`;
     if(!account)throw forbidden("account_unavailable","This account is already unavailable.");
     await tx`SELECT group_id FROM group_members WHERE user_id=${actor.id} AND left_at IS NULL FOR UPDATE`;
@@ -452,6 +485,8 @@ profileRoutes.delete("/me", async (c) => {
              WHERE user_id = ${actor.id} AND deleted_at IS NULL`;
     await tx`UPDATE group_members SET left_at = NOW()
              WHERE user_id = ${actor.id} AND left_at IS NULL`;
+    await recountPlans(tx,plans);
+    recounted=plans;
     await tx`DELETE FROM match_pool WHERE user_id = ${actor.id}`;
     await tx`UPDATE user_stories SET deleted_at=NOW() WHERE author_id=${actor.id} AND deleted_at IS NULL`;
     await tx`DELETE FROM social_images WHERE owner_id=${actor.id}`;
@@ -459,6 +494,7 @@ profileRoutes.delete("/me", async (c) => {
     await tx`DELETE FROM user_connections WHERE requester_id=${actor.id} OR recipient_id=${actor.id}`;
     return removed;
   });
+  await rescorePlans(recounted);
   await revokeDeletedCalendarGrant(actor.id,privacy.googleTokenCipher);
 
   return ok(c, { deleted: true, attendance_retained: true });

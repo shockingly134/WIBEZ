@@ -2,24 +2,40 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
 import {
+  ConfirmPlanSchema,
   CreateActivityRequestSchema,
   UpdateActivityRequestSchema,
   MIN_GROUP_SIZE,
   UPCOMING_STATUSES,
   VOTABLE_STATUSES,
   canEditPlan,
+  canRebook,
   canVote,
+  countsCurrentMembers,
   chosenTime,
+  isStewardRole,
   isUpcoming,
   withDefaultEnd,
+  type PlanFacts,
 } from "@wibez/core";
 import { sql } from "../db";
-import { badRequest, conflict, forbidden, notFound, ok } from "../http";
+import { badRequest, conflict, forbidden, notFound, ok as rawOk } from "../http";
 import { requireAuth, type Actor } from "../middleware/auth";
 import { membershipOf, requireMember, requireGroupWritable } from "../services/groups";
 import { recomputePriority } from "../services/priority";
 import { transitionRequest, toQueueError } from "../services/request-queue";
 import type { DatabaseSql } from "@wibez/db";
+
+import { plansForViewer } from "../services/plan-privacy";
+import { syncHeadcount } from "../services/plan-headcount";
+import { requireQuoteTime } from "../services/quote-workflow";
+import { addToBookingNote, withdrawOpenSuggestions } from "../services/plan-conversation";
+import { paymentSummaries } from "../services/plan-payments";
+import { cancellationBreakdown, planRefunds } from "../services/refunds";
+import { cancelRequested, planProposals } from "../services/change-proposals";
+import { notifyContactHandover } from "../services/booking-contacts";
+
+const ok: typeof rawOk = (c, data, status) => rawOk(c, plansForViewer(data, c.get("actor")), status);
 
 export const requestRoutes = new Hono();
 
@@ -43,7 +59,7 @@ const REQUEST_PATHS = [
 for (const path of REQUEST_PATHS) requestRoutes.use(path, requireAuth);
 for (const path of REQUEST_PATHS) requestRoutes.use(path, async (c, next) => {
   const contentWrite = /^\/groups\/[^/]+\/requests$/.test(c.req.path)
-    || /^\/requests\/[^/]+(?:\/(?:vote|votes|submit|decide|nudge|rebook|accept-quote))?$/.test(c.req.path);
+    || /^\/requests\/[^/]+(?:\/(?:vote|votes|submit|review|decide|nudge|rebook|accept-quote))?$/.test(c.req.path);
   if (contentWrite && !["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
     const groupId = c.req.param("groupId") ?? (await loadRequest(c.req.param("id")!)).group_id as string;
     await requireGroupWritable(groupId, c.get("actor"));
@@ -106,24 +122,16 @@ async function assertFirstMeetIsSafe(groupId: string, request: Record<string, un
   }
 }
 
-/** Confirmed headcount is derived from the votes, never sent by the client. */
-async function syncHeadcount(requestId: string, connection: DatabaseSql = sql) {
-  await connection`
-    UPDATE activity_requests SET headcount_confirmed = (
-      SELECT count(*)::int FROM request_votes
-      WHERE request_id = ${requestId}::uuid AND vote = 'in'
-    ), updated_at = NOW()
-    WHERE id = ${requestId}::uuid`;
-}
-
 /**
- * Per-window tallies and the confirmed headcount, derived from the votes that
- * were already fetched.
+ * Per-window and per-answer tallies, derived from the votes that were already
+ * fetched.
  *
  * Counted here rather than in SQL because it is arithmetic over rows the
  * request has in hand: a second query for it would be a round trip to count
  * what is already in memory. `headcount_confirmed` is still the column — the
  * screen and the priority score must never disagree about who is coming.
+ *
+ * Only current members are counted; a leaver's vote stays in the list.
  */
 function tally(
   votes: readonly Record<string, unknown>[],
@@ -135,6 +143,7 @@ function tally(
   const totals = { in: 0, maybe: 0, out: 0 };
 
   for (const v of votes) {
+    if (v.current_member === false) continue;
     const vote = v.vote as "in" | "maybe" | "out";
     totals[vote] += 1;
     // 'out' is a statement about the plan, not about a time. Counting their
@@ -146,12 +155,7 @@ function tally(
     }
   }
 
-  return {
-    window_tallies: windows,
-    vote_tally: totals,
-    /** Derived identically to the stored column, and asserted equal in tests. */
-    confirmed: totals.in,
-  };
+  return { window_tallies: windows, vote_tally: totals };
 }
 
 /**
@@ -260,9 +264,10 @@ requestRoutes.get("/groups/:groupId/plan-cards", async (c) => {
     list.push(vote);
     byPlan.set(request_id as string, list);
   }
+  const payments = await paymentSummaries(sql, ids);
   return ok(c, {
     member_count: members!.n as number,
-    plans: plans.map((p) => ({ ...p, votes: byPlan.get(p.id as string) ?? [] })),
+    plans: plans.map((p) => ({ ...p, ...payments.get(p.id as string), votes: byPlan.get(p.id as string) ?? [] })),
   });
 });
 
@@ -327,6 +332,9 @@ requestRoutes.get("/me/plans-needing-vote", async (c) => {
   });
 });
 
+/** The booking note's limit, in characters (docs/PLAN-LIFECYCLE.md). */
+const BOOKING_NOTE_MAX = 500;
+
 /** How many plans Home's Upcoming list can show. */
 const UPCOMING_LIMIT = 20;
 
@@ -369,23 +377,45 @@ requestRoutes.get("/me/upcoming-plans", async (c) => {
 requestRoutes.get("/requests/:id", async (c) => {
   const actor = c.get("actor");
   const req = await loadRequest(c.req.param("id"));
-  await requireMember(req.group_id as string, actor);
+  const role = await requireMember(req.group_id as string, actor);
+  const isOrganiser = (req.organiser_id ?? req.created_by) === actor.id;
 
   const votes = await sql`
-    SELECT v.user_id, v.vote, v.window_prefs, v.voted_at, u.display_name
+    SELECT v.user_id, v.vote, v.window_prefs, v.voted_at, u.display_name,
+           EXISTS (
+             SELECT 1 FROM group_members gm
+             WHERE gm.group_id = ${req.group_id} AND gm.user_id = v.user_id AND gm.left_at IS NULL
+           ) AS current_member
     FROM request_votes v JOIN users u ON u.id = v.user_id
     WHERE v.request_id = ${req.id} ORDER BY v.voted_at`;
   const [quote] = await sql`
-    SELECT * FROM quotes WHERE request_id = ${req.id} ORDER BY created_at DESC LIMIT 1`;
+    SELECT q.*, (qr.snapshot - 'input_hash') AS booking_snapshot, (qr.snapshot->>'headcount')::int AS headcount,
+      qr.snapshot->>'venue_name' AS venue_name,qr.snapshot->>'activity_type' AS activity_type,
+      coalesce(qr.model_output->'terms','[]'::jsonb) AS terms
+    FROM quotes q LEFT JOIN quote_requests qr ON qr.id=q.quote_request_id
+    WHERE q.request_id = ${req.id} ORDER BY q.created_at DESC LIMIT 1`;
   const [booking] = await sql`
     SELECT * FROM bookings WHERE request_id = ${req.id} ORDER BY created_at DESC LIMIT 1`;
 
+  const payment = (await paymentSummaries(sql, [req.id as string])).get(req.id as string);
+  const counted = tally(votes, ((req.preferred_windows ?? []) as unknown[]).length);
+
   return ok(c, {
     ...req,
+    ...payment,
     votes,
-    ...tally(votes, ((req.preferred_windows ?? []) as unknown[]).length),
+    ...counted,
+    // A plan no longer being organised reports the number it kept, not who is left.
+    confirmed: countsCurrentMembers(req.status as string) ? counted.vote_tally.in : Number(req.headcount_confirmed),
     quote: quote ?? null,
     booking: booking ?? null,
+    refunds: await planRefunds(sql, req.id as string),
+    cancellation: await cancellationBreakdown(sql, req.id as string),
+    // The same people as the private conversation: the organiser and a platform admin.
+    open_proposal: isOrganiser || actor.role === "admin"
+      ? (await planProposals(sql, req.id as string)).find((p) => p.status === "open") ?? null
+      : null,
+    cancel_requested: isStewardRole({ isOrganiser, role }) && req.status === "booked" && await cancelRequested(sql, req.id as string),
   });
 });
 
@@ -516,7 +546,9 @@ requestRoutes.post("/requests/:id/submit", async (c) => {
   const req = await loadRequest(c.req.param("id"));
   await requireOrganiser(req, actor);
 
-  await syncHeadcount(req.id as string);
+  // Both /submit and /decide get here before checking the status, and must not
+  // rewrite the number a booked or closed plan kept.
+  if (countsCurrentMembers(req.status as string)) await syncHeadcount(req.id as string);
   await assertFirstMeetIsSafe(req.group_id as string, await loadRequest(req.id as string));
 
   const priority = await recomputePriority(req.id as string);
@@ -543,32 +575,65 @@ requestRoutes.post("/requests/:id/submit", async (c) => {
   return ok(c, { request: row, priority });
 });
 
-/** Finalisation never creates votes or treats silence as consent. */
+requestRoutes.post("/requests/:id/review", async c => {
+  const actor = c.get("actor");
+  const req = await loadRequest(c.req.param("id"));
+  await requireOrganiser(req, actor);
+  if (req.status === "voting") return ok(c, req);
+  return ok(c, await transitionRequest(req.id as string, "voting", { actorId: actor.id }));
+});
+
+/** Confirmation never creates votes or treats silence as consent. */
 requestRoutes.post("/requests/:id/decide", async (c) => {
   const actor = c.get("actor");
   const req = await loadRequest(c.req.param("id"));
   await requireOrganiser(req, actor);
-  const parsed = z.object({ window_index: z.number().int().nonnegative().default(0) }).strict().safeParse(await c.req.json().catch(() => ({})));
-  if (!parsed.success) throw badRequest("invalid_window", "Choose a plan time option");
-  await syncHeadcount(req.id as string);
+  // Review (docs/PLAN-LIFECYCLE.md): the time and the exact number of people are
+  // both required; the booking note is optional and only the organiser and the
+  // admin see it.
+  const raw = await c.req.json().catch(() => null);
+  const body = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+  if (!Number.isInteger(body.window_index) || (body.window_index as number) < 0) {
+    throw badRequest("time_required", "Choose the time for this plan");
+  }
+  if (!Number.isInteger(body.headcount) || (body.headcount as number) < 1) {
+    throw badRequest("headcount_required", "Enter the exact number of people");
+  }
+  const parsed = ConfirmPlanSchema.safeParse(body);
+  if (!parsed.success) throw badRequest("invalid_body", "Send the time, the number of people and an optional note");
+  const note = parsed.data.note?.trim() || null;
+  if (note && note.length > BOOKING_NOTE_MAX) throw badRequest("note_too_long", `Keep the note under ${BOOKING_NOTE_MAX} characters`);
+  if (countsCurrentMembers(req.status as string)) await syncHeadcount(req.id as string);
   await assertFirstMeetIsSafe(req.group_id as string, await loadRequest(req.id as string));
   const priority = await recomputePriority(req.id as string);
   const rule = priority?.override?.rule;
   if (rule && rule !== "insufficient_commitment" && rule !== "self_serve") throw forbidden(`request_${rule}`, priority!.override!.reason);
   try {
-    const row = await sql.begin(async tx => {
+    await sql.begin(async tx => {
       const [current] = await tx`SELECT * FROM activity_requests WHERE id=${req.id}::uuid FOR UPDATE`;
-      if (!current || !["draft", "voting"].includes(current.status as string)) throw conflict("already_decided", "This plan has already been finalised");
+      const legacy = current && !current.decided_at && ["queued", "under_review", "info_needed", "held"].includes(current.status as string);
+      if (!current || (!["draft", "voting"].includes(current.status as string) && !legacy)) throw conflict("already_decided", "This plan has already been confirmed");
       if ((current.organiser_id ?? current.created_by) !== actor.id) throw forbidden("plan_organiser_required", "Plan organiser has changed. Refresh and try again");
-      const windows = current.preferred_windows as unknown[];
+      const windows = current.preferred_windows as { start: string; end: string }[];
       if (!windows[parsed.data.window_index]) throw badRequest("invalid_window", "Choose one of this plan's time options");
+      requireQuoteTime(windows[parsed.data.window_index]!);
+      const venue = parsed.data.venue_name ?? String(current.venue_preference ?? "").trim();
+      if (current.needs_booking && !venue) throw badRequest("venue_required", "Confirm the exact venue or location before requesting a quote");
       const [count] = await tx`SELECT count(*)::int AS n FROM request_votes v JOIN group_members m ON m.group_id=${req.group_id} AND m.user_id=v.user_id AND m.left_at IS NULL WHERE v.request_id=${req.id} AND v.vote='in'`;
       if (!count?.n) throw badRequest("no_attendees", "At least one member must explicitly vote yes before finalising");
-      await tx`UPDATE activity_requests SET decided_by=${actor.id},decided_at=now(),headcount_confirmed=${count.n},selected_window_index=${parsed.data.window_index} WHERE id=${req.id}`;
-      const [updated] = await tx`SELECT * FROM transition_request(${req.id}::uuid,${rule === "self_serve" ? "self_serve" : "queued"}::request_status,${actor.id}::uuid,NULL)`;
-      return updated;
+      // A plan queued before confirmation existed keeps the note it already has;
+      // anything typed now is added to the private conversation instead.
+      const kept = legacy ? String(current.notes ?? "").trim() : "";
+      if (kept && note && note !== kept) await addToBookingNote(tx, current.id as string, actor.id, note);
+      const bookingNote = kept ? current.notes : note;
+      // Naming the venue at confirmation is part of confirming, not a new plan: keep the votes (migration 0042).
+      await tx`SELECT set_config('wibez.carry_votes','on',true)`;
+      await tx`UPDATE activity_requests SET decided_by=${actor.id},decided_at=now(),headcount_confirmed=${count.n},selected_window_index=${parsed.data.window_index},
+        headcount_requested=${parsed.data.headcount},notes=${bookingNote},venue_preference=${venue || null} WHERE id=${req.id}`;
+      if (!legacy) await tx`SELECT * FROM transition_request(${req.id}::uuid,${rule === "self_serve" ? "self_serve" : "queued"}::request_status,${actor.id}::uuid,NULL)`;
     });
-    return ok(c, { request: row, decided_by: actor.id });
+    await recomputePriority(req.id as string);
+    return ok(c, { request: await loadRequest(req.id as string), decided_by: actor.id });
   } catch (e) { throw toQueueError(e); }
 });
 
@@ -588,6 +653,8 @@ requestRoutes.post("/requests/:id/organiser", async (c) => {
     await tx`INSERT INTO plan_organiser_transfers(request_id,actor_id,previous_id,next_id) VALUES(${req.id},${actor.id},${actor.id},${parsed.data.user_id})`;
     await tx`UPDATE activity_requests SET organiser_id=${parsed.data.user_id},updated_at=now() WHERE id=${req.id}`;
   });
+  // Postgres moved any open request for contact details to the new organiser (0046).
+  await notifyContactHandover(req.id as string);
   return ok(c, await loadRequest(req.id as string));
 });
 
@@ -666,6 +733,9 @@ requestRoutes.post("/requests/:id/nudge", async (c) => {
  * and it costs the admin nothing either — a repeat is a known vendor at a known
  * price, which is the cheapest request in the queue to clear.
  *
+ * Only a completed or cancelled plan (declined and expired included) can be done
+ * again, so a plan still happening is never duplicated (DECISIONS 2026-11-27).
+ *
  * Copies the shape and rolls the windows forward to the same weekdays. Starts
  * in draft with the requester already in, because someone asking to do it again
  * is obviously coming.
@@ -678,6 +748,9 @@ requestRoutes.post("/requests/:id/rebook", async (c) => {
   const [group] = await sql`
     SELECT archived_at FROM groups WHERE id = ${source.group_id}`;
   if (group?.archived_at) throw forbidden("group_archived", "That group has been archived");
+  if (!canRebook(source as unknown as PlanFacts)) {
+    throw conflict("plan_not_finished", "Only a completed or cancelled plan can be done again");
+  }
 
   const windows = (source.preferred_windows ?? []) as { start: string; end: string }[];
   if (windows.length === 0) {
@@ -728,18 +801,25 @@ requestRoutes.post("/requests/:id/cancel", async (c) => {
   const actor = c.get("actor");
   const req = await loadRequest(c.req.param("id"));
   await requireOrganiserOrGroupAdmin(req, actor);
-  const row = await transitionRequest(req.id as string, "cancelled", { actorId: actor.id });
-  return ok(c, row);
+  const row = await sql.begin(async (tx) => {
+    const [cancelled] = await tx`SELECT * FROM transition_request(${req.id}::uuid,
+      'cancelled'::request_status, ${actor.id}::uuid, NULL)`;
+    await withdrawOpenSuggestions(tx, req.id as string, "The plan was cancelled, so the open change request was withdrawn.");
+    return cancelled!;
+  }).catch((error: unknown) => { throw toQueueError(error); });
+  // Postgres has already added a full pending refund for anything received.
+  return ok(c, { ...row, refunds: await planRefunds(sql, req.id as string) });
 });
 
 /** Accepting a quote is the group's decision, never the admin's. */
 requestRoutes.post("/requests/:id/accept-quote", async (c) => {
   const actor = c.get("actor");
   const req = await loadRequest(c.req.param("id"));
-  await requireOrganiserOrGroupAdmin(req, actor);
+  await requireOrganiser(req, actor);
 
   const row = await sql.begin(async (tx) => {
     const [locked] = await tx`SELECT * FROM activity_requests WHERE id = ${req.id} FOR UPDATE`;
+    if ((locked!.organiser_id ?? locked!.created_by) !== actor.id) throw forbidden("plan_organiser_required", "The organiser changed");
     if (locked?.status === "accepted") return locked;
     const [quote] = await tx`SELECT * FROM quotes WHERE request_id = ${req.id}
       ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE`;
@@ -750,6 +830,7 @@ requestRoutes.post("/requests/:id/accept-quote", async (c) => {
     const [accepted] = await tx`SELECT * FROM transition_request(${req.id}::uuid,
       'accepted'::request_status, ${actor.id}::uuid, NULL)`;
     await tx`UPDATE quotes SET status = 'accepted' WHERE id = ${quote.id}`;
+    await withdrawOpenSuggestions(tx, req.id as string, "Quote accepted, so the open change request was withdrawn.");
     return accepted!;
   }).catch((error: unknown) => {
     if (error instanceof Error && "status" in error) throw error;

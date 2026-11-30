@@ -1,10 +1,9 @@
 /**
  * Plan lifecycle baseline (step 1 of the plan lifecycle refactor).
  *
- * These tests pin what plan operations do TODAY, including behaviour that has
- * already been decided to change, so every later step shows exactly what moved.
- * A test marked "Decided to change" will be flipped in its own commit, together
- * with the code change, citing docs/DECISIONS.md (27 Nov 2026).
+ * These tests pin what plan operations do TODAY, so every later step shows
+ * exactly what moved. The two decisions of 27 Nov 2026 (docs/DECISIONS.md) are
+ * built: their tests now state the rule.
  *
  * Everything goes through the HTTP API, the same seam the app uses.
  */
@@ -27,7 +26,7 @@ async function groupOf(...members: string[]) {
 async function plan(groupId: string, overrides: Record<string, unknown> = {}) {
   const r = await post(owner, `/groups/${groupId}/requests`, {
     activity_type: "badminton", title: "Baseline plan", preferred_windows: windows(7),
-    headcount_requested: 3, budget_per_head_cents: 1500, needs_booking: true, ...overrides,
+    headcount_requested: 3, budget_per_head_cents: 1500, needs_booking: true, venue_preference: "Baseline Court", ...overrides,
   });
   expect(r.status).toBe(201);
   return r.body.data as { id: string; version: number };
@@ -46,36 +45,31 @@ afterAll(async () => {
 });
 
 describe("headcount when a member leaves", () => {
-  it("today: a leaver's 'in' vote keeps counting until finalise, which recounts current members only", async () => {
-    // Decided to change: headcount counts current members only, everywhere (DECISIONS.md, 27 Nov 2026).
+  it("counts current members only, from the moment someone leaves (DECISIONS 2026-11-27)", async () => {
     const groupId = await groupOf(m2, m3);
     const p = await plan(groupId);
     await put(owner, `/requests/${p.id}/vote`, { vote: "in" });
     await put(m2, `/requests/${p.id}/vote`, { vote: "in" });
 
     expect((await del(m2, `/groups/${groupId}/members/me`)).status).toBe(200);
-    // Leaving does not recount.
-    expect((await get(owner, `/requests/${p.id}`)).body.data.headcount_confirmed).toBe(2);
-    // The next vote recounts with syncHeadcount, which still includes the leaver.
+    // Leaving recounts.
+    expect((await get(owner, `/requests/${p.id}`)).body.data.headcount_confirmed).toBe(1);
+    // The next vote still leaves the leaver out.
     const after = await put(m3, `/requests/${p.id}/vote`, { vote: "in" });
-    expect(after.body.data.request.headcount_confirmed).toBe(3);
-    // Finalising recounts current members only.
-    const decided = await post(owner, `/requests/${p.id}/decide`);
+    expect(after.body.data.request.headcount_confirmed).toBe(2);
+    const decided = await post(owner, `/requests/${p.id}/decide`, { window_index: 0, headcount: 3 });
     expect(decided.status).toBe(200);
     expect(decided.body.data.request.headcount_confirmed).toBe(2);
   });
 });
 
 describe("rebook", () => {
-  it("today: rebooks a plan that is still a draft", async () => {
-    // Decided to change: rebook only from a finished plan (DECISIONS.md, 27 Nov 2026).
+  it("refuses a plan that is not finished (DECISIONS 2026-11-27)", async () => {
     const groupId = await groupOf(m2);
     const p = await plan(groupId);
     const r = await post(owner, `/requests/${p.id}/rebook`);
-    expect(r.status).toBe(201);
-    expect(r.body.data.rebooked_from).toBe(p.id);
-    // The rebooker is recorded as 'in' on the copy.
-    expect(r.body.data.request.headcount_confirmed).toBe(1);
+    expect(outcome(r)).toEqual({ status: 409, code: "plan_not_finished" });
+    expect((await get(owner, `/groups/${groupId}/requests`)).body.data).toHaveLength(1);
   });
 });
 
