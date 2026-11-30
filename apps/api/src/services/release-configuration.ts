@@ -38,12 +38,22 @@ export function checkReleaseConfiguration(
   check("client_project", projects.client === RELEASE_PROJECT, "Shared Firebase web configuration must use the agreed release project.");
   check("hosting_project", projects.hosting === RELEASE_PROJECT, "Firebase CLI default must use the agreed release project.");
   check("admin_project", value("FIREBASE_PROJECT_ID") === RELEASE_PROJECT, "Firebase Admin must use the agreed release project; never relabel existing credentials.");
-  check("admin_email", /^[^@\s]+@wibezhackathon\.iam\.gserviceaccount\.com$/.test(value("FIREBASE_CLIENT_EMAIL")), "Use an actual service account from the agreed release project.");
-  let keyValid = false;
-  try {
-    keyValid = createPrivateKey(value("FIREBASE_PRIVATE_KEY").replace(/\\n/g, "\n")).asymmetricKeyType === "rsa";
-  } catch { /* OpenSSL messages may include supplied input; never expose them. */ }
-  check("admin_private_key", keyValid, "Firebase Admin private key must be a parseable RSA private key; this does not prove live ownership or permission.");
+  const mode = values.FIREBASE_AUTH_CREDENTIAL_MODE ?? "certificate";
+  check("admin_credential_mode", ["certificate", "adc"].includes(mode), "Firebase credential mode must be explicitly adc or certificate (the legacy default).");
+  const targetAccount = (email: string) => /^[^@\s]+@wibezhackathon\.iam\.gserviceaccount\.com$/.test(email);
+  if (mode === "adc") {
+    check("adc_no_legacy_key", !value("FIREBASE_CLIENT_EMAIL") && !value("FIREBASE_PRIVATE_KEY"), "Cloud Run ADC must not include legacy Firebase certificate credentials.");
+    check("adc_no_key_file", !value("GOOGLE_APPLICATION_CREDENTIALS"), "Cloud Run ADC must use its attached identity, not a credentials-file override.");
+    check("runtime_service_account", targetAccount(value("FIREBASE_RUNTIME_SERVICE_ACCOUNT")), "Declare the intended user-managed runtime service account in the agreed project; confirm the actual Cloud Run attachment separately.");
+    checks.push({ code: "adc_attachment", status: "warn", message: "Offline ADC configuration cannot prove the service account exists, is attached, has permissions or can authenticate." });
+  } else if (mode === "certificate") {
+    check("admin_email", targetAccount(value("FIREBASE_CLIENT_EMAIL")), "Use an actual service account from the agreed release project.");
+    let keyValid = false;
+    try {
+      keyValid = createPrivateKey(value("FIREBASE_PRIVATE_KEY").replace(/\\n/g, "\n")).asymmetricKeyType === "rsa";
+    } catch { /* OpenSSL messages may include supplied input; never expose them. */ }
+    check("admin_private_key", keyValid, "Firebase Admin private key must be a parseable RSA private key; this does not prove live ownership or permission.");
+  }
 
   const cap = values.TAVILY_MONTHLY_CREDIT_LIMIT ?? "100";
   const validCap = /^\d+$/.test(cap) && Number.isSafeInteger(Number(cap)) && Number(cap) <= 1_000_000_000;
