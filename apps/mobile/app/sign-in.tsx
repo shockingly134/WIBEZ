@@ -66,7 +66,7 @@ export default function SignInScreen() {
   return (
     <Screen><KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.fill}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <LogoAnimation size={48} style={styles.brand} />
+        <LogoAnimation size={72} style={styles.brand} />
         <Text accessibilityRole="header" style={styles.heading}>{step === "sent" ? "Check your email"
           : step === "email" ? purpose === "registration" ? "Create account" : "Recover password" : label}</Text>
         <Text style={styles.sub}>{step === "login" ? "Use the email and password you registered with"

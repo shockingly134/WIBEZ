@@ -9,7 +9,7 @@ import { useEffect, useRef, type ComponentProps } from "react";
 import { useReducedMotion } from "@/lib/motion";
 import { Touchable } from "@/components/ui";
 import { makeStyles, type, useTheme } from "@/components/theme";
-import { WMark } from "@/components/logo";
+import { Logo } from "@/components/logo";
 import { WibezMeter } from "@/components/social";
 import { useApi } from "@/lib/use-api";
 import { api } from "@/lib/session";
@@ -44,7 +44,7 @@ function NavigationBar({ state, navigation }: BottomTabBarProps) {
   const { rail, compactRail, railWidth, short } = useAdaptiveLayout();
   return (
     <View style={[s.dock, rail && s.railDock, rail && { width: railWidth }, compactRail && { paddingHorizontal: 8, paddingTop: 8 }, { paddingBottom: Math.max(insets.bottom, 8) }]}>
-      {rail && !compactRail && <View style={s.railBrand}><WMark size={32} /><Text style={s.railWordmark}>WIBEZ</Text></View>}
+      {rail && !compactRail && <View style={s.railBrand}><Logo size={40} /><Text style={s.railWordmark}>WIBEZ</Text></View>}
       <View style={[s.bar, rail && s.railBar]}>
         {tabs.map((item) => {
           const route = state.routes.find((r) => r.name === item.name);
@@ -100,7 +100,6 @@ function NavigationBar({ state, navigation }: BottomTabBarProps) {
 
 function ExploreMark({ focused, compact }: { focused: boolean; compact?: boolean }) {
   const s = useStyles();
-  const { t } = useTheme();
   const reduced = useReducedMotion();
   const scale = useRef(new Animated.Value(1)).current;
   useEffect(() => {
@@ -120,8 +119,9 @@ function ExploreMark({ focused, compact }: { focused: boolean; compact?: boolean
   }, [focused, reduced, scale]);
   return (
     <Animated.View style={[s.exploreMark, compact && { height: 48, width: 48 }, { transform: [{ scale }] }]}>
+      {/* The brand mark, the W with the loop. Selection shows as a quiet ring, never a recolour of the logo. */}
       <View style={[s.wDisc, focused && s.wDiscOn]}>
-        <WMark size={compact ? 24 : 28} color={focused ? t.onBrand : t.brandText} />
+        <Logo size={compact ? 32 : 40} />
       </View>
     </Animated.View>
   );
@@ -186,8 +186,8 @@ const useStyles = makeStyles((t) => ({
     borderRadius: 18,
   },
   selected: { backgroundColor: t.violetSoft },
-  wDisc: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: t.brandSoft },
-  wDiscOn: { backgroundColor: t.brand },
+  wDisc: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "transparent" },
+  wDiscOn: { backgroundColor: t.violetSoft, borderColor: t.border },
   exploreMark: {
     width: 52,
     height: 52,
