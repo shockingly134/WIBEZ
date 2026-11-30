@@ -23,7 +23,12 @@ let devUserId: string | null = process.env.EXPO_PUBLIC_DEV_USER_ID ?? null;
 let firebaseToken: string | null = null;
 let sessionTokenValue: string | null = null;
 
-export async function loadSession(): Promise<void> {
+let restoration: Promise<void> | null = null;
+export function loadSession(): Promise<void> {
+  return restoration ??= restoreSession();
+}
+
+async function restoreSession(): Promise<void> {
   // The real session first: an email-OTP token outranks the dev switcher, so a
   // signed-in build behaves like production even with the flag left on.
   sessionTokenValue = await readStoredSession().catch(() => null);
@@ -92,7 +97,9 @@ export function setFirebaseToken(token: string | null) {
 
 export const api: WibezClient = createClient({
   baseUrl: BASE_URL,
-  getSessionToken: () => sessionTokenValue,
+  // Deep-linked screens mount with the navigator, before storage has resolved.
+  // Their first request must wait for the same restoration as the root gate.
+  getSessionToken: async () => { await loadSession(); return sessionTokenValue; },
   getToken: () => firebaseToken,
   get devUserId() {
     return currentDevUser();
