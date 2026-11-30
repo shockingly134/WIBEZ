@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { GroupSummary, PlanNeedingVote, PlansNeedingVote } from "@wibez/core";
 import {
   ANSWERS, STALE_ROW_NOTICE, VISIBLE_ROWS, answerLabel, answeredText, confirmation, createChoice,
-  initialNeedsYou, memberCountLabel, moreRow, waitingInGroup, IN_CHAT_ROWS, needsYouReducer, pendingCount, rowTime, rowView, visibleIds,
+  initialNeedsYou, memberCountLabel, moreRow, waitingInGroup, waitingLabel, IN_CHAT_ROWS, needsYouReducer, pendingCount, rowTime, rowView, visibleIds,
   type NeedsYouAction, type NeedsYouState,
 } from "./needs-you";
 
@@ -259,5 +259,12 @@ describe("plans waiting for you, under each chat", () => {
   it("keeps an answered plan in place until it folds away", () => {
     const answered = run([{ type: "submit", planId: a.id, vote: "in" }, { type: "succeeded", planId: a.id }], state);
     expect(waitingInGroup(answered, GROUP).shown[0]).toBe(a.id);
+  });
+});
+
+describe("the waiting line under a chat", () => {
+  it("counts the plans waiting for your answer, in words", () => {
+    expect(waitingLabel(1)).toBe("1 plan waiting for you");
+    expect(waitingLabel(3)).toBe("3 plans waiting for you");
   });
 });

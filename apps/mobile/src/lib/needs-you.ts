@@ -275,3 +275,6 @@ export function waitingInGroup(state: NeedsYouState, groupId: string): { shown: 
   const ids = state.order.filter((id) => state.rows[id]?.plan.group_id === groupId);
   return { shown: ids.slice(0, IN_CHAT_ROWS), more: Math.max(0, ids.length - IN_CHAT_ROWS) };
 }
+
+/** The collapsed line under a chat that opens its waiting plans. */
+export const waitingLabel = (count: number) => `${count} ${count === 1 ? "plan" : "plans"} waiting for you`;

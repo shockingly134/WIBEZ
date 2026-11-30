@@ -17,7 +17,7 @@ import { useAdaptiveLayout } from "@/lib/adaptive-layout";
 import { PlanChevron, PlanPeek } from "@/components/plan-peek";
 import { WaitingInChat } from "@/components/needs-you";
 import { useNeedsYou } from "@/lib/use-needs-you";
-import { waitingInGroup } from "@/lib/needs-you";
+import { waitingInGroup, waitingLabel } from "@/lib/needs-you";
 import { UpcomingPlans } from "@/components/upcoming-plans";
 import { CreateSheet, focusBack, type Anchor } from "@/components/create-sheet";
 
@@ -99,6 +99,9 @@ function GroupRow({ group, index, needs }: { group: GroupSummary; index: number;
   const last = group.last_message;
   const unread = group.unread_count > 0;
   const [expandedPlan, setExpandedPlan] = useState<string | null>(null);
+  // Waiting plans stay folded under one line until opened, so the list stays a list of chats.
+  const [waitingOpen, setWaitingOpen] = useState(false);
+  const waitingCount = waiting.shown.length + waiting.more;
   const expanded = !!live && expandedPlan === live.id;
 
   const preview = last
@@ -163,7 +166,17 @@ function GroupRow({ group, index, needs }: { group: GroupSummary; index: number;
         <PlanChevron expanded={expanded} />
       </Touchable>}
       {live && expanded && <PlanPeek key={live.id} planId={live.id} />}
-      {waiting.shown.length > 0 && <WaitingInChat groupId={group.id} needs={needs} />}
+      {waitingCount > 0 && <Touchable
+        surfaceFeedback expanded={waitingOpen}
+        accessibilityLabel={`${waitingOpen ? "Hide" : "Show"} ${waitingLabel(waitingCount)} in ${group.name}`}
+        onPress={() => setWaitingOpen(!waitingOpen)}
+        style={styles.waitingLine}
+      >
+        <View style={[styles.liveDot, { backgroundColor: t.brand }]} />
+        <Text style={styles.waitingText} numberOfLines={1}>{waitingLabel(waitingCount)}</Text>
+        <PlanChevron expanded={waitingOpen} />
+      </Touchable>}
+      {waitingCount > 0 && waitingOpen && <WaitingInChat groupId={group.id} needs={needs} />}
     </FadeIn>
   );
 }
@@ -426,6 +439,9 @@ const useStylesSheet = makeStyles((t) => ({
 
   live: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap", marginTop: 4 },
   liveDot: { width: 6, height: 6, borderRadius: 3 },
+  // Lines up with the chat's name; 44pt tall so the fold is easy to tap.
+  waitingLine: { marginLeft: 76, marginTop: -8, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6, paddingRight: 8 },
+  waitingText: { ...type.smallMed, color: t.brandText, flex: 1 },
   liveTitle: { ...type.micro, color: t.muted, letterSpacing: 0, flexShrink: 1 },
   liveStatus: { ...type.micro, color: t.muted, letterSpacing: 0, flexShrink: 1 },
 
