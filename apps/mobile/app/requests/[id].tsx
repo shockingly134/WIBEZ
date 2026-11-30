@@ -25,6 +25,7 @@ import { PlanActionBar } from "@/components/plan-action-bar";
 import { PlanPayment } from "@/components/paynow-panel";
 import { CancelBookingRequest, ProposalCard, RefundsCard } from "@/components/plan-money";
 import { cancelConfirm } from "@/lib/plan-money";
+import { ContactConsentCard } from "@/components/contact-consent-card";
 import { makeStyles, radius, space, type, useTheme } from "@/components/theme";
 import { activityLabel } from "@/lib/plan-activities";
 
@@ -240,6 +241,8 @@ export default function RequestScreen() {
         {isOrganiser && r.needs_booking && !archived && !["draft", "voting", "cancelled", "declined", "expired", "booked"].includes(r.status) && <QuoteWorkflowPanel plan={r} quoteId={quote?.id ?? null} onChanged={refreshAll} />}
 
         {isOrganiser && !archived && r.open_proposal && <ProposalCard planId={r.id} status={r.status} proposal={r.open_proposal} onChanged={refreshAll} />}
+
+        {isOrganiser && !archived && ["accepted", "booked"].includes(r.status) && <ContactConsentCard key={`${myId}:${r.id}`} planId={r.id} refreshKey={talkKey} />}
 
         <RefundsCard refunds={r.refunds ?? []} cancellation={r.cancellation ?? null} />
 

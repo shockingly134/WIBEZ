@@ -91,6 +91,11 @@ PayNow transfers are manual: WIBEZ does not move money and is not told when it m
 ## Venue details and admin questions
 
 - Organiser contact details are collected only when a booking needs them, with consent naming the venue, stored with that booking and deleted after the event. If the organiser declines, the admin cancels or uses the WIBEZ company email.
+  - **Asking.** From the plan's console page, once the quote is accepted (Finalised or Booked) and before the plan's time ends, the admin asks for any of name, phone number and email address, with an optional reason the organiser sees. The venue is the plan's confirmed venue. One request is live per plan.
+  - **Answering.** Only the current organiser, who is shown the exact sentence before agreeing. It is stored word for word with the time. Only the fields asked for are accepted, nothing is prefilled from the account, and a refusal stores no details.
+  - **Reading.** The current organiser and a platform admin, on that plan only: never the queue, group views, notifications, plan messages, logs or AI.
+  - **Deletion.** When the plan's time ends (two hours after the start if no end is known; on the next 15-minute tick, or on the next read), at once when the plan is cancelled, declined or expired, on account deletion, and on organiser handover, which asks the new organiser afresh (migration 0046). The consent sentence stays as a record; it names the venue and the kinds of detail, never the values.
+  - WIBEZ sends nothing to a venue itself. The admin passes the details on by hand.
 - Indemnity names: each participant confirms their own.
 - Each plan has one private organiser–admin conversation, never seen by other members. Entries are append-only and timestamped. After a handover the new organiser sees the whole conversation and the old one loses access.
   - **The organiser** can send a **change request** from Review until the quote is accepted, whether or not the conversation is open. They can reply freely only after the admin opens a conversation.

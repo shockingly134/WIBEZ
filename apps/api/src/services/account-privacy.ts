@@ -1,5 +1,6 @@
 import type postgres from "postgres";
 import { purgeSuggestionPersonalData } from "./plan-suggestions";
+import { purgeContactsForUser } from "./booking-contacts";
 
 /** Purge personal working data in the account-deletion transaction. Financial
  * expenses, shares, settlements, immutable receipts, attendance and host audit
@@ -41,6 +42,8 @@ export async function purgeAccountPrivateData(tx:postgres.TransactionSql,userId:
   await tx`UPDATE plan_change_advice a SET reason=NULL, device_reason=NULL, updated_at=now()
     FROM plan_change_suggestions s WHERE s.id=a.suggestion_id AND s.author_id=${userId}`;
   await tx`UPDATE plan_messages SET body='', redacted_at=now() WHERE author_id=${userId} AND redacted_at IS NULL`;
+  // Contact details given to a venue; the consent sentence (no values) stays.
+  await purgeContactsForUser(tx,userId);
   await tx`DELETE FROM sessions WHERE user_id=${userId}`;
   await tx`DELETE FROM payout_proxies WHERE user_id=${userId}`;
   await tx`DELETE FROM personality WHERE user_id=${userId}`;

@@ -41,6 +41,7 @@ export function toQueueError(err: unknown): HttpError {
     case "P0046": return new HttpError(409, "refund_exceeds_payment", message);
     case "P0047": return new HttpError(409, "refund_not_editable", message);
     case "P0048": return new HttpError(409, "cancellation_fee_required", message);
+    case "P0049": return new HttpError(409, "contact_not_editable", message);
     case "P0026": return new HttpError(409, "booking_note_frozen", message);
     case CODES.NOT_FOUND: return notFound("request_not_found", message);
     case CODES.ACTOR:     return forbidden("actor_not_permitted", message);

@@ -86,6 +86,11 @@ describe("the flow diagram: what stays, what's shared, what's saved", () => {
     expect(PRIVACY_PHONE.items.join(" ")).not.toMatch(/change request/i);
   });
 
+  it("says what happens to contact details given to a venue", () => {
+    expect(branch("stored").items.join(" ")).toMatch(/contact details for a venue.*only when you agree.*deleted after the event/i);
+    expect(branch("confirmed").items.join(" ")).not.toMatch(/contact details/i);
+  });
+
   it("names what is never sent, including the activity list itself", () => {
     expect(PRIVACY_NEVER.join(" ")).toMatch(/saved limits/i);
     expect(PRIVACY_NEVER.join(" ")).toMatch(/stays in this browser/);

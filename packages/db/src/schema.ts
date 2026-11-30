@@ -708,6 +708,35 @@ export const planChangeProposals = pgTable("plan_change_proposals", {
   request_idx: index("plan_change_proposals_request_idx").on(t.request_id, t.created_at),
 }));
 
+/**
+ * The organiser's contact details for one booking (migration 0046). Personal
+ * data: held only while `status = 'provided'` and deleted after the event.
+ */
+export const bookingContacts = pgTable("booking_contacts", {
+  id:            uuid("id").primaryKey().defaultRandom(),
+  request_id:    uuid("request_id").notNull().references(() => activityRequests.id, { onDelete: "cascade" }),
+  booking_id:    uuid("booking_id").references(() => bookings.id, { onDelete: "set null" }),
+  /** The organiser who was asked. */
+  user_id:       uuid("user_id").notNull().references(() => users.id),
+  venue_name:    text("venue_name").notNull(),
+  fields:        text("fields").array().notNull(),
+  reason:        text("reason"),
+  status:        text("status").notNull().default("requested"),
+  requested_by:  uuid("requested_by").notNull().references(() => users.id),
+  requested_at:  timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+  contact_name:  text("contact_name"),
+  contact_phone: text("contact_phone"),
+  contact_email: text("contact_email"),
+  consent_text:  text("consent_text"),
+  consented_at:  timestamp("consented_at", { withTimezone: true }),
+  declined_at:   timestamp("declined_at", { withTimezone: true }),
+  deleted_at:    timestamp("deleted_at", { withTimezone: true }),
+}, (t) => ({
+  one_live:    uniqueIndex("booking_contacts_one_live").on(t.request_id).where(sql`${t.status} IN ('requested','provided')`),
+  request_idx: index("booking_contacts_request_idx").on(t.request_id, t.requested_at),
+  user_idx:    index("booking_contacts_user_idx").on(t.user_id),
+}));
+
 /** Payment instructions and provider checkout state are separate from the ledger. */
 export const peerPaymentIntents = pgTable("peer_payment_intents", {
   id: uuid("id").primaryKey(), group_id: uuid("group_id").notNull().references(()=>groups.id,{onDelete:"cascade"}),

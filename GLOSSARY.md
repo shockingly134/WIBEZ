@@ -56,6 +56,8 @@ The words WIBEZ uses in code, docs and conversation. When a word here names a mo
 
 **Active plan.** A plan still being organised: Plan, Review, Confirmed with booking, Quote or Finalised. Shown behind the "Active plans" button in its group chat.
 
+**Contact request.** The admin asking a plan's organiser for name, phone or email because a booking needs it. The organiser consents, naming the venue, or refuses. The details are deleted after the event.
+
 ## Modules
 
 **Plan policy module.** `packages/core/src/plan-policy.ts`. Pure, read-only answers about a plan: its stage, its chosen time, whether it is upcoming, and who may do what now. The API enforces its answers; the app uses them to show buttons. It never changes a status.

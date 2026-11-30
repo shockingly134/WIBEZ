@@ -13,6 +13,7 @@ import { cronTick } from "../services/cron";
 import { planAdvice } from "../services/change-check";
 import { plansForViewer } from "../services/plan-privacy";
 import { paymentSummaries } from "../services/plan-payments";
+import { adminContact, linkContactToBooking, requestContact, useCompanyEmail } from "../services/booking-contacts";
 import { createProposal, planProposals, withdrawProposal } from "../services/change-proposals";
 import {
   adminRefunds, bookedAttention, cancelBooking, cancelRefund, cancellationBreakdown, listRefunds, restoreRefund, sendRefund, settleDeposit,
@@ -395,6 +396,8 @@ adminRoutes.get("/requests/:id", async (c) => {
     payments,
     ...(await paymentSummaries(sql, [id])).get(id),
     refunds: await adminRefunds({ requestId: id }),
+    // This one plan's admin view only: never the queue or any list.
+    contact: await adminContact(id),
     cancellation: await cancellationBreakdown(sql, id),
     proposals: await planProposals(sql, id),
     attendance: await sql`SELECT user_id, outcome FROM attendance WHERE request_id=${id}::uuid`,
@@ -459,6 +462,11 @@ adminRoutes.post("/change-suggestions/:id/refuse", requireAuth, requireAdmin, as
  * Nothing here sends money. `requireAuth, requireAdmin` are named on each route
  * as well as on the router (rule 9).
  */
+/** Venue contact details: asked for per booking, answered by the organiser. */
+adminRoutes.post("/requests/:id/contact-request", requireAuth, requireAdmin, async (c) =>
+  ok(c, await requestContact(c.get("actor"), c.req.param("id"), await jsonBody(c)), 201));
+adminRoutes.post("/requests/:id/contact-request/company-email", requireAuth, requireAdmin, async (c) =>
+  ok(c, await useCompanyEmail(c.req.param("id"))));
 adminRoutes.get("/refunds", requireAuth, requireAdmin, async (c) => ok(c, await listRefunds(c.req.query("status") ?? "pending")));
 adminRoutes.get("/booked-attention", requireAuth, requireAdmin, async (c) => ok(c, await bookedAttention()));
 adminRoutes.post("/refunds/:id/send", requireAuth, requireAdmin, async (c) =>
@@ -647,6 +655,8 @@ adminRoutes.post("/requests/:id/book", async (c) => {
               ${b.external_ref ?? null}, ${b.confirmation_url ?? null},
               ${actor.id}, NOW(), 'confirmed')
       RETURNING *`;
+
+    await linkContactToBooking(tx, id, booking!.id as string);
 
     // Inside the transaction, so booking twice cannot leave a duplicate row in
     // the ledger behind a failed transition.

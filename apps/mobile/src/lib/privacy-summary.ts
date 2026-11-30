@@ -61,6 +61,7 @@ export const PRIVACY_BRANCHES: readonly PrivacyBranch[] = [
       "Your messages, so your group can read them. Cloud AI sees them only through W Assistant, when you pick that chat.",
       "Your saved limits: budget, halal and travel time. Other members never see them; the ranking engine uses them only to order options.",
       "Your calendar's busy times, if you connect it. Never event titles.",
+      "Your contact details for a venue, only when you agree for one booking. You and the WIBEZ admin can see them, WIBEZ may give them to that venue, and they are deleted after the event.",
     ],
   },
 ];
@@ -69,6 +70,7 @@ export const PRIVACY_BRANCHES: readonly PrivacyBranch[] = [
 export const PRIVACY_NEVER: readonly string[] = [
   "Your saved limits, to any cloud AI",
   "Who asked, who voted, or who can't afford what, to any cloud AI",
+  "Contact details you give for a venue, to any AI",
   "What you type into Fill limits from my words, anywhere",
   "This activity list: it stays in this browser",
 ];

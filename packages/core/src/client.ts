@@ -1,3 +1,4 @@
+import type { BookingContact, ContactRequestInput, ContactResponseInput } from "./booking-contacts";
 import type { ConfirmPlanInput, PlanReviewSettings } from "./plan-review";
 import type { RequestQuoteInput, QuoteRequest, QuoteWorkflow } from "./quote-workflow";
 import type { QuoteDraftFailed, QuoteDraftGenerationState, QuoteDraftModelInput, QuoteDraftSubmit } from "./quote-draft";
@@ -358,6 +359,10 @@ export function createClient(opts: ClientOptions) {
       request<{ requested: boolean }>("POST", `/requests/${id}/conversation/cancel-request`, note ? { note } : {}),
     respondToProposal: (id: string, proposalId: string, body: RespondProposalInput) =>
       request<ChangeProposal>("POST", `/requests/${id}/proposals/${proposalId}/respond`, body),
+    /** Venue contact details: the current organiser's own routes. */
+    contactRequest: (id: string) => request<BookingContact | null>("GET", `/requests/${id}/contact-request`),
+    respondContactRequest: (id: string, body: ContactResponseInput) =>
+      request<BookingContact>("POST", `/requests/${id}/contact-request/respond`, body),
     acceptQuote: (id: string) => request<ActivityRequest>("POST", `/requests/${id}/accept-quote`),
     rejectQuote: (id: string, quoteId: string) => request<ActivityRequest>("POST", `/requests/${id}/reject-quote`, { quote_id: quoteId }),
     /** The private organiser and admin conversation, with the change requests. */
@@ -694,6 +699,9 @@ export function createClient(opts: ClientOptions) {
         chosen_window: { start: string; end: string };
         headcount?: number; ttl_hours?: number; deposit_per_head_cents?: number;
       }) => request<Record<string, unknown>>("POST", `/admin/requests/${id}/quote`, body),
+      requestContact: (id: string, body: ContactRequestInput) =>
+        request<BookingContact>("POST", `/admin/requests/${id}/contact-request`, body),
+      useCompanyEmail: (id: string) => request<BookingContact>("POST", `/admin/requests/${id}/contact-request/company-email`, {}),
       sendConversationMessage: (id: string, body: string) =>
         request<PlanMessage>("POST", `/admin/requests/${id}/conversation/messages`, { body }),
       openConversation: (id: string) => request<PlanConversationState>("POST", `/admin/requests/${id}/conversation/open`, {}),

@@ -1,7 +1,8 @@
 import { adminApi, formatCentsSGD, sgTime } from "@/lib/api";
 import { PAYMENT_NOTICE, PaymentClaim } from "@/components/payment-claim";
 import { PlanMoneySections, type MoneyDetail } from "@/components/plan-money-sections";
-import { changeAdviceHeadline, type AdminPayment, type ChangeAdvice, type ChangeSuggestion, type PaymentSummary, type PlanConversationState, type PlanMessage } from "@wibez/core";
+import { ContactSection } from "@/components/contact-section";
+import { changeAdviceHeadline, type AdminPayment, type ChangeAdvice, type ChangeSuggestion, type PaymentSummary, type PlanConversationState, type PlanMessage, type BookingContact } from "@wibez/core";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +26,7 @@ type Detail = {
   paid: boolean;
   payment_summary: PaymentSummary;
   payments: (AdminPayment & { confirmed_by_name: string | null })[];
+  contact: BookingContact | null;
 } & Pick<MoneyDetail, "refunds" | "cancellation" | "proposals" | "attendance" | "deposit_settlement">;
 
 const SUGGESTION_LABEL: Record<ChangeSuggestion["status"], string> = {
@@ -327,6 +329,8 @@ export default async function RequestDetailPage({
               ))}
             </section>
           )}
+
+          <ContactSection id={id} status={r.status} needsBooking={!!r.needs_booking} contact={d.contact} />
 
           <PlanMoneySections id={id} plan={r as Parameters<typeof PlanMoneySections>[0]["plan"]} detail={d} />
 

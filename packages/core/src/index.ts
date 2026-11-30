@@ -35,3 +35,4 @@ export * from "./quote-workflow";
 export * from "./change-suggestions";
 export * from "./change-advice";
 export * from "./cancellation";
+export * from "./booking-contacts";

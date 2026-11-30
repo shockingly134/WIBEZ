@@ -59,6 +59,10 @@ const TRIGGERS: [table: string, trigger: string][] = [
   ["cancellation_charges", "cancellation_charge_immutable"],
   ["deposit_settlements", "deposit_settlement_immutable"],
   ["plan_change_proposals", "change_proposal_guard"],
+  // 0046: venue contact details are guarded, and die on close and on handover.
+  ["booking_contacts", "booking_contact_guard"],
+  ["activity_requests", "booking_contacts_on_close"],
+  ["activity_requests", "booking_contacts_on_handover"],
 ];
 
 const FUNCTIONS = [
@@ -66,6 +70,7 @@ const FUNCTIONS = [
   "extend_host_run_lease", "grant_app_role",
   "require_live_private_owner", "require_live_planning_member", "purge_departed_planning_constraints",
   "plan_amount_due", "plan_settled_cents", "add_full_refund",
+  "purge_booking_contact",
   "require_live_suggestion_creator", "require_live_suggestion_reactor", "purge_departed_suggestion_drafts", "purge_departed_suggestion_sources",
 ];
 
@@ -90,6 +95,8 @@ const CONSTRAINTS = [
   "quotes_deposit_bounded", "refunds_amount_positive", "refunds_status_known", "refunds_sent_is_recorded",
   "cancellation_charges_adds_up", "cancellation_charges_share_is_ten_percent",
   "plan_change_proposals_options_valid", "plan_change_proposals_choice_matches",
+  "booking_contacts_status_known", "booking_contacts_fields_known", "booking_contacts_details_only_while_provided",
+  "booking_contacts_provided_with_consent", "booking_contacts_deletion_recorded",
 ];
 
 const UNIQUE_INDEXES = [
@@ -97,6 +104,7 @@ const UNIQUE_INDEXES = [
   "activity_requests_intent_key", "host_runs_idempotency_key", "payments_reference_key",
   "waitlist_signups_email_key", "suggestion_sets_client_nonce_key", "suggestions_set_version_position_key",
   "plan_change_suggestions_one_open", "plan_change_proposals_one_open", "refunds_replaces_key",
+  "booking_contacts_one_live",
 ];
 
 type Result = { check: string; ok: boolean; detail?: string };
@@ -179,6 +187,11 @@ async function main() {
       SELECT count(*)::int AS n FROM suggestion_sets s
       WHERE s.shared_at IS NULL AND NOT EXISTS (SELECT 1 FROM group_members gm
         WHERE gm.group_id = s.group_id AND gm.user_id = s.created_by AND gm.left_at IS NULL)`],
+    ["no contact details sit on a closed plan or a deleted account", sql`
+      SELECT count(*)::int AS n FROM booking_contacts c
+      JOIN activity_requests r ON r.id = c.request_id JOIN users u ON u.id = c.user_id
+      WHERE c.status = 'provided' AND (r.status IN ('cancelled','declined','expired') OR u.deleted_at IS NOT NULL
+        OR c.user_id <> coalesce(r.organiser_id, r.created_by))`],
     ["no suggestion claims a free slot", sql`
       SELECT count(*)::int AS n FROM suggestions WHERE availability NOT IN ('not_checked','hours_listed')`],
   ];

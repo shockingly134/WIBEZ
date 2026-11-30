@@ -29,6 +29,7 @@ import { addToBookingNote, withdrawOpenSuggestions } from "../services/plan-conv
 import { paymentSummaries } from "../services/plan-payments";
 import { cancellationBreakdown, planRefunds } from "../services/refunds";
 import { cancelRequested, planProposals } from "../services/change-proposals";
+import { notifyContactHandover } from "../services/booking-contacts";
 
 const ok: typeof rawOk = (c, data, status) => rawOk(c, plansForViewer(data, c.get("actor")), status);
 
@@ -651,6 +652,8 @@ requestRoutes.post("/requests/:id/organiser", async (c) => {
     await tx`INSERT INTO plan_organiser_transfers(request_id,actor_id,previous_id,next_id) VALUES(${req.id},${actor.id},${actor.id},${parsed.data.user_id})`;
     await tx`UPDATE activity_requests SET organiser_id=${parsed.data.user_id},updated_at=now() WHERE id=${req.id}`;
   });
+  // Postgres moved any open request for contact details to the new organiser (0046).
+  await notifyContactHandover(req.id as string);
   return ok(c, await loadRequest(req.id as string));
 });
 

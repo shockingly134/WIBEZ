@@ -32,6 +32,7 @@ import { bookingReviewRoutes } from "./routes/booking-reviews";
 import { quoteWorkflowRoutes } from "./routes/quote-workflow";
 import { quoteGenerationRoutes } from "./routes/quote-generation";
 import { planConversationRoutes } from "./routes/plan-conversation";
+import { bookingContactRoutes } from "./routes/booking-contacts";
 
 export function createApp() {
   const app = new Hono();
@@ -101,6 +102,7 @@ export function createApp() {
   app.route("/", quoteWorkflowRoutes);
   app.route("/", quoteGenerationRoutes);
   app.route("/", planConversationRoutes);
+  app.route("/", bookingContactRoutes);
   app.route("/", notificationRoutes);
   app.route("/", walletPlusRoutes);
   app.route("/admin", adminRoutes);

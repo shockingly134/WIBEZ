@@ -1,3 +1,4 @@
+import { ownBookingContacts } from "../services/booking-contacts";
 import { Hono } from "hono";
 import { z } from "zod";
 import { PlanReviewSettingsSchema, BUDGET_COMFORT_ABOVE_LIMIT, PlanningProfileInputSchema, normaliseMobile, normaliseUen, text, wibezBand } from "@wibez/core";
@@ -143,6 +144,7 @@ const RETAINED_AFTER_DELETION = [
   "Expenses, shares and confirmed settlements stay, because they are other members' balances.",
   "Votes stay in each plan's history so other members can see how a plan was decided.",
   "Messages you wrote stay in their group chats under 'Deleted user'.",
+  "A record that you agreed to share contact details with a venue stays, without the details.",
 ] as const;
 
 /**
@@ -209,6 +211,7 @@ profileRoutes.get("/me/export", async (c) => {
     SELECT r.title, s.status, s.proposed_window, s.proposed_headcount, s.note, s.created_at, s.decided_at
     FROM plan_change_suggestions s JOIN activity_requests r ON r.id = s.request_id
     WHERE s.author_id = ${me} ORDER BY s.created_at`;
+  const booking_contacts = await ownBookingContacts(me);
   const votes = await sql`
     SELECT r.title, h.plan_version, h.vote, h.window_prefs, h.action, h.recorded_at
     FROM request_vote_history h JOIN activity_requests r ON r.id = h.request_id
@@ -308,7 +311,7 @@ profileRoutes.get("/me/export", async (c) => {
     personality: personality ?? null, match_pool: match_pool ?? null,
     payout_proxy: payout_proxy ?? null,
     groups, planning_constraints, planning_profile, invites_created, messages, reactions,
-    plans, plan_messages, plan_change_suggestions, votes, nudges, attendance,
+    plans, plan_messages, plan_change_suggestions, booking_contacts, votes, nudges, attendance,
     payments, refunds, expenses, expense_shares, settlements,
     posts, comments, likes, event_interests,
     follows, connections, stories, photos,
