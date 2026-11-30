@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
-import { REQUEST_STATUS_COPY } from "@/lib/format";
+import { statusCopy } from "@/lib/plan-card";
 import { useReducedMotion } from "@/lib/motion";
 import { confirmAction } from "@/lib/dialog";
 import * as Haptics from "expo-haptics";
@@ -623,7 +623,7 @@ export default function ChatScreen() {
             onPress={() => { scrollTarget.current = { planId: plan.id, olderPages: 0, awaitUntil: 0 }; revealPlan(plan.id, items); }}>
             <Ionicons name="calendar-outline" size={16} color={t.violet} />
             <Text style={styles.planChipTitle} numberOfLines={1}>{plan.title}</Text>
-            <Text style={styles.planChipStatus}>{REQUEST_STATUS_COPY[plan.status] ?? plan.status}</Text>
+            <Text style={styles.planChipStatus}>{statusCopy(plan.status, plan.paid)}</Text>
             <Ionicons name="chevron-down" size={14} color={t.dim} />
           </Pressable>)}
           {cards.error && !cards.state.loaded && <Pressable accessibilityRole="button" style={styles.planChip} onPress={() => void cards.refresh()}><Text style={styles.planChipTitle}>Plans unavailable · Retry</Text></Pressable>}

@@ -376,7 +376,7 @@ describe("a matched group's first meet", () => {
               WHERE group_id = ${groupId} AND user_id = ${members[0]}`;
     const req = await planFor(groupId, members[0]!, { needs_booking: false });
 
-    const r = await post(members[0]!, `/requests/${req.body.data.id}/decide`);
+    const r = await post(members[0]!, `/requests/${req.body.data.id}/decide`, { window_index: 0, headcount: 3 });
     expect(r.body.error.code).toBe("first_meet_must_be_public");
   });
 

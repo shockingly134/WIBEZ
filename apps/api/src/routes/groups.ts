@@ -12,6 +12,7 @@ import {
 import {
   deleteOwnPlanningConstraints, readOwnPlanningConstraints, upsertOwnPlanningConstraints,
 } from "../services/planning-constraints";
+import { lockPlansForRecount, recountPlans, rescorePlans } from "../services/plan-headcount";
 
 export const groupRoutes = new Hono();
 
@@ -197,7 +198,8 @@ groupRoutes.get("/:id/members", async (c) => {
 groupRoutes.delete("/:id/members/me", async (c) => {
   const actor = c.get("actor");
   const id = c.req.param("id");
-  await sql.begin(async (tx) => {
+  const recounted = await sql.begin(async (tx) => {
+    const plans = await lockPlansForRecount(tx, actor.id, id);
     await tx`SELECT id FROM groups WHERE id = ${id}::uuid FOR UPDATE`;
     const [member] = await tx`SELECT role FROM group_members WHERE group_id = ${id}::uuid AND user_id = ${actor.id} AND left_at IS NULL`;
     if (!member) throw notFound("not_a_member", "You are not in this group");
@@ -207,7 +209,10 @@ groupRoutes.delete("/:id/members/me", async (c) => {
       await tx`UPDATE groups SET archived_at = coalesce(archived_at, NOW()) WHERE id = ${id}::uuid`;
     }
     await tx`UPDATE group_members SET left_at = NOW(), role = 'member' WHERE group_id = ${id}::uuid AND user_id = ${actor.id}`;
+    await recountPlans(tx, plans);
+    return plans;
   });
+  await rescorePlans(recounted);
   return ok(c, { left: true });
 });
 
@@ -349,7 +354,8 @@ groupRoutes.patch("/:id/members/:userId", async (c) => {
 
 groupRoutes.delete("/:id/members/:userId", async (c) => {
   const actor = c.get("actor"); const id = c.req.param("id"); const target = c.req.param("userId");
-  await sql.begin(async (tx) => {
+  const recounted = await sql.begin(async (tx) => {
+    const plans = await lockPlansForRecount(tx, target, id);
     const [group] = await tx`SELECT archived_at FROM groups WHERE id = ${id}::uuid FOR UPDATE`;
     if (!group) throw notFound("group_not_found", "No such group");
     const rows = await tx`SELECT user_id, role FROM group_members WHERE group_id = ${id}::uuid AND left_at IS NULL`;
@@ -362,6 +368,9 @@ groupRoutes.delete("/:id/members/:userId", async (c) => {
     await tx`UPDATE group_members SET left_at = NOW(), role = 'member', removed_at = NOW(), removed_by = ${actor.id}
              WHERE group_id = ${id}::uuid AND user_id = ${target}::uuid`;
     await tx`UPDATE group_invites SET revoked_at = NOW() WHERE group_id = ${id}::uuid AND created_by = ${target}::uuid AND revoked_at IS NULL`;
+    await recountPlans(tx, plans);
+    return plans;
   });
+  await rescorePlans(recounted);
   return ok(c, { removed: target });
 });

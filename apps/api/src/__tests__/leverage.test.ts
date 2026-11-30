@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { sql } from "../db";
-import { cleanupUsers, get, makeUser, post, put } from "./helpers";
+import { cleanupUsers, get, makeUser, post, put, quotePlan } from "./helpers";
 
 /**
  * The two features that exist to save the admin's hours rather than to add a
@@ -134,9 +134,16 @@ describe("bundles — requests that are one phone call", () => {
 });
 
 describe("rebook — do it again", () => {
+  /** Only a finished plan is done again (DECISIONS 2026-11-27); cancelling is the quickest way to finish one. */
+  async function finished(overrides: Record<string, unknown> = {}) {
+    const id = await queued(g1, a, overrides);
+    expect((await post(a, `/requests/${id}/cancel`)).status).toBe(200);
+    return id;
+  }
+
   it("copies the shape and rolls the windows to the same weekday", async () => {
     const first = saturday(2);
-    const id = await queued(g1, a, { preferred_windows: [windowAt(first)] });
+    const id = await finished({ preferred_windows: [windowAt(first)] });
 
     const r = await post(a, `/requests/${id}/rebook`);
     expect(r.status).toBe(201);
@@ -150,7 +157,7 @@ describe("rebook — do it again", () => {
   });
 
   it("starts in draft with the person who asked already in", async () => {
-    const id = await queued(g1, a);
+    const id = await finished();
     const r = await post(a, `/requests/${id}/rebook`);
     expect(r.body.data.request.status).toBe("draft");
     expect(r.body.data.request.headcount_confirmed).toBe(1);
@@ -158,7 +165,7 @@ describe("rebook — do it again", () => {
 
   it("never lands inside the 24-hour window that would auto-decline it", async () => {
     // A request whose window has already passed still rolls to a future one.
-    const id = await queued(g1, a);
+    const id = await finished();
     await sql`UPDATE activity_requests SET preferred_windows =
       ${JSON.stringify([{ start: "2020-01-04T19:00:00+08:00",
                           end: "2020-01-04T21:00:00+08:00" }])}::jsonb
@@ -169,7 +176,7 @@ describe("rebook — do it again", () => {
   });
 
   it("keeps the weekday even when rolling forward years", async () => {
-    const id = await queued(g1, a);
+    const id = await finished();
     await sql`UPDATE activity_requests SET preferred_windows =
       ${JSON.stringify([{ start: "2020-01-04T19:00:00+08:00",
                           end: "2020-01-04T21:00:00+08:00" }])}::jsonb
@@ -181,7 +188,7 @@ describe("rebook — do it again", () => {
   });
 
   it("scores the new request rather than leaving it at zero", async () => {
-    const id = await queued(g1, a);
+    const id = await finished();
     const r = await post(a, `/requests/${id}/rebook`);
     expect(Number(r.body.data.request.priority_score)).toBeGreaterThan(0);
   });
@@ -207,12 +214,11 @@ describe("rebook — do it again", () => {
 
 describe("quote prefill", () => {
   it("offers the last quote for the same activity", async () => {
-    const first = await queued(g1, a, { activity_type: "sepak takraw" });
-    await post(admin, `/admin/requests/${first}/transition`, { to: "under_review" });
-    await post(admin, `/admin/requests/${first}/quote`, {
+    const first = await queued(g1, a, { activity_type: "sepak takraw", venue_preference: "Leverage Hall" });
+    expect((await post(a, `/requests/${first}/decide`, { window_index: 0, headcount: 2 })).status).toBe(200);
+    expect((await quotePlan(a, admin, first, {
       line_items: [{ label: "Two courts", qty: 2, unit_cents: 4200 }],
-      chosen_window: windowAt(saturday()),
-    });
+    })).status).toBe(201);
 
     const second = await queued(g2, b, {
       activity_type: "sepak takraw", headcount_requested: 1,

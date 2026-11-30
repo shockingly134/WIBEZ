@@ -42,22 +42,31 @@ describe("timeline: every status the API has", () => {
     return tl.kind === "steps" ? tl.steps[tl.current]! : null;
   };
 
-  it("walks plans that need booking through six steps", () => {
+  it("walks plans that need booking through the seven public stages", () => {
     expect(labels("voting")).toEqual([
-      "Voting", "Finalised and sent to WIBEZ", "Being looked at", "Quoted", "Accepted", "Booked",
+      "Plan", "Review", "Confirmed", "Quote", "Finalised", "Booked", "Completed",
     ]);
     const at: [RequestStatus, string][] = [
-      ["draft", "Voting"], ["voting", "Voting"], ["queued", "Finalised and sent to WIBEZ"],
-      ["under_review", "Being looked at"], ["info_needed", "Being looked at"], ["held", "Being looked at"],
-      ["quoted", "Quoted"], ["accepted", "Accepted"], ["booked", "Booked"],
+      ["draft", "Plan"], ["voting", "Review"], ["queued", "Review"],
+      ["under_review", "Review"], ["info_needed", "Review"], ["held", "Review"],
+      ["quoted", "Quote"], ["accepted", "Finalised"], ["booked", "Booked"],
     ];
     for (const [status, label] of at) expect(current(status)!.label, status).toBe(label);
+  });
+
+  it("shows confirmed details before Quote and Completed only after the outing ends", () => {
+    const confirmed = planTimeline({ status: "queued", needs_booking: true, decided_at: "2026-12-01T00:00:00Z" });
+    expect(confirmed.kind === "steps" && confirmed.steps[confirmed.current]?.label).toBe("Confirmed");
+    const ended = planTimeline({ status: "booked", needs_booking: true, preferred_windows: [{ start: "2026-12-05T11:00:00Z", end: "2026-12-05T13:00:00Z" }] }, Date.parse("2026-12-05T13:00:00Z"));
+    expect(ended.kind === "steps" && ended.steps[ended.current]?.label).toBe("Completed");
   });
 
   it("carries the qualifier for information needed, on hold and accepted", () => {
     expect(current("info_needed")!.note).toBe("More information needed");
     expect(current("held")!.note).toBe("On hold");
-    expect(current("accepted")!.note).toBe("Not booked yet");
+    expect(current("accepted")!.note).toBe("Payment happens here · not booked yet");
+    const paid = planTimeline({ status: "accepted", needs_booking: true, paid: true });
+    expect(paid.kind === "steps" && paid.steps[paid.current]!.note).toBe("Payment received · not booked yet");
     expect(current("under_review")!.note).toBeNull();
   });
 
@@ -72,12 +81,12 @@ describe("timeline: every status the API has", () => {
     expect(nextStep({ status: "accepted", needs_booking: true }, viewer)).toMatch(/not booked yet/i);
   });
 
-  it("gives self-organised plans two steps, ending in self_serve", () => {
-    expect(labels("voting", false)).toEqual(["Voting", "Finalised, sorted by the group"]);
-    expect(current("voting", false)!.label).toBe("Voting");
-    expect(current("self_serve", false)!.label).toBe("Finalised, sorted by the group");
+  it("gives self-organised plans a short path without quote, payment or booking", () => {
+    expect(labels("voting", false)).toEqual(["Plan", "Review", "Confirmed", "Completed"]);
+    expect(current("voting", false)!.label).toBe("Review");
+    expect(current("self_serve", false)!.label).toBe("Confirmed");
     // self_serve is self-organised whatever the flag says.
-    expect(labels("self_serve", true)).toEqual(["Voting", "Finalised, sorted by the group"]);
+    expect(labels("self_serve", true)).toEqual(["Plan", "Review", "Confirmed", "Completed"]);
   });
 
   it("shows cancelled, expired and declined as one ended state with a reason", () => {
@@ -98,28 +107,28 @@ describe("timeline: every status the API has", () => {
   it("describes the current step for a screen reader", () => {
     const tl = planTimeline({ status: "under_review", needs_booking: true });
     if (tl.kind !== "steps") throw new Error("expected steps");
-    expect(tl.summary).toBe("Step 3 of 6, current: Being looked at");
-    expect(stepSentence(tl.steps, 0)).toBe("Step 1 of 6, done: Voting");
-    expect(stepSentence(tl.steps, 3)).toBe("Step 4 of 6, to come: Quoted");
+    expect(tl.summary).toBe("Step 2 of 7, current: Review");
+    expect(stepSentence(tl.steps, 0)).toBe("Step 1 of 7, done: Plan");
+    expect(stepSentence(tl.steps, 3)).toBe("Step 4 of 7, to come: Quote");
     const info = planTimeline({ status: "info_needed", needs_booking: true });
     if (info.kind !== "steps") throw new Error("expected steps");
-    expect(info.summary).toBe("Step 3 of 6, current: Being looked at, more information needed");
+    expect(info.summary).toBe("Step 2 of 7, current: Review, more information needed");
   });
 });
 
 describe("next-step sentence", () => {
   it("says who acts while voting", () => {
     const plan = { status: "voting", needs_booking: true } as const;
-    expect(nextStep(plan, { ...viewer, isOrganiser: true })).toMatch(/^Finalise once enough people/);
-    expect(nextStep(plan, viewer)).toMatch(/^Priya finalises/);
-    expect(nextStep(plan, { ...viewer, organiserName: null })).toMatch(/^The organiser finalises/);
-    expect(nextStep({ status: "draft", needs_booking: false }, viewer)).toMatch(/group then sorts out the rest/);
+    expect(nextStep(plan, { ...viewer, isOrganiser: true })).toMatch(/^Confirm the venue/);
+    expect(nextStep(plan, viewer)).toMatch(/^Priya confirms/);
+    expect(nextStep(plan, { ...viewer, organiserName: null })).toMatch(/^The organiser confirms/);
+    expect(nextStep({ status: "draft", needs_booking: false }, viewer)).toMatch(/reviews the plan/);
   });
 
-  it("tells the organiser or admin to accept a quote, and others who will", () => {
+  it("tells the organiser to decide on an approved quote, and others who will", () => {
     const plan = { status: "quoted", needs_booking: true } as const;
-    expect(nextStep(plan, { ...viewer, canAccept: true })).toMatch(/^A price is ready\. Accept it/);
-    expect(nextStep(plan, viewer)).toMatch(/Priya or a group admin accepts it/);
+    expect(nextStep(plan, { ...viewer, canAccept: true })).toMatch(/Your admin-approved quote is ready/);
+    expect(nextStep(plan, viewer)).toMatch(/Priya to accept or reject/);
     expect(nextStep(plan, viewer)).toMatch(/Nothing is booked yet/);
   });
 
@@ -137,24 +146,29 @@ describe("next-step sentence", () => {
 describe("action matrix", () => {
   const base = { isOrganiser: false, role: "member" as GroupRole | null, archived: false };
 
-  it("offers Finalise only to the organiser while the plan is draft or voting", () => {
+  it("offers confirmation to the organiser in Review, including old unconfirmed queued plans", () => {
     for (const status of ALL) {
       for (const isOrganiser of [true, false]) {
         for (const role of ROLES) {
           const a = planActions({ status, isOrganiser, role, archived: false });
-          const expected = isOrganiser && (status === "draft" || status === "voting");
+          const expected = isOrganiser && ["voting", "queued", "under_review", "info_needed", "held"].includes(status);
           expect(a.primary === "finalise", `${status} org=${isOrganiser} ${role}`).toBe(expected);
         }
       }
     }
   });
 
-  it("offers Accept quote to the organiser, owner or admin when quoted, and nobody else", () => {
+  it("enters Review from Plan and does not reconfirm locked details", () => {
+    expect(planActions({ ...base, status: "draft", isOrganiser: true }).primary).toBe("review");
+    expect(planActions({ ...base, status: "queued", isOrganiser: true, decided_at: "2026-12-01T00:00:00Z" }).primary).toBeNull();
+  });
+
+  it("offers Accept quote only to the organiser when quoted", () => {
     for (const status of ALL) {
       for (const isOrganiser of [true, false]) {
         for (const role of ROLES) {
           const a = planActions({ status, isOrganiser, role, archived: false });
-          const expected = status === "quoted" && (isOrganiser || role === "owner" || role === "admin");
+          const expected = status === "quoted" && isOrganiser;
           expect(a.primary === "accept_quote", `${status} org=${isOrganiser} ${role}`).toBe(expected);
         }
       }
@@ -203,7 +217,7 @@ describe("action matrix", () => {
     expect(planActions({ ...base, status: "voting", isOrganiser: true, role: "owner" }))
       .toEqual({ primary: "finalise", secondary: ["transfer_organiser", "cancel"] });
     expect(planActions({ ...base, status: "quoted", isOrganiser: false, role: "admin" }))
-      .toEqual({ primary: "accept_quote", secondary: ["cancel"] });
+      .toEqual({ primary: null, secondary: ["cancel"] });
   });
 
   it("shows no bar for a plain member or an ended plan", () => {
@@ -222,7 +236,7 @@ describe("action matrix", () => {
   });
 
   it("has a label for every action", () => {
-    expect(Object.keys(ACTION_LABELS).sort()).toEqual(["accept_quote", "cancel", "finalise", "transfer_organiser"]);
+    expect(Object.keys(ACTION_LABELS).sort()).toEqual(["accept_quote", "cancel", "finalise", "review", "transfer_organiser"]);
   });
 
   it("allows cancelling from exactly the statuses the database allows a member to cancel from", () => {
@@ -325,5 +339,39 @@ describe("revealing a plan's card from a link", () => {
 
   it("keeps waiting for a plan that was only just made", () => {
     expect(revealStep({ ...ready, planKnown: false, awaitingNewPlan: true })).toBe("wait");
+  });
+});
+
+describe("an accepted quote says where payment stands", () => {
+  const accepted = { status: "accepted" as const, needs_booking: true };
+  const now = Date.parse("2026-12-01T00:00:00Z");
+
+  it("unpaid: anyone in the group can pay, and WIBEZ confirms before booking", () => {
+    expect(nextStep({ ...accepted, paid: false, pay_by: "2026-12-02T00:00:00Z" }, viewer, now))
+      .toBe("Quote accepted. Anyone in the group can pay with PayNow below; WIBEZ confirms it before booking. Not booked yet.");
+  });
+
+  it("claimed: does not invite a second transfer while WIBEZ checks", () => {
+    const payment_summary = { due_cents: 8800, captured_cents: 0, claimed_cents: 8800 };
+    expect(nextStep({ ...accepted, paid: false, payment_summary, pay_by: "2026-11-30T00:00:00Z" }, viewer, now))
+      .toBe("A transfer is recorded as sent. WIBEZ checks the account before booking. Not booked yet.");
+  });
+
+  it("paid: WIBEZ books next, and it is still not booked", () => {
+    expect(nextStep({ ...accepted, paid: true, pay_by: "2026-11-30T00:00:00Z" }, viewer, now))
+      .toBe("Payment received. WIBEZ books next. Not booked yet.");
+  });
+
+  it("past the deadline: stops asking for money", () => {
+    const sentence = nextStep({ ...accepted, paid: false, pay_by: "2026-11-30T00:00:00Z" }, viewer, now);
+    expect(sentence).toBe("The payment deadline has passed, so don't send money for this quote. Not booked yet.");
+  });
+});
+
+describe("money agreed after the quote", () => {
+  const viewer = { isOrganiser: true, organiserName: null, canAccept: true };
+  it("says an extra cost is still to pay on a booked plan", () => {
+    const plan = { status: "booked" as const, needs_booking: true, paid: false, payment_summary: { due_cents: 9800, captured_cents: 8800, claimed_cents: 0 } };
+    expect(nextStep(plan, viewer)).toBe("WIBEZ has confirmed this booking. An extra cost you agreed to is still to be paid below.");
   });
 });

@@ -79,6 +79,18 @@ describe("the flow diagram: what stays, what's shared, what's saved", () => {
     expect(branch("stored").items.join(" ")).toMatch(/messages.*only through W Assistant/i);
   });
 
+  it("says where the note on a change request goes, and never lists it as staying on the phone", () => {
+    const cloud = branch("confirmed").items.join(" ");
+    expect(cloud).toMatch(/change request.*note.*venue's public pages/i);
+    expect(cloud).toMatch(/passes what it noticed to the admin/);
+    expect(PRIVACY_PHONE.items.join(" ")).not.toMatch(/change request/i);
+  });
+
+  it("says what happens to contact details given to a venue", () => {
+    expect(branch("stored").items.join(" ")).toMatch(/contact details for a venue.*only when you agree.*deleted after the event/i);
+    expect(branch("confirmed").items.join(" ")).not.toMatch(/contact details/i);
+  });
+
   it("names what is never sent, including the activity list itself", () => {
     expect(PRIVACY_NEVER.join(" ")).toMatch(/saved limits/i);
     expect(PRIVACY_NEVER.join(" ")).toMatch(/stays in this browser/);

@@ -1,7 +1,8 @@
 import { tavilyUsage } from "../services/tavily-usage";
 import { Hono } from "hono";
 import { z } from "zod";
-import { RequestStatusSchema, text } from "@wibez/core";
+import { chosenTime, withDefaultEnd, RequestStatusSchema, text } from "@wibez/core";
+import { quoteForApproval, quoteWorkflow } from "../services/quote-workflow";
 import { sql } from "../db";
 import { badRequest, conflict, notFound, ok } from "../http";
 import { requireAdmin, requireAuth } from "../middleware/auth";
@@ -9,6 +10,18 @@ import { legalTransitions, toQueueError, transitionRequest } from "../services/r
 import { priorityInputFor, recomputeOpenRequests, recomputePriority } from "../services/priority";
 import { recomputeWibez } from "../services/wibez";
 import { cronTick } from "../services/cron";
+import { planAdvice } from "../services/change-check";
+import { plansForViewer } from "../services/plan-privacy";
+import { paymentSummaries } from "../services/plan-payments";
+import { adminContact, linkContactToBooking, requestContact, useCompanyEmail } from "../services/booking-contacts";
+import { createProposal, planProposals, withdrawProposal } from "../services/change-proposals";
+import {
+  adminRefunds, bookedAttention, cancelBooking, cancelRefund, cancellationBreakdown, listRefunds, restoreRefund, sendRefund, settleDeposit,
+} from "../services/refunds";
+import {
+  approveSuggestion, closeConversation, openConversation, readConversation, refuseSuggestion,
+  sendAdminMessage, withdrawOpenSuggestions,
+} from "../services/plan-conversation";
 
 /**
  * The console — CLAUDE.md rule 9. `requireAdmin` runs on every route in this
@@ -61,7 +74,9 @@ adminRoutes.get("/queue", requireAuth, requireAdmin, async (c) => {
            EXISTS (SELECT 1 FROM venues v
                     WHERE v.activity_type = r.activity_type AND v.bookable) AS is_bookable,
            (extract(epoch FROM (now() - coalesce(r.queued_at, r.created_at)))/3600)
-             ::float8 AS hours_waiting
+             ::float8 AS hours_waiting,
+           (SELECT count(*)::int FROM plan_change_suggestions s
+             WHERE s.request_id = r.id AND s.status = 'awaiting_admin') AS open_suggestions
     FROM activity_requests r
     JOIN groups g ON g.id = r.group_id
     WHERE r.status::text = ANY(${statuses})
@@ -334,6 +349,7 @@ adminRoutes.get("/requests/:id", async (c) => {
       AND rep.status IN ('open', 'investigating')`;
 
   const priority = await priorityInputFor(id);
+  const talk = await readConversation(c.get("actor"), id);
 
   /**
    * The last quote for this activity, so the builder can prefill. Most bookings
@@ -367,10 +383,34 @@ adminRoutes.get("/requests/:id", async (c) => {
     SELECT id, name, address, neighbourhood, bookable FROM venues
     WHERE activity_type = ${req.activity_type} ORDER BY bookable DESC, name`;
 
+  const payments = await sql`
+    SELECT p.id, p.kind, p.rail, p.status, p.amount_cents, p.reference, p.collection_mode,
+           p.payer_note, p.created_at, p.captured_at, p.confirmed_at,
+           u.display_name AS payer_name, cu.display_name AS confirmed_by_name
+    FROM payments p JOIN users u ON u.id = p.user_id
+    LEFT JOIN users cu ON cu.id = p.confirmed_by
+    WHERE p.request_id = ${id}::uuid ORDER BY p.created_at`;
+
   return ok(c, {
     request: req,
+    payments,
+    ...(await paymentSummaries(sql, [id])).get(id),
+    refunds: await adminRefunds({ requestId: id }),
+    // This one plan's admin view only: never the queue or any list.
+    contact: await adminContact(id),
+    cancellation: await cancellationBreakdown(sql, id),
+    proposals: await planProposals(sql, id),
+    attendance: await sql`SELECT user_id, outcome FROM attendance WHERE request_id=${id}::uuid`,
+    deposit_settlement: (await sql`SELECT no_show_count, charged_cents, refund_cents, settled_at FROM deposit_settlements WHERE request_id=${id}::uuid`)[0] ?? null,
+    quote_workflow: await quoteWorkflow(c.get("actor"), id),
+    quote_draft: (await sql`SELECT * FROM quote_requests WHERE request_id=${id}::uuid ORDER BY revision_number DESC LIMIT 1`)[0] ?? null,
     members,
     quotes,
+    conversation: talk.conversation,
+    messages: talk.messages,
+    change_suggestions: talk.suggestions,
+    change_advice: await planAdvice(id),
+    requotes: talk.requotes,
     open_reports: openReports,
     venues,
     /** what the console may offer as actions from here */
@@ -388,14 +428,61 @@ adminRoutes.post("/requests/:id/transition", async (c) => {
     reason: z.string().max(2000).optional(),
   }).safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) throw badRequest("invalid_body", "to must be a request status");
+  if (["quoted", "accepted", "booked"].includes(parsed.data.to)) throw conflict("dedicated_action_required", "Use quote approval, organiser acceptance or booking after payment");
 
   const row = await transitionRequest(c.req.param("id"), parsed.data.to, {
     actorId: actor.id,
     reason: parsed.data.reason ?? null,
   });
+  // A plan the admin closed has no change left to decide.
+  if (["declined", "cancelled", "expired"].includes(parsed.data.to)) {
+    await sql.begin((tx) => withdrawOpenSuggestions(tx, row.id as string, "The plan was closed, so the open change request was withdrawn."));
+  }
   await recomputePriority(row.id as string);
   return ok(c, row);
 });
+
+/** The admin's side of the private conversation and change requests (docs/PLAN-LIFECYCLE.md). */
+const jsonBody = (c: { req: { json: () => Promise<unknown> } }) => c.req.json().catch(() => ({}));
+adminRoutes.post("/requests/:id/conversation/messages", requireAuth, requireAdmin, async (c) =>
+  ok(c, await sendAdminMessage(c.get("actor"), c.req.param("id"), await jsonBody(c)), 201));
+adminRoutes.post("/requests/:id/conversation/open", requireAuth, requireAdmin, async (c) =>
+  ok(c, await openConversation(c.get("actor"), c.req.param("id"))));
+adminRoutes.post("/requests/:id/conversation/close", requireAuth, requireAdmin, async (c) =>
+  ok(c, await closeConversation(c.get("actor"), c.req.param("id"))));
+adminRoutes.post("/change-suggestions/:id/approve", requireAuth, requireAdmin, async (c) => {
+  const actor = c.get("actor");
+  return ok(c, plansForViewer(await approveSuggestion(actor, c.req.param("id"), await jsonBody(c)), actor));
+});
+adminRoutes.post("/change-suggestions/:id/refuse", requireAuth, requireAdmin, async (c) =>
+  ok(c, await refuseSuggestion(c.get("actor"), c.req.param("id"), await jsonBody(c))));
+
+/**
+ * Money owed back, cancelling a booking, the deposit and proposed changes.
+ * Nothing here sends money. `requireAuth, requireAdmin` are named on each route
+ * as well as on the router (rule 9).
+ */
+/** Venue contact details: asked for per booking, answered by the organiser. */
+adminRoutes.post("/requests/:id/contact-request", requireAuth, requireAdmin, async (c) =>
+  ok(c, await requestContact(c.get("actor"), c.req.param("id"), await jsonBody(c)), 201));
+adminRoutes.post("/requests/:id/contact-request/company-email", requireAuth, requireAdmin, async (c) =>
+  ok(c, await useCompanyEmail(c.req.param("id"))));
+adminRoutes.get("/refunds", requireAuth, requireAdmin, async (c) => ok(c, await listRefunds(c.req.query("status") ?? "pending")));
+adminRoutes.get("/booked-attention", requireAuth, requireAdmin, async (c) => ok(c, await bookedAttention()));
+adminRoutes.post("/refunds/:id/send", requireAuth, requireAdmin, async (c) =>
+  ok(c, await sendRefund(c.get("actor"), c.req.param("id"), await jsonBody(c))));
+adminRoutes.post("/refunds/:id/cancel", requireAuth, requireAdmin, async (c) =>
+  ok(c, await cancelRefund(c.get("actor"), c.req.param("id"), await jsonBody(c))));
+adminRoutes.post("/refunds/:id/restore", requireAuth, requireAdmin, async (c) =>
+  ok(c, await restoreRefund(c.req.param("id")), 201));
+adminRoutes.post("/requests/:id/cancel-booking", requireAuth, requireAdmin, async (c) =>
+  ok(c, plansForViewer(await cancelBooking(c.get("actor"), c.req.param("id"), await jsonBody(c)), c.get("actor"))));
+adminRoutes.post("/requests/:id/deposit/settle", requireAuth, requireAdmin, async (c) =>
+  ok(c, await settleDeposit(c.get("actor"), c.req.param("id"))));
+adminRoutes.post("/requests/:id/proposals", requireAuth, requireAdmin, async (c) =>
+  ok(c, await createProposal(c.get("actor"), c.req.param("id"), await jsonBody(c)), 201));
+adminRoutes.post("/requests/:id/proposals/:proposalId/withdraw", requireAuth, requireAdmin, async (c) =>
+  ok(c, await withdrawProposal(c.get("actor"), c.req.param("id"), c.req.param("proposalId"))));
 
 const LineItem = z.object({
   label: text(120),
@@ -415,12 +502,15 @@ adminRoutes.post("/requests/:id/quote", async (c) => {
   const actor = c.get("actor");
   const id = c.req.param("id");
   const parsed = z.object({
+    quote_request_id: z.string().uuid(),
     line_items: z.array(LineItem).min(1),
     chosen_window: z.object({
       start: z.string().datetime({ offset: true }),
       end: z.string().datetime({ offset: true }),
     }),
     headcount: z.number().int().positive().optional(),
+    /** Refundable no-show deposit per person, integer cents. Part of the amount paid. */
+    deposit_per_head_cents: z.number().int().nonnegative().max(2_147_483_647).default(0),
     ttl_hours: z.number().int().min(1).max(336).optional(),
   }).safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) {
@@ -430,31 +520,6 @@ adminRoutes.post("/requests/:id/quote", async (c) => {
 
   const [req] = await sql`SELECT * FROM activity_requests WHERE id = ${id}::uuid`;
   if (!req) throw notFound("request_not_found", "No such request");
-
-  const headcount = b.headcount ?? req.headcount_confirmed ?? req.headcount_requested;
-  if (headcount < 1) throw badRequest("no_headcount", "Nobody has confirmed yet");
-
-  // A window that ends before it starts would go onto a receipt and into a
-  // vendor call. Cheaper to catch here than to explain to a group on the day.
-  if (Date.parse(b.chosen_window.end) <= Date.parse(b.chosen_window.start)) {
-    throw badRequest("window_backwards", "The window has to end after it starts");
-  }
-
-  const venueTotal = b.line_items.reduce((sum, li) => sum + li.qty * li.unit_cents, 0);
-  const platformFee = PLATFORM_FEE_PER_HEAD_CENTS * headcount;
-  const total = venueTotal + platformFee;
-
-  // Money is integer cents in an int4 column. A fat-fingered line item used to
-  // reach the insert and come back as a 500; the real answer is that the number
-  // is wrong, and this is a quote for a badminton court.
-  const MAX_CENTS = 2_147_483_647;
-  if (!Number.isSafeInteger(total) || total > MAX_CENTS || total < 0) {
-    throw badRequest("total_out_of_range", "That total is not a plausible amount");
-  }
-  // Rounded up so the group never collects less than the bill.
-  const perHead = Math.ceil(total / headcount);
-
-  const expires = new Date(Date.now() + (b.ttl_hours ?? 48) * 3_600_000);
 
   /**
    * One transaction: the quote row and the status move stand or fall together.
@@ -466,26 +531,69 @@ adminRoutes.post("/requests/:id/quote", async (c) => {
    * off the back of the older one while a live price was on the table.
    */
   const quote = await sql.begin(async (tx) => {
-    const [locked] = await tx`SELECT status FROM activity_requests WHERE id = ${id}::uuid FOR UPDATE`;
+    const [locked] = await tx`SELECT * FROM activity_requests WHERE id = ${id}::uuid FOR UPDATE`;
     if (!["queued", "under_review", "info_needed", "quoted", "held"].includes(locked?.status as string)) {
       throw conflict("request_not_quotable", "This request can no longer receive a quote");
     }
+    const draft = await quoteForApproval(tx, locked!, b.quote_request_id);
+    if (draft.quote_id && draft.status === "approved") {
+      const [existing] = await tx`SELECT * FROM quotes WHERE id=${draft.quote_id}::uuid`;
+      return existing!;
+    }
+    if (locked!.decided_at) {
+      const selected = chosenTime({ status: locked!.status, decided_at: locked!.decided_at,
+        preferred_windows: locked!.preferred_windows, selected_window_index: locked!.selected_window_index });
+      if (!selected) throw conflict("confirmed_time_missing", "The confirmed time is missing. Ask the organiser to review it.");
+      const time = withDefaultEnd(selected);
+      if (Date.parse(b.chosen_window.start) !== time.start || Date.parse(b.chosen_window.end) !== time.end)
+        throw conflict("quote_time_mismatch", "Quote the time confirmed by the organiser");
+      if (b.headcount !== undefined && b.headcount !== locked!.headcount_requested)
+        throw conflict("quote_headcount_mismatch", "Quote the number confirmed by the organiser");
+    }
+
+    const headcount = locked!.headcount_requested;
+    if (headcount < 1) throw badRequest("no_headcount", "Nobody has confirmed yet");
+
+    // A window that ends before it starts would go onto a receipt and into a
+    // vendor call. Cheaper to catch here than to explain to a group on the day.
+    if (Date.parse(b.chosen_window.end) <= Date.parse(b.chosen_window.start)) {
+      throw badRequest("window_backwards", "The window has to end after it starts");
+    }
+
+    const venueTotal = b.line_items.reduce((sum, li) => sum + li.qty * li.unit_cents, 0);
+    const platformFee = PLATFORM_FEE_PER_HEAD_CENTS * headcount;
+    const deposit = b.deposit_per_head_cents * headcount;
+    const total = venueTotal + platformFee + deposit;
+
+    // Money is integer cents in an int4 column. A fat-fingered line item used to
+    // reach the insert and come back as a 500; the real answer is that the number
+    // is wrong, and this is a quote for a badminton court.
+    const MAX_CENTS = 2_147_483_647;
+    if (!Number.isSafeInteger(total) || total > MAX_CENTS || total < 0) {
+      throw badRequest("total_out_of_range", "That total is not a plausible amount");
+    }
+    // Rounded up so the group never collects less than the bill.
+    const perHead = Math.ceil(total / headcount);
+
+    const expires = new Date(Date.now() + (b.ttl_hours ?? 48) * 3_600_000);
+
     await tx`
       UPDATE quotes SET status = 'superseded'
       WHERE request_id = ${id}::uuid AND status = 'sent'`;
 
     const [row] = await tx`
-      INSERT INTO quotes (request_id, admin_id, line_items, venue_total_cents,
+      INSERT INTO quotes (request_id, admin_id, quote_request_id, line_items, venue_total_cents,
                           platform_fee_cents, total_cents, per_head_cents,
-                          chosen_window, expires_at)
-      VALUES (${id}::uuid, ${actor.id}, ${JSON.stringify(b.line_items)}, ${venueTotal},
+                          chosen_window, expires_at, deposit_per_head_cents, deposit_cents)
+      VALUES (${id}::uuid, ${actor.id}, ${b.quote_request_id}::uuid, ${JSON.stringify(b.line_items)}, ${venueTotal},
               ${platformFee}, ${total}, ${perHead},
-              ${JSON.stringify(b.chosen_window)}, ${expires.toISOString()})
+              ${JSON.stringify(b.chosen_window)}, ${expires.toISOString()}, ${b.deposit_per_head_cents}, ${deposit})
       RETURNING *`;
+    await tx`UPDATE quote_requests SET status='approved',quote_id=${row!.id}::uuid,updated_at=now() WHERE id=${b.quote_request_id}::uuid`;
 
     // A quote only means anything once the request says so.
     if (locked!.status !== "quoted") {
-      if (locked!.status === "queued") {
+      if (["queued", "info_needed"].includes(locked!.status as string)) {
         await tx`SELECT transition_request(${id}::uuid, 'under_review'::request_status,
                  ${actor.id}::uuid, NULL)`;
       }
@@ -532,6 +640,14 @@ adminRoutes.post("/requests/:id/book", async (c) => {
   }
 
   const result = await sql.begin(async (tx) => {
+    const [plan] = await tx`SELECT * FROM activity_requests WHERE id=${id}::uuid FOR UPDATE`;
+    if (plan?.status !== "accepted") throw conflict("request_not_bookable", "Accept the quote before booking");
+    const [accepted] = await tx`SELECT 1 FROM quotes WHERE id=${quote.id}::uuid AND status='accepted'`;
+    // The same sums as guard P0042: the quote and any accepted extra costs, against money held.
+    const [money] = await tx`SELECT plan_amount_due(${id}::uuid) AS due, plan_settled_cents(${id}::uuid) AS settled`;
+    if (!accepted || Number(money!.settled) < Number(money!.due)) throw conflict("payment_required", "Confirm full payment before booking");
+    const [waiting] = await tx`SELECT 1 FROM plan_change_proposals WHERE request_id=${id}::uuid AND status='open'`;
+    if (waiting) throw conflict("proposal_in_progress", "Wait for the organiser to answer your proposal, or withdraw it");
     const [booking] = await tx`
       INSERT INTO bookings (request_id, quote_id, venue_id, vendor, external_ref,
                             confirmation_url, booked_by, booked_at, status)
@@ -539,6 +655,8 @@ adminRoutes.post("/requests/:id/book", async (c) => {
               ${b.external_ref ?? null}, ${b.confirmation_url ?? null},
               ${actor.id}, NOW(), 'confirmed')
       RETURNING *`;
+
+    await linkContactToBooking(tx, id, booking!.id as string);
 
     // Inside the transaction, so booking twice cannot leave a duplicate row in
     // the ledger behind a failed transition.

@@ -2,7 +2,7 @@ import { beforeAll, afterAll, describe, it, expect, vi } from "vitest";
 import { sql } from "../db";
 import { expireStaleQuotes } from "../services/expiry";
 import { toExpenseError } from "../services/expenses";
-import { cleanupUsers, daysFromNow, get, makeUser, post, put } from "./helpers";
+import { cleanupUsers, daysFromNow, get, makeUser, post, put, quotePlan } from "./helpers";
 let owner: string, member: string, outsider: string, admin: string, group: string;
 const users: string[] = [];
 beforeAll(async () => {
@@ -15,12 +15,12 @@ afterAll(async()=>{ await sql`DELETE FROM posts WHERE author_id = ANY(${users}::
 const bill=()=>({description:"Court",total_cents:1000,split:{mode:"equal",participants:[owner,member]}});
 const settle=async()=> (await post(member,`/groups/${group}/settlements`,{to_user_id:owner,amount_cents:500})).body.data;
 async function quoted() {
-  const r=await post(owner,`/groups/${group}/requests`,{activity_type:"badminton",title:"Court",preferred_windows:[{start:daysFromNow(7),end:daysFromNow(7.1),preference:0}],headcount_requested:2});
+  const r=await post(owner,`/groups/${group}/requests`,{activity_type:"badminton",title:"Court",preferred_windows:[{start:daysFromNow(7),end:daysFromNow(7.1),preference:0}],headcount_requested:2,venue_preference:"Integrity Court"});
   const id=r.body.data.id;
   await put(owner,`/requests/${id}/vote`,{vote:"in"}); await put(member,`/requests/${id}/vote`,{vote:"in"});
-  await post(owner,`/requests/${id}/submit`);
-  const body={line_items:[{label:"Court",qty:1,unit_cents:1000}],chosen_window:{start:daysFromNow(7),end:daysFromNow(7.1)}};
-  const q=await post(admin,`/admin/requests/${id}/quote`,body); expect(q.status).toBe(201);
+  expect((await post(owner,`/requests/${id}/decide`,{window_index:0,headcount:2})).status).toBe(200);
+  const body={line_items:[{label:"Court",qty:1,unit_cents:1000}]};
+  const q=await quotePlan(owner,admin,id,body); expect(q.status).toBe(201);
   return {id,body};
 }
 describe("critical integrity regressions",()=>{
@@ -70,7 +70,7 @@ describe("critical integrity regressions",()=>{
   const result=await post(owner,`/requests/${id}/accept-quote`); expect(result.status).toBe(409); expect(result.body.error.code).toBe("quote_expired");
  });
  it("acceptance and requote serialize without splitting request/quote state",async()=>{
-  const {id,body}=await quoted(); const result=await Promise.all([post(owner,`/requests/${id}/accept-quote`),post(admin,`/admin/requests/${id}/quote`,body)]);
+  const {id,body}=await quoted(); const result=await Promise.all([post(owner,`/requests/${id}/accept-quote`),quotePlan(owner,admin,id,body)]);
   expect(result[0]!.status).toBe(200); expect([201,409]).toContain(result[1]!.status);
   const qs=await sql`SELECT status FROM quotes WHERE request_id=${id}`;
   expect(qs.filter(q=>q.status==="accepted")).toHaveLength(1); expect(qs.filter(q=>q.status==="sent")).toHaveLength(0);

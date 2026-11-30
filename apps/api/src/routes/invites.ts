@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { sql } from "../db";
 import { conflict, forbidden, notFound, ok } from "../http";
 import { requireAuth } from "../middleware/auth";
+import { lockPlansForRecount, recountPlans, rescorePlans } from "../services/plan-headcount";
 
 export const inviteRoutes = new Hono();
 
@@ -69,7 +70,10 @@ inviteRoutes.post("/:token/accept", requireAuth, async (c) => {
 
   // Lock the group before the invite, matching ownership/removal operations.
   // Membership is checked under the same lock; repeated accepts are idempotent.
+  let recounted: string[] = [];
   const role = await sql.begin(async (tx) => {
+    // Someone rejoining brings their kept answers back into the headcount.
+    const plans = await lockPlansForRecount(tx, actor.id, invite.group_id);
     const [group] = await tx`SELECT archived_at FROM groups WHERE id = ${invite.group_id} FOR UPDATE`;
     const [locked] = await tx`SELECT * FROM group_invites WHERE id = ${invite.id} FOR UPDATE`;
     // A removed member needs to be asked back: only an invite made after the
@@ -94,8 +98,11 @@ inviteRoutes.post("/:token/accept", requireAuth, async (c) => {
       ON CONFLICT (group_id, user_id) DO UPDATE SET left_at = NULL, joined_at = NOW(), role = 'member',
         removed_at = NULL, removed_by = NULL`;
     await tx`UPDATE group_invites SET use_count = use_count + 1 WHERE id = ${invite.id}`;
+    await recountPlans(tx, plans);
+    recounted = plans;
     return "member";
   });
+  await rescorePlans(recounted);
 
   const [group] = await sql`SELECT * FROM groups WHERE id = ${invite.group_id}`;
   return ok(c, { group, my_role: role }, 201);

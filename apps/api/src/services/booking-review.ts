@@ -32,11 +32,9 @@ import {
   tavilyExtractProvider, tavilyProvider, SEARCH_TIMEOUT_MS, type PageExtractProvider, type SearchProvider,
 } from "./web-search";
 
+import { BOOKING_REVIEW_DAILY_CAP, BOOKING_REVIEW_FRESH_HOURS, todayStartSingapore } from "./usage-limits";
+
 export const BOOKING_REVIEW_TOOL = "booking_review";
-/** Per group per Singapore day: the 50% budget rule keeps most credit for judges. */
-export const BOOKING_REVIEW_DAILY_CAP = 20;
-/** A card older than this must be checked again before the host can confirm. */
-export const BOOKING_REVIEW_FRESH_HOURS = 24;
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 const NOT_FOUND = () => notFound("booking_review_not_found", "No such booking check.");
@@ -105,7 +103,7 @@ export async function startBookingReview(actor: Actor, setId: string, body: unkn
     AND version = ${set.current_version} AND removed_at IS NULL`;
   if (!s) throw notFound("suggestion_not_found", "No such option.");
   const [cap] = await sql`SELECT count(*)::int AS n FROM host_actions WHERE group_id = ${set.group_id} AND tool = ${BOOKING_REVIEW_TOOL}
-    AND created_at >= (date_trunc('day', now() AT TIME ZONE 'Asia/Singapore') AT TIME ZONE 'Asia/Singapore')`;
+    AND created_at >= ${todayStartSingapore().toISOString()}::timestamptz`;
   if (Number(cap?.n) >= BOOKING_REVIEW_DAILY_CAP) throw new HttpError(429, "booking_review_daily_cap", "This group has checked as many venues as it can today. Try again tomorrow.");
 
   const windows = (set.windows as { start: string }[] | null) ?? [];

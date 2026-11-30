@@ -26,6 +26,9 @@ export async function expireStaleQuotes(now = new Date()) {
       const [quote] = await tx`SELECT * FROM quotes WHERE request_id = ${row.id}
         ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE`;
       if (!quote || quote.status !== "sent" || new Date(quote.expires_at as string).getTime() > now.getTime()) return false;
+      // A change request waiting on the admin must not let the quote lapse under the organiser.
+      const [open] = await tx`SELECT 1 FROM plan_change_suggestions WHERE request_id = ${row.id} AND status = 'awaiting_admin'`;
+      if (open) return false;
       await tx`SELECT transition_request(${row.id}::uuid, 'expired'::request_status, NULL, NULL)`;
       await tx`UPDATE quotes SET status = 'expired' WHERE id = ${quote.id}`;
       return true;
@@ -44,6 +47,8 @@ export async function expirePastWindows(now = new Date()) {
     SELECT id FROM activity_requests
     WHERE status IN ('queued', 'voting', 'info_needed')
       AND jsonb_array_length(preferred_windows) > 0
+      AND NOT EXISTS (SELECT 1 FROM plan_change_suggestions s
+                      WHERE s.request_id = activity_requests.id AND s.status = 'awaiting_admin')
       AND (
         SELECT max((w->>'start')::timestamptz)
         FROM jsonb_array_elements(preferred_windows) w

@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
 import { sql } from "../db";
 import { HttpError } from "../http";
+import { tavilyMonthlyCreditLimit } from "./usage-limits";
 
 function monthlyLimit() {
-  const raw = process.env.TAVILY_MONTHLY_CREDIT_LIMIT ?? "100";
-  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw)) || Number(raw) > 1_000_000_000) {
+  const limit = tavilyMonthlyCreditLimit();
+  if (!Number.isSafeInteger(limit) || limit < 0 || limit > 1_000_000_000) {
     throw new HttpError(503, "tavily_budget_invalid", "Tavily monthly credit limit must be a non-negative integer.");
   }
-  return Number(raw);
+  return limit;
 }
 const fingerprint = (key: string) => createHash("sha256").update(key.trim()).digest("hex");
 

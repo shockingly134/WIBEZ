@@ -2,7 +2,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { sql } from "../db";
 import { verifyStripeEvent } from "../services/stripe-payments";
-import { app, cleanupUsers, daysFromNow, del, get, makeUser, post, put } from "./helpers";
+import { app, cleanupUsers, daysFromNow, del, get, makeUser, post, put, quotePlan } from "./helpers";
 
 let owner: string, friend: string, outsider: string, admin: string, group: string;
 const users: string[] = [];
@@ -45,10 +45,10 @@ afterAll(async()=>{
 });
 async function accepted(){
   const window={start:daysFromNow(7),end:daysFromNow(7.1)};
-  const created=await post(owner,`/groups/${group}/requests`,{activity_type:"foundation-test",title:"Payment test",preferred_windows:[{...window,preference:0}],headcount_requested:2,budget_per_head_cents:5000});
+  const created=await post(owner,`/groups/${group}/requests`,{activity_type:"foundation-test",title:"Payment test",preferred_windows:[{...window,preference:0}],headcount_requested:2,budget_per_head_cents:5000,venue_preference:"Payment foundation hall"});
   const id=created.body.data.id as string;
-  await put(owner,`/requests/${id}/vote`,{vote:"in"});await put(friend,`/requests/${id}/vote`,{vote:"in"});await post(owner,`/requests/${id}/submit`);
-  await post(admin,`/admin/requests/${id}/transition`,{to:"under_review"});await post(admin,`/admin/requests/${id}/quote`,{line_items:[{label:"Activity",qty:1,unit_cents:2000}],chosen_window:window});await post(owner,`/requests/${id}/accept-quote`);return id;
+  await put(owner,`/requests/${id}/vote`,{vote:"in"});await put(friend,`/requests/${id}/vote`,{vote:"in"});await post(owner,`/requests/${id}/decide`,{window_index:0,headcount:2});
+  await post(admin,`/admin/requests/${id}/transition`,{to:"under_review"});await quotePlan(owner,admin,id,{line_items:[{label:"Activity",qty:1,unit_cents:2000}]});await post(owner,`/requests/${id}/accept-quote`);return id;
 }
 async function webhook(checkoutId:string,type="checkout.session.completed",overrides:Record<string,unknown>={}){
   const [checkout]=await sql`SELECT * FROM merchant_checkouts WHERE id=${checkoutId}`;providerAmount=checkout.amount_cents;

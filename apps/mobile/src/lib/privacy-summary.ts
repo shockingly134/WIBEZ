@@ -39,6 +39,7 @@ export const PRIVACY_BRANCHES: readonly PrivacyBranch[] = [
       "Plan options: the activity, dates, headcount and group budget cap the organiser confirmed, plus public web search results",
       "Before we book: the venue's public pages, the date and the headcount",
       "A share note: the option titles, only when this device can't write it",
+      "A change request: the time and number you ask for and your note (whatever you write in it), with the plan's venue, activity, time and number and the venue's public pages. W only advises the admin. Where Chrome supports it, W reads it on your device first and passes what it noticed to the admin.",
     ],
   },
   {
@@ -60,6 +61,7 @@ export const PRIVACY_BRANCHES: readonly PrivacyBranch[] = [
       "Your messages, so your group can read them. Cloud AI sees them only through W Assistant, when you pick that chat.",
       "Your saved limits: budget, halal and travel time. Other members never see them; the ranking engine uses them only to order options.",
       "Your calendar's busy times, if you connect it. Never event titles.",
+      "Your contact details for a venue, only when you agree for one booking. You and the WIBEZ admin can see them, WIBEZ may give them to that venue, and they are deleted after the event.",
     ],
   },
 ];
@@ -68,6 +70,7 @@ export const PRIVACY_BRANCHES: readonly PrivacyBranch[] = [
 export const PRIVACY_NEVER: readonly string[] = [
   "Your saved limits, to any cloud AI",
   "Who asked, who voted, or who can't afford what, to any cloud AI",
+  "Contact details you give for a venue, to any AI",
   "What you type into Fill limits from my words, anywhere",
   "This activity list: it stays in this browser",
 ];

@@ -120,7 +120,7 @@ export const SUGGESTION_COPY = {
   chooseAsked: "You asked W about:",
   chooseBookingLabel: "Do you need help with booking?",
   chooseBookingYes: "We need help with booking",
-  chooseBookingYesLine: "WIBEZ looks into it and sends a quote.",
+  chooseBookingYesLine: "Confirm the details, request a cloud AI draft, then an admin checks the quote.",
   chooseBookingNo: "We will sort it ourselves",
   chooseBookingNoLine: "A free plan. We stay out of the way.",
   chooseCreate: "Create plan",

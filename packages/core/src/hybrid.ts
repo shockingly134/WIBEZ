@@ -30,7 +30,10 @@ export const HybridTaskSchema = z.enum([
   "compose_options",
   "refine_options",
   "booking_review",
+  "quote_draft",
   "limits_from_note",
+  "change_precheck",
+  "change_check",
 ]);
 export type HybridTask = z.infer<typeof HybridTaskSchema>;
 
@@ -42,7 +45,11 @@ export const TASK_DATA_CLASS: Record<HybridTask, DataClass> = {
   compose_options: "public",
   refine_options: "public",
   booking_review: "public",
+  quote_draft: "public",
   limits_from_note: "private",
+  change_precheck: "private",
+  // The organiser is told on the note box that it goes to cloud AI.
+  change_check: "public",
 };
 
 /** Classes whose data may never be sent to a cloud model. */
@@ -64,6 +71,9 @@ export const TASK_CLOUD_FIELDS: Record<HybridTask, readonly string[]> = {
   compose_options: ["plan fields", "search results"],
   refine_options: ["plan fields", "search results"],
   booking_review: ["venue pages", "date", "headcount"],
+  quote_draft: ["venue pages", "venue", "activity", "time", "headcount"],
+  change_precheck: [],
+  change_check: ["venue pages", "venue", "activity", "time", "headcount", "proposed change", "change request note"],
 };
 
 /** Declared fields that are not allowed to reach the cloud for this task. Empty means the call may go. */
@@ -304,3 +314,69 @@ export const BookingModelInputSchema = z.object({
   schema: z.record(z.unknown()),
 });
 export type BookingModelInput = z.infer<typeof BookingModelInputSchema>;
+
+// ── Advice on a change request ───────────────────────────────────────────────
+
+/**
+ * Neither model may reject: the verdict only advises the admin, and "concern"
+ * is the strongest thing it can say.
+ */
+export const ChangeAdviceVerdictSchema = z.enum(["looks_possible", "concern"]);
+export type ChangeAdviceVerdict = z.infer<typeof ChangeAdviceVerdictSchema>;
+
+export const CHANGE_DEVICE_REASON_MAX = 140;
+export const CHANGE_REASON_MAX = 300;
+export const CHANGE_QUOTE_MAX = 300;
+export const CHANGE_CITATIONS_MAX = 3;
+
+/** The on-device first read of the organiser's change. */
+export const ChangePrecheckModelOutputSchema = z.object({
+  verdict: ChangeAdviceVerdictSchema,
+  reason: z.string().max(CHANGE_DEVICE_REASON_MAX),
+}).strict();
+export type ChangePrecheckModelOutput = z.infer<typeof ChangePrecheckModelOutputSchema>;
+
+export const CHANGE_PRECHECK_RESPONSE_SCHEMA = {
+  type: "object",
+  properties: {
+    verdict: { type: "string", enum: [...ChangeAdviceVerdictSchema.options] },
+    reason: { type: "string" },
+  },
+  required: ["verdict", "reason"],
+} as const;
+
+/** The cloud step. A citation is a page quote (source_id) or a plan fact (plan_field); unused strings are "". */
+export const ChangeCheckModelOutputSchema = z.object({
+  verdict: ChangeAdviceVerdictSchema,
+  reason: z.string().max(CHANGE_REASON_MAX),
+  citations: z.array(z.object({
+    kind: z.enum(["source", "plan"]),
+    source_id: z.string().max(40),
+    quote: z.string().max(CHANGE_QUOTE_MAX),
+    plan_field: z.string().max(40),
+  }).strict()).max(CHANGE_CITATIONS_MAX),
+}).strict();
+export type ChangeCheckModelOutput = z.infer<typeof ChangeCheckModelOutputSchema>;
+
+export const CHANGE_CHECK_RESPONSE_SCHEMA = {
+  type: "object",
+  properties: {
+    verdict: { type: "string", enum: [...ChangeAdviceVerdictSchema.options] },
+    reason: { type: "string" },
+    citations: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          kind: { type: "string", enum: ["source", "plan"] },
+          source_id: { type: "string" },
+          quote: { type: "string" },
+          // No enum: Gemini refuses "" as an enum value, and the gate checks the name.
+          plan_field: { type: "string" },
+        },
+        required: ["kind", "source_id", "quote", "plan_field"],
+      },
+    },
+  },
+  required: ["verdict", "reason", "citations"],
+} as const;

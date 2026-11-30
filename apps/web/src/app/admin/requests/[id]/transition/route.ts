@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { adminApi } from "@/lib/api";
+import { requireAdminViewer } from "@/lib/session";
 import type { ActivityRequest } from "@wibez/core";
 
 /**
@@ -10,6 +11,7 @@ export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  if (!(await requireAdminViewer())) return new NextResponse("Admins only", { status: 403 });
   const { id } = await params;
   const form = await req.formData();
   const to = String(form.get("to") ?? "") as ActivityRequest["status"];

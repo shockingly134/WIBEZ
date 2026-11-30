@@ -46,7 +46,7 @@ export function PlanActionBar({ actions, busy, error, transfer, onAction }: {
      <View style={s.inner}>
       {busy && (
         <Text accessibilityLiveRegion="polite" style={s.status}>
-          {busy === "cancel" ? "Cancelling…" : busy === "finalise" ? "Finalising…" : busy === "accept_quote" ? "Accepting…" : "Working…"}
+          {busy === "cancel" ? "Cancelling…" : busy === "finalise" ? "Confirming details…" : busy === "accept_quote" ? "Accepting…" : "Working…"}
         </Text>
       )}
       {error && !busy && <Text accessibilityRole="alert" accessibilityLiveRegion="assertive" style={s.error}>{error}</Text>}

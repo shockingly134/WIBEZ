@@ -4,14 +4,6 @@ export const dynamic = "force-dynamic";
 
 const PLATFORM_FEE_PER_HEAD_CENTS = 200;
 
-/** `datetime-local` wants a naive Singapore-time string. */
-function sgLocalInput(iso: string): string {
-  const d = new Date(iso);
-  const sg = new Date(d.toLocaleString("en-US", { timeZone: "Asia/Singapore" }));
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${sg.getFullYear()}-${pad(sg.getMonth() + 1)}-${pad(sg.getDate())}T${pad(sg.getHours())}:${pad(sg.getMinutes())}`;
-}
-
 export default async function QuoteBuilderPage({
   params, searchParams,
 }: {
@@ -34,23 +26,27 @@ export default async function QuoteBuilderPage({
   }
 
   const r = detail.request;
-  const windows = (r.preferred_windows ?? []) as { start: string; end: string }[];
-  const headcount = r.headcount_confirmed || r.headcount_requested;
-  const first = windows[0];
+  const draft = detail.quote_draft;
+  // AI is a helper, never a gate: an open request with no draft (AI off, unavailable or failed) is priced by hand.
+  const open = ["preparing", "awaiting_model", "awaiting_admin", "failed"].includes(draft?.status);
+  const ready = !!r.decided_at && open;
+  const aiDraft = ready && draft.status === "awaiting_admin" ? draft.model_output : null;
+  const snapshot = draft?.snapshot;
+  const headcount = snapshot?.headcount ?? r.headcount_requested;
+  const prior = (aiDraft?.line_items ?? []) as { label: string; qty: number; unit_cents: number; source_url: string; price_quote: string; basis: string }[];
 
-  /**
-   * Most bookings are the same court at the same price as last month, so the
-   * lines start filled in from the last quote for this activity. Retyping them
-   * is pure friction on the one screen where throughput is the point.
-   */
-  const prior = (detail.last_quote?.line_items ?? []) as
-    { label: string; qty: number; unit_cents: number }[];
+  if (!ready) return <div className="p-8 max-w-2xl">
+    <a href={`/admin/requests/${id}`} className="text-neutral-400 text-sm">← Request</a>
+    <h1 className="text-2xl font-bold mt-6">Quote not ready for approval</h1>
+    <p className="text-neutral-300 mt-3">{!r.decided_at ? "The organiser must confirm every booking detail before requesting a quote. This applies to older plans too." : draft?.status === "approved" ? "This request already has a quote. The organiser can ask for a change." : "The organiser must request a quote first."}</p>
+    <p className="text-neutral-400 mt-3">Current draft: {draft?.status ?? "not requested"}. No quote has been sent from this screen.</p>
+  </div>;
 
   return (
     <div className="p-8 max-w-2xl">
       <a href={`/admin/requests/${id}`}
          className="text-neutral-400 text-sm mb-5 block hover:text-neutral-200">← Request</a>
-      <h1 className="text-2xl font-bold">Quote</h1>
+      <h1 className="text-2xl font-bold">Review and approve quote</h1>
       <p className="text-neutral-400 text-sm mt-1 mb-6">
         {r.group_name} · {r.title} · {headcount} people
       </p>
@@ -61,26 +57,32 @@ export default async function QuoteBuilderPage({
         </div>
       )}
 
+      <section className="mb-6 rounded-lg border border-neutral-800 p-4 space-y-3">
+        <h2 className="font-semibold">{aiDraft ? "Cloud AI draft · not yet sent" : "No AI draft · price this by hand"}</h2>
+        <p className="text-sm text-neutral-300">{snapshot.venue_name} · {snapshot.activity_type} · {headcount} people</p>
+        <p className="text-sm text-neutral-400">{sgTime(snapshot.chosen_window.start)} – {sgTime(snapshot.chosen_window.end)}</p>
+        <p className="text-sm text-neutral-400">Check the source, current price, availability and terms. Code calculates money; AI does not confirm availability.</p>
+        {!aiDraft && <p className="text-sm text-neutral-300">{draft.status === "failed" ? "AI drafting failed" : draft.status === "awaiting_admin" ? "AI is off for this group or service" : "AI is still drafting; you can price it now"}. Check the venue yourself.</p>}
+        {(aiDraft?.warnings ?? []).map((warning: string, i: number) => <p key={i} className="text-sm text-amber-200">{warning}</p>)}
+        {prior.map((line, i) => <div key={i} className="text-sm border-t border-neutral-800 pt-3"><p>{line.price_quote}</p><a href={line.source_url} target="_blank" rel="noreferrer" className="text-blue-300 underline">Source · {line.basis.replace(/_/g, " ")}</a></div>)}
+        {(aiDraft?.terms ?? []).map((term: { kind: string; quote: string; source_url: string }, i: number) => <div key={i} className="text-sm"><strong>{term.kind.replace(/_/g, " ")}</strong><p>{term.quote}</p><a href={term.source_url} target="_blank" rel="noreferrer" className="text-blue-300 underline">Check term source</a></div>)}
+        {draft.admin_note && <p className="text-sm text-neutral-300">Private booking requirements: {draft.admin_note}</p>}
+      </section>
+
       <form action={`/admin/requests/${id}/quote/submit`} method="post" className="space-y-6">
+        <input type="hidden" name="quote_request_id" value={draft.id} />
+        <input type="hidden" name="headcount" value={headcount} />
         <section>
           <h2 className="text-sm font-semibold text-neutral-400 uppercase tracking-wide mb-2">
             Line items
           </h2>
-          {prior.length > 0 && (
-            <p className="text-xs text-neutral-400 mb-3">
-              Prefilled from the last {r.activity_type} quote
-              {detail.last_quote?.vendor ? ` (${detail.last_quote.vendor})` : ""}
-              {detail.last_quote?.created_at
-                ? `, ${sgTime(detail.last_quote.created_at, { hour: undefined, minute: undefined })}`
-                : ""}. Check it before sending.
-            </p>
-          )}
+          <p className="text-xs text-neutral-400 mb-3">Drafted from this request’s fetched venue evidence. Correct the lines before approval, including any verified taxes or additional costs.</p>
           <p className="text-xs text-neutral-500 mb-3">
             Real venue cost only. The S$2 per-head WIBEZ fee is added as its own line and is
             never folded into these — a hidden margin is how you lose a group permanently.
           </p>
           <div className="space-y-2">
-            {[0, 1, 2].map((i) => {
+            {Array.from({ length: Math.max(3, prior.length + 2) }, (_, i) => i).map((i) => {
               const seed = prior[i];
               return (
                 <div key={i} className="grid grid-cols-[1fr_5rem_7rem] gap-2">
@@ -117,23 +119,24 @@ export default async function QuoteBuilderPage({
         </section>
 
         <section>
+          <label className="text-sm text-neutral-400">
+            No-show deposit per person (S$, optional)
+            <input name="deposit_dollars" inputMode="decimal" defaultValue="" placeholder="0.00"
+                   className="ml-2 w-28 bg-neutral-900 border border-neutral-800 rounded px-2 py-1 text-sm tabular-nums" />
+          </label>
+          <p className="text-xs text-neutral-500 mt-1">
+            Refundable. It is added to the total for {headcount} people and shown on its own line. After the plan you keep it for each no-show and refund the rest.
+          </p>
+        </section>
+
+        <section>
           <h2 className="text-sm font-semibold text-neutral-400 uppercase tracking-wide mb-2">
             Chosen window
           </h2>
-          {windows.length > 0 && (
-            <p className="text-xs text-neutral-500 mb-2">
-              They asked for {windows.length} window{windows.length === 1 ? "" : "s"};
-              the first is pre-filled.
-            </p>
-          )}
-          <div className="grid grid-cols-2 gap-2">
-            <input name="start" type="datetime-local"
-                   defaultValue={first ? sgLocalInput(first.start) : ""}
-                   className="bg-neutral-900 border border-neutral-800 rounded px-3 py-2 text-sm" />
-            <input name="end" type="datetime-local"
-                   defaultValue={first ? sgLocalInput(first.end) : ""}
-                   className="bg-neutral-900 border border-neutral-800 rounded px-3 py-2 text-sm" />
-          </div>
+          <p className="text-neutral-300">{sgTime(snapshot.chosen_window.start)} – {sgTime(snapshot.chosen_window.end)}</p>
+          <p className="text-neutral-400 mt-2">Confirmed at {snapshot.venue_name} for {headcount} people, doing {snapshot.activity_type}. These details cannot be changed during approval.</p>
+          <input type="hidden" name="start" value={snapshot.chosen_window.start} />
+          <input type="hidden" name="end" value={snapshot.chosen_window.end} />
         </section>
 
         <section>
@@ -147,14 +150,15 @@ export default async function QuoteBuilderPage({
             </select>
           </label>
           <p className="text-xs text-neutral-500 mt-1">
-            An unanswered quote auto-expires and the seat is released.
+            An unanswered quote expires. Expiry does not imply a venue held or released a place.
           </p>
         </section>
 
+        <label className="flex items-start gap-3 text-sm text-neutral-300"><input type="checkbox" required className="mt-1" />I checked the venue evidence, booking details, availability, final costs and terms. Approve this quote for the group.</label>
         <button type="submit"
                 className="w-full bg-brand-primary hover:bg-brand-primary-dark transition
                            text-white font-semibold py-3 rounded-lg">
-          Send quote
+          Approve and send quote
         </button>
       </form>
     </div>

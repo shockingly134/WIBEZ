@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { sql } from "../db";
-import { cleanupUsers, daysFromNow, get, makeUser, post, put } from "./helpers";
+import { cleanupUsers, daysFromNow, get, makeUser, post, put, quotePlan } from "./helpers";
 
 /**
  * The two behaviours that decide whether a plan happens at all.
@@ -39,7 +39,7 @@ const draft = (over: Record<string, unknown> = {}) =>
   post(owner, `/groups/${groupId}/requests`, {
     activity_type: "badminton", title: "Decide me",
     preferred_windows: [WINDOW], headcount_requested: 3,
-    budget_per_head_cents: 1500, ...over,
+    budget_per_head_cents: 1500, venue_preference: "Commit Hall", ...over,
   });
 
 describe("organiser finalisation and explicit votes", () => {
@@ -47,7 +47,7 @@ describe("organiser finalisation and explicit votes", () => {
     const r = await draft();
     const id = r.body.data.id;
     await put(owner, `/requests/${id}/vote`, { vote: "in" });
-    const decided = await post(owner, `/requests/${id}/decide`);
+    const decided = await post(owner, `/requests/${id}/decide`, { window_index: 0, headcount: 3 });
     expect(decided.status).toBe(200);
     expect(decided.body.data.request.status).toBe("queued");
     expect(decided.body.data.request.headcount_confirmed).toBe(1);
@@ -56,7 +56,7 @@ describe("organiser finalisation and explicit votes", () => {
   it("counts only explicit yes votes and leaves silent members unanswered", async () => {
     const r = await draft();
     for (const user of [owner, m2]) await put(user, `/requests/${r.body.data.id}/vote`, { vote: "in" });
-    const decided = await post(owner, `/requests/${r.body.data.id}/decide`);
+    const decided = await post(owner, `/requests/${r.body.data.id}/decide`, { window_index: 0, headcount: 3 });
     expect(decided.body.data.request.headcount_confirmed).toBe(2);
     expect(await sql`SELECT user_id FROM request_votes WHERE request_id=${r.body.data.id} AND user_id=${m3}`).toHaveLength(0);
   });
@@ -66,7 +66,7 @@ describe("organiser finalisation and explicit votes", () => {
     const id = r.body.data.id;
     for (const user of [owner, m3]) await put(user, `/requests/${id}/vote`, { vote: "in" });
     await put(m2, `/requests/${id}/vote`, { vote: "out" });
-    const decided = await post(owner, `/requests/${id}/decide`);
+    const decided = await post(owner, `/requests/${id}/decide`, { window_index: 0, headcount: 3 });
     expect(decided.body.data.request.headcount_confirmed).toBe(2);
   });
 
@@ -75,7 +75,7 @@ describe("organiser finalisation and explicit votes", () => {
     const id = r.body.data.id;
     await put(owner, `/requests/${id}/vote`, { vote: "in" });
     await put(m2, `/requests/${id}/vote`, { vote: "maybe" });
-    const decided = await post(owner, `/requests/${id}/decide`);
+    const decided = await post(owner, `/requests/${id}/decide`, { window_index: 0, headcount: 3 });
     expect(decided.body.data.request.headcount_confirmed).toBe(1);
     expect((await sql`SELECT vote FROM request_votes WHERE request_id=${id} AND user_id=${m2}`)[0]!.vote).toBe("maybe");
   });
@@ -83,7 +83,7 @@ describe("organiser finalisation and explicit votes", () => {
   it("records who decided it", async () => {
     const r = await draft();
     await put(owner, `/requests/${r.body.data.id}/vote`, { vote: "in" });
-    await post(owner, `/requests/${r.body.data.id}/decide`);
+    await post(owner, `/requests/${r.body.data.id}/decide`, { window_index: 0, headcount: 3 });
     const [row] = await sql`
       SELECT decided_by, decided_at FROM activity_requests WHERE id = ${r.body.data.id}`;
     expect(row!.decided_by).toBe(owner);
@@ -92,7 +92,7 @@ describe("organiser finalisation and explicit votes", () => {
 
   it("requires the plan organiser instead of an arbitrary group member", async () => {
     const r = await draft();
-    const denied = await post(m2, `/requests/${r.body.data.id}/decide`);
+    const denied = await post(m2, `/requests/${r.body.data.id}/decide`, { window_index: 0, headcount: 3 });
     expect(denied.status).toBe(403);
     expect(denied.body.error.code).toBe("plan_organiser_required");
   });
@@ -100,7 +100,7 @@ describe("organiser finalisation and explicit votes", () => {
   it("still sends a no-booking plan to self_serve", async () => {
     const r = await draft({ needs_booking: false });
     await put(owner, `/requests/${r.body.data.id}/vote`, { vote: "in" });
-    const decided = await post(owner, `/requests/${r.body.data.id}/decide`);
+    const decided = await post(owner, `/requests/${r.body.data.id}/decide`, { window_index: 0, headcount: 3 });
     expect(decided.body.data.request.status).toBe("self_serve");
   });
 
@@ -112,7 +112,7 @@ describe("organiser finalisation and explicit votes", () => {
       }],
     });
     await put(owner, `/requests/${r.body.data.id}/vote`, { vote: "in" });
-    const denied = await post(owner, `/requests/${r.body.data.id}/decide`);
+    const denied = await post(owner, `/requests/${r.body.data.id}/decide`, { window_index: 0, headcount: 3 });
     expect(denied.status).toBe(403);
     expect(denied.body.error.code).toBe("request_too_late");
   });
@@ -120,8 +120,8 @@ describe("organiser finalisation and explicit votes", () => {
   it("refuses once it is already in the queue", async () => {
     const r = await draft();
     await put(owner, `/requests/${r.body.data.id}/vote`, { vote: "in" });
-    await post(owner, `/requests/${r.body.data.id}/decide`);
-    const again = await post(owner, `/requests/${r.body.data.id}/decide`);
+    await post(owner, `/requests/${r.body.data.id}/decide`, { window_index: 0, headcount: 3 });
+    const again = await post(owner, `/requests/${r.body.data.id}/decide`, { window_index: 0, headcount: 3 });
     expect(again.status).toBe(409);
     expect(again.body.error.code).toBe("already_decided");
   });
@@ -210,13 +210,14 @@ describe("streaks on the profile", () => {
       const r = await draft({ headcount_requested: 3 });
       const id = r.body.data.id;
       for (const user of [owner, m2, m3]) expect((await put(user, `/requests/${id}/vote`, { vote: "in" })).status).toBe(200);
-      expect((await post(owner, `/requests/${id}/decide`)).status).toBe(200);
+      expect((await post(owner, `/requests/${id}/decide`, { window_index: 0, headcount: 3 })).status).toBe(200);
       await post(admin, `/admin/requests/${id}/transition`, { to: "under_review" });
-      await post(admin, `/admin/requests/${id}/quote`, {
+      expect((await quotePlan(owner, admin, id, {
         line_items: [{ label: "Court", qty: 1, unit_cents: 4200 }],
-        chosen_window: { start: daysFromNow(7), end: daysFromNow(7.1) },
-      });
+      })).status).toBe(201);
       await post(owner, `/requests/${id}/accept-quote`);
+      await sql`INSERT INTO payments (user_id, request_id, kind, rail, amount_cents, status, captured_at)
+                VALUES (${owner}, ${id}, 'activity', 'paynow', 4800, 'captured', now())`;
       await post(admin, `/admin/requests/${id}/book`, { vendor: "Commit Hall" });
       await post(admin, `/admin/requests/${id}/attendance`, {
         entries: [{ user_id: m3, outcome }],
