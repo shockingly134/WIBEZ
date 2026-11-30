@@ -13,7 +13,7 @@ const server = createServer(async (request, response) => {
   let path;
   try {
     const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
-    if (pathname.split('/').some(part => part.startsWith('.') || part.includes('\\'))) { response.writeHead(404).end(); return; }
+    if (pathname.split('/').some(part => (part.startsWith('.') && part !== '.pnpm') || part.includes('\\'))) { response.writeHead(404).end(); return; }
     path = resolve(root, '.' + pathname);
     if (path !== root && !path.startsWith(root + sep)) { response.writeHead(404).end(); return; }
     const candidate = await stat(path).catch(() => null);
