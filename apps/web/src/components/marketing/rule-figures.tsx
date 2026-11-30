@@ -14,7 +14,7 @@ export function FigureVeto() {
       <rect x="8" y="42" width="112" height="12" rx="6" className="g-line" />
       <rect x="8" y="70" width="48" height="12" rx="6" className="g-text" />
       <line x1="88" y1="4" x2="88" y2="92" className="g-accent-stroke" strokeWidth="3" strokeDasharray="5 4" />
-      <path d="M96 38 L128 58 M128 38 L96 58" className="g-coral-stroke" strokeWidth="3.5" strokeLinecap="round" />
+      <path d="M96 38 L128 58 M128 38 L96 58" className="g-accent-stroke" strokeWidth="3.5" strokeLinecap="round" />
     </svg>
   );
 }
@@ -75,7 +75,7 @@ export function FigureNone() {
       {[18, 42, 66].map((y) => (
         <g key={y}>
           <rect x="8" y={y} width="120" height="12" rx="6" className="g-line" />
-          <line x1="8" y1={y + 6} x2="128" y2={y + 6} className="g-coral-stroke" strokeWidth="2.5" strokeLinecap="round" />
+          <line x1="8" y1={y + 6} x2="128" y2={y + 6} className="g-accent-stroke" strokeWidth="2.5" strokeLinecap="round" />
         </g>
       ))}
       <circle cx="144" cy="48" r="7" fill="none" className="g-text-stroke" strokeWidth="2.5" strokeDasharray="3 3" />

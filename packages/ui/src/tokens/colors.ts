@@ -1,7 +1,9 @@
 export const colors = {
   brand: {
-    primary: "#FF4D6D",
-    primaryDark: "#C9184A",
+    /** The logo orange. Put ink on it, not white (2.75:1). */
+    primary: "#EE7D3A",
+    /** Orange for text on light surfaces (4.7:1 on the warm page). */
+    primaryDark: "#A75829",
     secondary: "#FFB703",
   },
   neutral: {

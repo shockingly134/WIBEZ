@@ -46,15 +46,15 @@ const light: Palette = {
   muted:      "#5E554A",
   /** Timestamps, counts, the quiet layer. */
   dim:        "#6B6256",
-  /** Anything sitting on the brand fill. */
-  onBrand:    "#FFFFFF",
+  /** Anything sitting on the brand fill: ink, because white on the logo orange is only 2.75:1. */
+  onBrand:    "#1F1B16",
 
-  /** Coral #FF4D6D, darkened so white text on it reaches 4.5:1. */
-  brand:      "#D6304E",
-  brandDeep:  "#BF2442",
-  brandSoft:  "#F9E4E5",
-  /** Coral as text on light surfaces, 4.5:1 or better. */
-  brandText:  "#C42445",
+  /** The logo's own orange (#EE7D3A). Ink on it reads at 6.2:1. */
+  brand:      "#EE7D3A",
+  brandDeep:  "#DC6A27",
+  brandSoft:  "#FBE6D6",
+  /** Orange as text on light surfaces, darkened to 4.7:1 on the page. */
+  brandText:  "#A75829",
 
   amber:      "#8D5300",
   amberSoft:  "rgba(255,163,26,0.16)",
@@ -68,7 +68,7 @@ const light: Palette = {
   /** Elevation. One soft neutral shadow on cards that lift off the floor. */
   shadow:     "#1F1B16",
   /** Ink for icons, links and selected states. Not a colour: the accent stays rare. */
-  violet: "#2B2620", violetSoft: "#EFEBE4", onViolet: "#FFFFFF", focus: "#C42445",
+  violet: "#2B2620", violetSoft: "#EFEBE4", onViolet: "#FFFFFF", focus: "#A75829",
   sun: "#F3E7C8", onSun: "#3A2C0F", warm: "#AF3D1F", warmDeep: "#84250F",
   walletStart: "#2B2620", walletEnd: "#1F1B16", onWallet: "#FFFFFF", walletMuted: "#E6DED2", qrInk: "#1F1B16",
 };
@@ -82,12 +82,13 @@ const dark: Palette = {
   text:       "#F1EBE0",
   muted:      "#B8AFA2",
   dim:        "#A8A094",
-  onBrand:    "#FFFFFF",
+  onBrand:    "#16130F",
 
-  brand:      "#CE3453",
-  brandDeep:  "#B9254B",
-  brandSoft:  "#3A1E26",
-  brandText:  "#FF8AA0",
+  /** The logo orange; the dark page behind it reads at 6.6:1. */
+  brand:      "#EE7D3A",
+  brandDeep:  "#F39A63",
+  brandSoft:  "#3A2418",
+  brandText:  "#F39A63",
 
   amber:      "#FFB020",
   amberSoft:  "rgba(255,176,32,0.14)",
@@ -99,7 +100,7 @@ const dark: Palette = {
   blueSoft:   "rgba(76,194,255,0.14)",
 
   shadow:     "#000000",
-  violet: "#F1EBE0", violetSoft: "#2A2520", onViolet: "#1F1B16", focus: "#FF8AA0",
+  violet: "#F1EBE0", violetSoft: "#2A2520", onViolet: "#1F1B16", focus: "#F39A63",
   sun: "#F3E7C8", onSun: "#3A2C0F", warm: "#AF3D1F", warmDeep: "#84250F",
   walletStart: "#2A2520", walletEnd: "#1F1B16", onWallet: "#FFFFFF", walletMuted: "#E6DED2", qrInk: "#1F1B16",
 };
@@ -155,7 +156,7 @@ export const type = {
 /**
  * Avatar gradients, picked by name so a person looks the same everywhere in the
  * app without storing anything. Deep enough to hold white initials on a light
- * background, and deliberately clear of the brand pink so avatars never compete
+ * background, and deliberately clear of the brand orange so avatars never compete
  * with the one accent that means "act on this".
  */
 const AVATAR_GRADIENTS: readonly (readonly [string, string])[] = [

@@ -14,8 +14,8 @@ html:has(.wz-root) {
   --line: #3a3732;
   --text: #efe9de;
   --muted: #b3ac9f;
-  --accent: #ff4d6d;
-  --accent-hover: #ff7088;
+  --accent: #ee7d3a; /* the logo orange */
+  --accent-hover: #f39a63;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --gutter: clamp(16px, 4vw, 56px);
   --col-gap: clamp(12px, 2vw, 32px);
@@ -955,11 +955,8 @@ html:has(.wz-root) {
 }
 
 .wz-stage .g-accent { fill: var(--accent); }
-.wz-stage .g-text { fill: var(--muted); }
-.wz-stage .g-text { fill: var(--text); }
 .wz-stage .g-text { fill: var(--text); }
 .wz-stage .g-line { fill: var(--line); }
-.wz-stage .g-text-stroke { stroke: var(--muted); }
 .wz-stage .g-text-stroke { stroke: var(--text); }
 .wz-stage .g-line-stroke { stroke: var(--line); }
 
@@ -1467,14 +1464,10 @@ html:has(.wz-root) {
     margin-block: 0;
   }
 }
-.wz-root .g-text-stroke { stroke: var(--muted); }
-.wz-root .g-accent-stroke { stroke: var(--accent); }
 .wz-root .g-accent-stroke { stroke: var(--accent); }
 .wz-root .g-text-stroke { stroke: var(--text); }
 .wz-root .g-line-stroke { stroke: var(--line); }
 .wz-root .g-accent { fill: var(--accent); }
-.wz-root .g-text { fill: var(--muted); }
-.wz-root .g-text { fill: var(--text); }
 .wz-root .g-text { fill: var(--text); }
 .wz-root .g-line { fill: var(--line); }
 .wz-idea-copy {
