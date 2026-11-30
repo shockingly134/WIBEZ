@@ -217,7 +217,7 @@ const useStyles = makeStyles((t) => ({
   title: { ...type.title, color: t.text },
   forOption: { ...type.bodyMed, color: t.blue },
   line: { ...type.small, color: t.muted },
-  label: { ...type.micro, color: t.dim, marginBottom: 8, textTransform: "uppercase" },
+  label: { ...type.micro, color: t.dim, marginBottom: 8 },
   stepper: { flexDirection: "row", alignItems: "center", gap: space.lg },
   stepperBtn: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", backgroundColor: t.surfaceAlt },
   count: { ...type.display, color: t.text, minWidth: 64, textAlign: "center", fontVariant: ["tabular-nums"] },

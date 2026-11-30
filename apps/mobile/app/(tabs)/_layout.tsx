@@ -1,6 +1,6 @@
 import { Tabs } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { Animated, Image, Text, View } from "react-native";
+import { Animated, Text, View } from "react-native";
 import {
   SafeAreaView,
   useSafeAreaInsets,
@@ -9,9 +9,7 @@ import { useEffect, useRef, type ComponentProps } from "react";
 import { useReducedMotion } from "@/lib/motion";
 import { Touchable } from "@/components/ui";
 import { makeStyles, type, useTheme } from "@/components/theme";
-import { WibezMeter } from "@/components/social";
-import { useApi } from "@/lib/use-api";
-import { api } from "@/lib/session";
+import { Logo } from "@/components/logo";
 import { useAdaptiveLayout } from "@/lib/adaptive-layout";
 
 type BottomTabBarProps = Parameters<
@@ -43,7 +41,7 @@ function NavigationBar({ state, navigation }: BottomTabBarProps) {
   const { rail, compactRail, railWidth, short } = useAdaptiveLayout();
   return (
     <View style={[s.dock, rail && s.railDock, rail && { width: railWidth }, compactRail && { paddingHorizontal: 8, paddingTop: 8 }, { paddingBottom: Math.max(insets.bottom, 8) }]}>
-      {rail && !compactRail && <View style={s.railBrand}><Image source={require("../../assets/brand/explore-mark.png")} style={{ width: 52, height: 52 }} resizeMode="contain" /><Text style={s.railWordmark}>WIBEZ</Text></View>}
+      {rail && !compactRail && <View style={s.railBrand}><Logo size={40} /><Text style={s.railWordmark}>WIBEZ</Text></View>}
       <View style={[s.bar, rail && s.railBar]}>
         {tabs.map((item) => {
           const route = state.routes.find((r) => r.name === item.name);
@@ -76,8 +74,8 @@ function NavigationBar({ state, navigation }: BottomTabBarProps) {
                   <ExploreMark focused={focused} compact={short} />
                 ) : (
                   <Ionicons
-                    name={item.name === "discover" ? "sparkles-outline" : focused ? item.active : item.icon}
-                    size={23}
+                    name={focused ? item.active : item.icon}
+                    size={22}
                     color={focused ? t.violet : t.muted}
                   />
                 )}
@@ -107,23 +105,21 @@ function ExploreMark({ focused, compact }: { focused: boolean; compact?: boolean
       return;
     }
     const animation = Animated.spring(scale, {
-      toValue: focused ? 1.08 : 1,
+      toValue: 1,
       useNativeDriver: true,
-      damping: 16,
-      stiffness: 210,
-      mass: 0.8,
+      damping: 40,
+      stiffness: 300,
+      mass: 1,
     });
     animation.start();
     return () => animation.stop();
   }, [focused, reduced, scale]);
   return (
     <Animated.View style={[s.exploreMark, compact && { height: 48, width: 48 }, { transform: [{ scale }] }]}>
-      <Image
-        accessible={false}
-        source={require("../../assets/brand/explore-mark.png")}
-        style={{ height: compact ? 48 : 72, width: compact ? 48 : 72 }}
-        resizeMode="contain"
-      />
+      {/* The brand mark, the W with the loop. Selection shows as a quiet ring, never a recolour of the logo. */}
+      <View style={[s.wDisc, focused && s.wDiscOn]}>
+        <Logo size={compact ? 32 : 40} />
+      </View>
     </Animated.View>
   );
 }
@@ -131,14 +127,12 @@ function ExploreMark({ focused, compact }: { focused: boolean; compact?: boolean
 export default function TabLayout() {
   const { t } = useTheme();
   const reduced = useReducedMotion();
-  const profile = useApi(() => api.myProfile());
   const { rail } = useAdaptiveLayout();
   return (
     <SafeAreaView
       edges={["top", "left", "right"]}
       style={{ flex: 1, backgroundColor: t.bg }}
     >
-      {profile.data && <WibezMeter score={profile.data.wibez_score} band={profile.data.wibez_band} />}
       <Tabs
         tabBar={(props) => <NavigationBar {...props} />}
         screenOptions={{
@@ -164,13 +158,13 @@ const useStyles = makeStyles((t) => ({
   dock: { backgroundColor: t.bg, paddingHorizontal: 12, paddingTop: 8 },
   railDock: { width: 224, borderRightWidth: 1, borderColor: t.border, paddingHorizontal: 16, paddingTop: 24, gap: 36 },
   railBrand: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8 },
-  railWordmark: { ...type.heading, color: t.text, letterSpacing: 1.2 },
+  railWordmark: { ...type.heading, color: t.text },
   railBar: { flexDirection: "column", borderWidth: 0, padding: 0, backgroundColor: "transparent", gap: 10, borderRadius: 0 },
-  railItem: { flexDirection: "row", justifyContent: "flex-start", paddingHorizontal: 18, minHeight: 60, gap: 14, borderRadius: 18 },
+  railItem: { flexDirection: "row", justifyContent: "flex-start", paddingHorizontal: 16, minHeight: 48, gap: 12, borderRadius: 12 },
   railLabel: { ...type.bodyMed, flexShrink: 1 },
   bar: {
     backgroundColor: t.surface,
-    borderRadius: 30,
+    borderRadius: 24,
     flexDirection: "row",
     padding: 6,
     borderWidth: 1,
@@ -180,18 +174,20 @@ const useStyles = makeStyles((t) => ({
     alignSelf: "center",
   },
   item: {
-    minHeight: 72,
+    minHeight: 64,
     alignItems: "center",
     justifyContent: "center",
-    gap: 3,
-    borderRadius: 23,
+    gap: 2,
+    borderRadius: 18,
   },
   selected: { backgroundColor: t.violetSoft },
+  wDisc: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "transparent" },
+  wDiscOn: { backgroundColor: t.violetSoft, borderColor: t.border },
   exploreMark: {
-    width: 72,
-    height: 72,
+    width: 52,
+    height: 52,
     alignItems: "center",
     justifyContent: "center",
   },
-  label: { ...type.micro, letterSpacing: 0, color: t.muted, textAlign: "center" },
+  label: { ...type.micro, letterSpacing: 0, fontWeight: "500", color: t.muted, textAlign: "center" },
 }));

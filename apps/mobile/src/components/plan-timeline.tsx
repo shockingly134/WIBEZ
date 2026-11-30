@@ -27,7 +27,7 @@ function Marker({ state, done, ended }: { state: StepState; done?: boolean; ende
   const current = state === "current";
   const background = ended === "bad" ? t.redSoft : ended ? t.surfaceAlt : done && current ? t.green : current ? t.violet : state === "done" ? t.violetSoft : "transparent";
   const border = state === "upcoming" ? t.dim : "transparent";
-  const ink = ended === "bad" ? t.red : ended ? t.muted : done && current ? t.onBrand : current ? t.onViolet : t.violet;
+  const ink = ended === "bad" ? t.red : ended ? t.muted : done && current ? "#FFFFFF" : current ? t.onViolet : t.violet;
   return (
     <Animated.View aria-hidden importantForAccessibility="no-hide-descendants"
       style={{ width: MARKER, height: MARKER, borderRadius: MARKER / 2, alignItems: "center", justifyContent: "center",

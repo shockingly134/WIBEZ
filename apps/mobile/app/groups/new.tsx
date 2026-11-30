@@ -89,7 +89,7 @@ const useStylesSheet = makeStyles((t) => ({
   preview: { alignItems: "center", marginBottom: space.xl },
   heading: { ...type.display, color: t.text },
   sub: { ...type.small, color: t.muted, marginTop: 6, lineHeight: 20 },
-  label: { ...type.micro, color: t.dim, marginBottom: 8, textTransform: "uppercase" },
+  label: { ...type.micro, color: t.dim, marginBottom: 8 },
   input: {
     backgroundColor: t.surfaceAlt, borderRadius: radius.md,
     paddingHorizontal: space.md, paddingVertical: 13,

@@ -34,7 +34,7 @@ function Crossfade({ value, style }: { value: string; style: object }) {
     if (reduced) { setPrevious(null); fade.setValue(1); return; }
     setPrevious(before);
     fade.setValue(0);
-    const animation = Animated.timing(fade, { toValue: 1, duration: 160, easing: Easing.out(Easing.quad), useNativeDriver: true });
+    const animation = Animated.timing(fade, { toValue: 1, duration: 160, easing: Easing.out(Easing.exp), useNativeDriver: true });
     animation.start(({ finished }) => { if (finished) setPrevious(null); });
     return () => animation.stop();
   }, [value, reduced, fade]);
@@ -254,8 +254,8 @@ export const PlanCard = memo(function PlanCard({
                 {...(Platform.OS === "web" ? { focusable: ci === tabbable } : {})}
                 onPress={() => onVote(plan.id, c.vote)} style={[s.chip, on && s.chipOn]}>
                 <View style={s.chipInner}>
-                  <Ionicons name={c.icon} size={16} color={on ? t.onViolet : t.text} />
-                  <Text style={[s.chipText, on && { color: t.onViolet }]}>{c.label}</Text>
+                  <Ionicons name={c.icon} size={16} color={on ? t.onBrand : t.text} />
+                  <Text style={[s.chipText, on && { color: t.onBrand }]}>{c.label}</Text>
                 </View>
               </Touchable>
             </View>
@@ -329,9 +329,9 @@ const useStyles = makeStyles((t) => ({
   moreTimesText: { ...type.smallMed, color: t.violet },
   chips: { flexDirection: "row", gap: space.sm },
   chipsStacked: { flexDirection: "column" },
-  chip: { borderRadius: radius.md, backgroundColor: t.surfaceAlt, minHeight: 48, justifyContent: "center", paddingHorizontal: space.md },
+  chip: { borderRadius: 10, backgroundColor: t.surfaceAlt, minHeight: 48, justifyContent: "center", paddingHorizontal: space.md },
   chipFlex: { flex: 1 },
-  chipOn: { backgroundColor: t.violet },
+  chipOn: { backgroundColor: t.brand },
   chipInner: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
   chipText: { ...type.smallMed, color: t.text },
   tally: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.sm, minHeight: 28 },

@@ -284,7 +284,7 @@ export default function WalletScreen() {
         {shown.length === 0 ? (
           <View style={s.empty}>
             <Lottie source={inviteAnimation} size={86} />
-            <Text style={s.sectionTitle}>No transactions yet.</Text>
+            <Text style={s.sectionTitle}>No transactions yet</Text>
             <Text style={s.body}>
               Shared expenses and payments appear here.
             </Text>
@@ -313,7 +313,7 @@ export default function WalletScreen() {
                     s.activityIcon,
                     {
                       backgroundColor:
-                        item.type === "in" ? t.greenSoft : t.violetSoft,
+                        item.type === "in" ? t.greenSoft : t.surfaceAlt,
                     },
                   ]}
                 >
@@ -459,7 +459,7 @@ export default function WalletScreen() {
   );
 }
 const useStyles = makeStyles((t) => ({
-  balanceSummary: { backgroundColor: t.surface, borderRadius: 18, padding: 18, gap: 6, minHeight: 96 },
+  balanceSummary: { backgroundColor: t.surface, borderRadius: 14, borderWidth: 1, borderColor: t.border, padding: 16, gap: 8, minHeight: 96 },
   balanceValue: { ...type.title, color: t.text, fontVariant: ["tabular-nums"] },
   spendingLink: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 14 },
   content: {
@@ -473,7 +473,7 @@ const useStyles = makeStyles((t) => ({
   header: { flexDirection: "row", alignItems: "center", gap: 12 },
   dashboard: { gap: 32 },
   dashboardPane: { minWidth: 0, gap: 20 },
-  title: { ...type.display, fontSize: 34, color: t.text },
+  title: { ...type.display, fontSize: 32, color: t.text },
   greeting: { ...type.heading, color: t.muted, marginTop: -10 },
   cardStack: { paddingTop: 34 },
   backCard: {
@@ -482,14 +482,14 @@ const useStyles = makeStyles((t) => ({
     left: 10,
     right: 10,
     height: 80,
-    borderRadius: 24,
+    borderRadius: 16,
     backgroundColor: t.sun,
     padding: 16,
     flexDirection: "row",
     gap: 8,
   },
   backLabel: { ...type.micro, color: t.onSun, flex: 1, paddingTop: 2 },
-  balanceCard: { borderRadius: 26, padding: 22, gap: 5 },
+  balanceCard: { borderRadius: 16, padding: 22, gap: 5 },
   rowBetween: {
     flexDirection: "row",
     alignItems: "center",
@@ -508,8 +508,8 @@ const useStyles = makeStyles((t) => ({
   },
   amount: {
     fontSize: 38,
-    fontWeight: "800",
-    letterSpacing: -1.1,
+    fontWeight: "600",
+    letterSpacing: -0.7,
     color: t.onWallet,
   },
   cardBottom: {
@@ -554,24 +554,25 @@ const useStyles = makeStyles((t) => ({
     alignItems: "center",
     gap: 10,
     padding: 16,
+    minHeight: 64,
     backgroundColor: t.amberSoft,
-    borderRadius: 18,
+    borderRadius: 12,
   },
-  sectionTitle: { ...type.title, color: t.text, fontSize: 21 },
+  sectionTitle: { ...type.heading, color: t.text, fontSize: 20 },
   body: { ...type.small, color: t.muted, lineHeight: 22 },
   rowTitle: { ...type.bodyMed, color: t.text },
   meta: { ...type.micro, letterSpacing: 0, lineHeight: 18, color: t.muted },
   filters: {
     flexDirection: "row",
     backgroundColor: t.surface,
-    padding: 5,
-    borderRadius: 18,
+    padding: 4,
+    borderRadius: 12,
   },
   filter: {
     minHeight: 44,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 14,
+    borderRadius: 8,
   },
   filterOn: { backgroundColor: t.violet },
   filterText: { ...type.smallMed, color: t.muted },
@@ -586,7 +587,7 @@ const useStyles = makeStyles((t) => ({
   activityIcon: {
     width: 44,
     height: 44,
-    borderRadius: 16,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -596,15 +597,15 @@ const useStyles = makeStyles((t) => ({
   scrim: {
     flex: 1,
     justifyContent: "flex-end",
-    backgroundColor: "rgba(0,0,0,0.65)",
+    backgroundColor: "rgba(31,27,22,0.5)",
   },
   sheet: {
     maxHeight: "90%",
     width: "100%",
     maxWidth: 600,
     alignSelf: "center",
-    borderTopLeftRadius: 30,
-    borderTopRightRadius: 30,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
     backgroundColor: t.bg,
     padding: 22,
     gap: 14,
@@ -626,7 +627,7 @@ const useStyles = makeStyles((t) => ({
     ...type.display,
     color: t.text,
     backgroundColor: t.surfaceAlt,
-    borderRadius: 16,
+    borderRadius: 12,
     minHeight: 68,
     padding: 16,
   },

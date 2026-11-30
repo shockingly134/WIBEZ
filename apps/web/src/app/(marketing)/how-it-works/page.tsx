@@ -66,7 +66,7 @@ export default function HowItWorksPage() {
             <div className="wz-grid">
               <div className="wz-main">
                 <h1 id="hiw-title">
-                  In a group chat, the tightest budget has to <span className="wz-serif">speak first.</span>
+                  In a group chat, the tightest budget has to speak first
                 </h1>
                 <p className="wz-hero-copy">
                   Say you cannot afford it, or cannot eat there, in front of everyone. Or say nothing and
@@ -105,7 +105,7 @@ export default function HowItWorksPage() {
             <div className="wz-grid wz-split">
               <div className="wz-split-a">
                 <h2 className="wz-h2" id="problem-title">
-                  Two ways out, <span className="wz-serif">both public.</span>
+                  Two ways out, both public
                 </h2>
                 <p className="wz-prose">
                   A friend group is choosing where to go. One person has a lower budget than the rest.
@@ -152,7 +152,7 @@ export default function HowItWorksPage() {
                   In development
                 </span>
                 <h2 className="wz-h2" id="idea-title">
-                  Limits go to WIBEZ. <span className="wz-serif">The group gets a plan.</span>
+                  Limits go to WIBEZ. The group gets a plan.
                 </h2>
               </div>
             </div>
@@ -163,26 +163,26 @@ export default function HowItWorksPage() {
                   <div>
                     <dt>budget ceiling</dt>
                     <dd>
-                      <Redact w={6} tone="violet" label="hidden" />
+                      <Redact w={6} tone="accent" label="hidden" />
                     </dd>
                   </div>
                   <div>
                     <dt>diet</dt>
                     <dd>
-                      <Redact w={9} tone="violet" label="hidden" />
+                      <Redact w={9} tone="accent" label="hidden" />
                     </dd>
                   </div>
                   <div>
                     <dt>travel</dt>
                     <dd>
-                      <Redact w={4} tone="violet" label="hidden" />
+                      <Redact w={4} tone="accent" label="hidden" />
                     </dd>
                   </div>
                 </dl>
               </div>
               <div className="wz-room-arrow" aria-hidden="true">
                 <svg viewBox="0 0 120 40" focusable="false">
-                  <path d="M4 20 H104 M90 8 L106 20 L90 32" fill="none" className="g-cyan-stroke" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+                  <path d="M4 20 H104 M90 8 L106 20 L90 32" fill="none" className="g-text-stroke" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
                 <span className="wz-mono">WIBEZ checks</span>
               </div>
@@ -217,7 +217,7 @@ export default function HowItWorksPage() {
                   Built and tested, not yet in the app
                 </span>
                 <h2 className="wz-h2" id="solver-title">
-                  Five rules, <span className="wz-serif">in plain words.</span>
+                  Five rules, in plain words
                 </h2>
                 <p className="wz-prose">
                   The solver is plain arithmetic. It scores every option against every member&rsquo;s
@@ -250,7 +250,7 @@ export default function HowItWorksPage() {
                   Designed, not built yet
                 </span>
                 <h2 className="wz-h2" id="arch-title">
-                  Privacy that does not depend on <span className="wz-serif">good manners.</span>
+                  Privacy that does not depend on good manners
                 </h2>
               </div>
             </div>
@@ -299,7 +299,7 @@ export default function HowItWorksPage() {
             <div className="wz-grid wz-ledger-head">
               <div className="wz-a">
                 <h2 className="wz-h2" id="proof-title">
-                  What the tests prove, and <span className="wz-serif">what is only a plan.</span>
+                  What the tests prove, and what is only a plan
                 </h2>
               </div>
             </div>
@@ -388,7 +388,7 @@ export default function HowItWorksPage() {
                   Designed, not built yet
                 </span>
                 <h2 className="wz-h2" id="nots-title">
-                  Three things <span className="wz-serif">it leaves out.</span>
+                  Three things it leaves out
                 </h2>
               </div>
             </div>

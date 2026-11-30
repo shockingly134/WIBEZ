@@ -733,7 +733,6 @@ const useStyles = makeStyles((t) => ({
   artCategory: {
     ...type.micro,
     color: "#F1D9FF",
-    textTransform: "uppercase",
     letterSpacing: 1.8,
   },
   eventTitle: {

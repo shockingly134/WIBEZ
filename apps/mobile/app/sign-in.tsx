@@ -66,16 +66,16 @@ export default function SignInScreen() {
   return (
     <Screen><KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.fill}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <LogoAnimation size={84} style={styles.brand} />
+        <LogoAnimation size={72} style={styles.brand} />
         <Text accessibilityRole="header" style={styles.heading}>{step === "sent" ? "Check your email"
           : step === "email" ? purpose === "registration" ? "Create account" : "Recover password" : label}</Text>
-        <Text style={styles.sub}>{step === "login" ? "Welcome back. Sign in with your email and password."
+        <Text style={styles.sub}>{step === "login" ? "Use the email and password you registered with"
           : step === "sent" ? `Open the verification link sent to ${email.trim()}. Open it to finish here in WIBEZ.`
           : purpose === "recovery" ? "Verify your email, then reset your password here."
           : "Verify your email, then choose your name and password here."}</Text>
         {step === "login" && DEV_AUTH_ENABLED && devUsers.some(u => u.local_admin) && (
-          <Card tone="amber">
-            <Text style={styles.sub}>Local testing · open the app without an email verification step.</Text>
+          <Card tone="amber" outlined>
+            <Text style={styles.sub}>Local testing: open the app without an email verification step</Text>
             <Button label="Continue as local test admin" disabled={busy}
               onPress={() => void run(async () => {
                 const admin = devUsers.find(u => u.local_admin)!;
@@ -129,9 +129,9 @@ const useStylesSheet = makeStyles((t) => ({
   brand:     { marginBottom: space.xl },
   heading:   { ...type.title, color: t.text },
   sub:       { ...type.body, color: t.muted, marginBottom: space.lg, lineHeight: 22 },
-  input:     { backgroundColor: t.surface, borderRadius: radius.md, padding: space.md,
+  input:     { backgroundColor: t.surface, borderRadius: radius.md, padding: space.md, minHeight: 48, borderWidth: 1, borderColor: t.border,
                color: t.text, ...type.body },
   label: { ...type.label, color: t.text, marginTop: space.sm },
   error:     { ...type.small, color: t.text },
-  devTitle:  { ...type.label, color: t.amber, marginTop: space.lg },
+  devTitle:  { ...type.label, color: t.dim, marginTop: space.lg },
 }));

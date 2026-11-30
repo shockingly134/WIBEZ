@@ -24,7 +24,7 @@ export default function PrivacyPage() {
         <section className="wz-hero wz-legal-hero" aria-labelledby="privacy-title">
           <div className="wz-wrap">
             <h1 id="privacy-title">
-              Privacy <span className="wz-serif">notice</span>
+              Privacy notice
             </h1>
             <p className="wz-hero-copy">
               This notice covers what this website does. It is a draft and is not yet in effect.

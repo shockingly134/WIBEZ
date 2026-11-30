@@ -7,7 +7,7 @@ import {
 import { useMotionActive, useReducedMotion } from "@/lib/motion";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
-import { avatarGradient, elevationFor, initials, makeStyles, radius, space, type, useTheme } from "./theme";
+import { ON_AVATAR, avatarGradient, elevationFor, initials, makeStyles, radius, space, type, useTheme } from "./theme";
 import { ElectricBackground } from "./electric-background";
 
 export function Screen({ children }: { children: ReactNode }) {
@@ -103,7 +103,7 @@ export function Touchable({
   const spring = (to: number) => {
     scale.stopAnimation();
     if (reduced) { scale.setValue(1); return; }
-    Animated.spring(scale, { toValue: to, useNativeDriver: true, speed: 40, bounciness: 4 }).start();
+    Animated.spring(scale, { toValue: to, useNativeDriver: true, speed: 40, bounciness: 0 }).start();
   };
 
   return (
@@ -145,7 +145,7 @@ export function Touchable({
       }}
     >
       <Animated.View style={[{ transform: [{ scale: Animated.multiply(scale, selection) }, { translateY: reduced ? 0 : lift.interpolate({ inputRange: [0, 1], outputRange: [0, -2] }) }] }, disabled && { opacity: 0.5 }, floating ? visualStyle : style]}>
-        {surfaceFeedback && <Animated.View pointerEvents="none" accessible={false} style={[StyleSheet.absoluteFill, { borderRadius: flattened?.borderRadius ?? 18, backgroundColor: t.violetSoft, opacity: lift.interpolate({ inputRange: [0, 1], outputRange: [0, .55] }) }]} />}
+        {surfaceFeedback && <Animated.View pointerEvents="none" accessible={false} style={[StyleSheet.absoluteFill, { borderRadius: flattened?.borderRadius ?? 18, backgroundColor: t.violetSoft, opacity: lift.interpolate({ inputRange: [0, 1], outputRange: [0, .7] }) }]} />}
         {children}
       </Animated.View>
     </Pressable>
@@ -178,13 +178,9 @@ export function Button({
   if (variant === "primary") {
     return (
       <Touchable surfaceFeedback accessibilityLabel={label} onPress={onPress} disabled={disabled} haptic="medium">
-        <LinearGradient
-          colors={[t.brand, t.brandDeep]}
-          start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
-          style={styles.button}
-        >
+        <View style={[styles.button, { backgroundColor: t.brand }]}>
           {body}
-        </LinearGradient>
+        </View>
       </Touchable>
     );
   }
@@ -259,7 +255,7 @@ export function Avatar({ name, url, size = 44, ring }: {
       style={[styles.avatar, box]}
     >
       <Text style={{
-        color: t.onBrand, fontWeight: "700",
+        color: ON_AVATAR, fontWeight: "600",
         fontSize: size * 0.36, letterSpacing: 0.2,
       }}>
         {initials(name)}
@@ -402,7 +398,7 @@ export function FadeIn({ children, delay = 0, style }: {
     v.setValue(0);
     const animation = Animated.timing(v, {
       toValue: 1, duration: 260, delay, useNativeDriver: true,
-      easing: Easing.out(Easing.cubic),
+      easing: Easing.out(Easing.exp),
     });
     animation.start();
     return () => animation.stop();
@@ -422,7 +418,7 @@ const useStylesSheet = makeStyles((t) => ({
   screen: { flex: 1, width: "100%", maxWidth: 1180, alignSelf: "center" },
   card: { backgroundColor: t.surface, borderRadius: radius.lg, padding: space.lg, ...elevationFor(t) },
 
-  button: { borderRadius: 18, minHeight: 52, justifyContent: "center", paddingVertical: 15, paddingHorizontal: space.lg },
+  button: { borderRadius: 12, minHeight: 52, justifyContent: "center", paddingVertical: 15, paddingHorizontal: space.lg },
   buttonBare: { backgroundColor: "transparent", paddingVertical: 11 },
   buttonInner: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm },
   buttonLabel: { ...type.bodyMed, color: t.text },
@@ -430,7 +426,7 @@ const useStylesSheet = makeStyles((t) => ({
   pill: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: radius.pill, alignSelf: "flex-start" },
   pillLabel: { ...type.micro },
 
-  sectionLabel: { ...type.label, color: t.dim, textTransform: "uppercase" },
+  sectionLabel: { ...type.label, color: t.dim },
 
   avatar: { alignItems: "center", justifyContent: "center", overflow: "hidden" },
   stack: { flexDirection: "row", alignItems: "center" },

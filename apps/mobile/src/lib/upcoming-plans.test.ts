@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { stripPlans, upcomingWhen } from "./upcoming-plans";
+import { activityCoverKey, dateTile, goingLabel, stripPlans, upcomingWhen } from "./upcoming-plans";
 
 // 10:00 Singapore time on Tue 1 Dec 2026.
 const NOW = Date.parse("2026-12-01T02:00:00Z");
@@ -42,5 +42,28 @@ describe("plans behind the chat's Active plans button", () => {
       p("done", "booked", "2026-11-20T11:00:00Z", "2026-11-20T13:00:00Z"),
     ];
     expect(stripPlans(plans, NOW)).toEqual([]);
+  });
+});
+
+describe("the Upcoming card", () => {
+  it("shows the Singapore date as a month and day tile, and the weekday with the times", () => {
+    // 23:30 SGT on Sat 5 Dec is still the 5th, though it is the 5th 15:30 UTC.
+    expect(dateTile({ start: "2026-12-05T15:30:00Z", end: "2026-12-05T17:30:00Z" }))
+      .toEqual({ month: "Dec", day: 5, when: "Sat, 11:30pm–1:30am" });
+    expect(dateTile({ start: "2026-12-05T11:00:00Z", end: "2026-12-05T13:00:00Z" }).when).toBe("Sat, 7pm–9pm");
+  });
+
+  it("picks a cover only when one of the activity photos really fits", () => {
+    expect(activityCoverKey("Bowling on Saturday", "bowling")).toBe("bowling");
+    expect(activityCoverKey("Board games night", "board_games")).toBe("cafe");
+    expect(activityCoverKey("Friday dinner", "food")).toBe("dinner");
+    expect(activityCoverKey("KTV after work", "karaoke")).toBe("karaoke");
+    expect(activityCoverKey("Cycling on Saturday", "cycling")).toBeNull();
+    expect(activityCoverKey("Badminton", "badminton")).toBeNull();
+  });
+
+  it("says who is going in words", () => {
+    expect(goingLabel(1)).toBe("1 going");
+    expect(goingLabel(4)).toBe("4 going");
   });
 });

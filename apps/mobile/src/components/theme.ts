@@ -22,7 +22,7 @@ import { applyBrowserTheme } from "@/lib/browser-theme";
 
 type Palette = Record<
   | "bg" | "surface" | "surfaceAlt" | "border"
-  | "text" | "muted" | "dim" | "onBrand"
+  | "text" | "muted" | "dim" | "onBrand" | "onBrandSoft"
   | "brand" | "brandDeep" | "brandSoft" | "brandText"
   | "amber" | "amberSoft" | "green" | "greenSoft"
   | "red" | "redSoft" | "blue" | "blueSoft"
@@ -32,27 +32,31 @@ type Palette = Record<
 >;
 
 const light: Palette = {
-  /** The floor. Everything sits on this. */
-  bg:         "#F8F6FD",
+  /** The floor. A warm off-white, like paper under evening light. */
+  bg:         "#F6F3EE",
   /** Cards, rows, bubbles. One step, not two tints stacked. */
   surface:    "#FFFFFF",
   /** Inputs, chips, pressed states. */
-  surfaceAlt: "#EEEAF7",
+  surfaceAlt: "#EFEBE4",
   /** Hairlines only. Spacing separates things first. */
-  border:     "#DCD6EA",
+  border:     "#E3DDD3",
 
-  text:       "#20162F",
+  text:       "#1F1B16",
   /** Secondary copy. Readable, not shouted. */
-  muted:      "#62596E",
+  muted:      "#5E554A",
   /** Timestamps, counts, the quiet layer. */
-  dim:        "#70647E",
-  /** Anything sitting on the brand gradient. */
-  onBrand:    "#FFFFFF",
+  dim:        "#6B6256",
+  /** Anything sitting on the brand fill: ink, because white on the logo orange is only 2.75:1. */
+  onBrand:    "#1F1B16",
+  /** Secondary text on the brand fill: timestamps and quotes in your own bubbles. */
+  onBrandSoft: "rgba(31,27,22,0.72)",
 
-  brand:      "#C83A4F",
-  brandDeep:  "#AC2444",
-  brandSoft:  "#FBE6EC",
-  brandText:  "#B72742",
+  /** The logo's own orange (#EE7D3A). Ink on it reads at 6.2:1. */
+  brand:      "#EE7D3A",
+  brandDeep:  "#DC6A27",
+  brandSoft:  "#FBE6D6",
+  /** Orange as text on light surfaces, darkened to 4.7:1 on the page. */
+  brandText:  "#A75829",
 
   amber:      "#8D5300",
   amberSoft:  "rgba(255,163,26,0.16)",
@@ -63,28 +67,31 @@ const light: Palette = {
   blue:       "#145FAD",
   blueSoft:   "rgba(40,150,240,0.13)",
 
-  /** Elevation. One soft shadow, used on cards that lift off the floor. */
-  shadow:     "#2A1B3D",
-  violet: "#6730CA", violetSoft: "#E9DDFB", onViolet: "#FFFFFF", focus: "#6730CA",
-  sun: "#FFE28A", onSun: "#36220A", warm: "#AF3D1F", warmDeep: "#84250F",
-  walletStart: "#6730CA", walletEnd: "#38206F", onWallet: "#FFFFFF", walletMuted: "#F1E7FF", qrInk: "#34303B",
+  /** Elevation. One soft neutral shadow on cards that lift off the floor. */
+  shadow:     "#1F1B16",
+  /** Ink for icons, links and selected states. Not a colour: the accent stays rare. */
+  violet: "#2B2620", violetSoft: "#EFEBE4", onViolet: "#FFFFFF", focus: "#A75829",
+  sun: "#F3E7C8", onSun: "#3A2C0F", warm: "#AF3D1F", warmDeep: "#84250F",
+  walletStart: "#2B2620", walletEnd: "#1F1B16", onWallet: "#FFFFFF", walletMuted: "#E6DED2", qrInk: "#1F1B16",
 };
 
 const dark: Palette = {
-  bg:         "#0D0A14",
-  surface:    "#181321",
-  surfaceAlt: "#251D32",
-  border:     "#3A2F4B",
+  bg:         "#16130F",
+  surface:    "#1F1B16",
+  surfaceAlt: "#2A2520",
+  border:     "#383128",
 
-  text:       "#FCF8FF",
-  muted:      "#BBB0C8",
-  dim:        "#B0A1C2",
-  onBrand:    "#FFFFFF",
+  text:       "#F1EBE0",
+  muted:      "#B8AFA2",
+  dim:        "#A8A094",
+  onBrand:    "#16130F",
+  onBrandSoft: "rgba(22,19,15,0.72)",
 
-  brand:      "#CE3453",
-  brandDeep:  "#B9254B",
-  brandSoft:  "#3B1929",
-  brandText:  "#FF8AA0",
+  /** The logo orange; the dark page behind it reads at 6.6:1. */
+  brand:      "#EE7D3A",
+  brandDeep:  "#F39A63",
+  brandSoft:  "#3A2418",
+  brandText:  "#F39A63",
 
   amber:      "#FFB020",
   amberSoft:  "rgba(255,176,32,0.14)",
@@ -96,9 +103,9 @@ const dark: Palette = {
   blueSoft:   "rgba(76,194,255,0.14)",
 
   shadow:     "#000000",
-  violet: "#C2A2FF", violetSoft: "#342248", onViolet: "#211035", focus: "#C2A2FF",
-  sun: "#FFE28A", onSun: "#36220A", warm: "#AF3D1F", warmDeep: "#84250F",
-  walletStart: "#743AD6", walletEnd: "#39206E", onWallet: "#FFFFFF", walletMuted: "#F1E7FF", qrInk: "#34303B",
+  violet: "#F1EBE0", violetSoft: "#2A2520", onViolet: "#1F1B16", focus: "#F39A63",
+  sun: "#F3E7C8", onSun: "#3A2C0F", warm: "#AF3D1F", warmDeep: "#84250F",
+  walletStart: "#2A2520", walletEnd: "#1F1B16", onWallet: "#FFFFFF", walletMuted: "#E6DED2", qrInk: "#1F1B16",
 };
 
 export const palettes = { light, dark } as const;
@@ -126,8 +133,8 @@ export const space = {
  */
 export const elevationFor = (p: Palette) => ({
   shadowColor: p.shadow,
-  shadowOpacity: p === dark ? 0.35 : 0.06,
-  shadowRadius: 14,
+  shadowOpacity: p === dark ? 0.35 : 0.05,
+  shadowRadius: 12,
   shadowOffset: { width: 0, height: 4 },
   elevation: 2,
 });
@@ -137,34 +144,37 @@ export const elevationFor = (p: Palette) => ({
  * system font's default spacing reads loose and cheap.
  */
 export const type = {
-  display: { fontSize: 36, fontWeight: "800" as const, letterSpacing: -1.1 },
-  title:   { fontSize: 24, fontWeight: "700" as const, letterSpacing: -0.6 },
-  heading: { fontSize: 17, fontWeight: "700" as const, letterSpacing: -0.2 },
-  body:    { fontSize: 16, fontWeight: "400" as const, letterSpacing: -0.1 },
-  bodyMed: { fontSize: 16, fontWeight: "600" as const, letterSpacing: -0.1 },
+  display: { fontSize: 36, fontWeight: "600" as const, letterSpacing: -0.7 },
+  title:   { fontSize: 24, fontWeight: "600" as const, letterSpacing: -0.3 },
+  heading: { fontSize: 17, fontWeight: "600" as const, letterSpacing: 0 },
+  body:    { fontSize: 16, fontWeight: "400" as const, letterSpacing: 0 },
+  bodyMed: { fontSize: 16, fontWeight: "600" as const, letterSpacing: 0 },
   small:   { fontSize: 14, fontWeight: "400" as const },
   smallMed:{ fontSize: 14, fontWeight: "600" as const },
-  micro:   { fontSize: 12, fontWeight: "600" as const, letterSpacing: 0.3 },
-  /** Section labels. Uppercase at this size needs the extra tracking. */
-  label:   { fontSize: 12, fontWeight: "700" as const, letterSpacing: 1.1 },
+  micro:   { fontSize: 12, fontWeight: "600" as const, letterSpacing: 0.2 },
+  /** Section labels. Sentence case, quiet; size and colour carry the hierarchy. */
+  label:   { fontSize: 13, fontWeight: "600" as const, letterSpacing: 0.1 },
 } as const;
 
 /**
  * Avatar gradients, picked by name so a person looks the same everywhere in the
  * app without storing anything. Deep enough to hold white initials on a light
- * background, and deliberately clear of the brand pink so avatars never compete
+ * background, and deliberately clear of the brand orange so avatars never compete
  * with the one accent that means "act on this".
  */
 const AVATAR_GRADIENTS: readonly (readonly [string, string])[] = [
-  ["#79508D", "#533361"],
-  ["#6259B4", "#443B89"],
-  ["#247858", "#16543E"],
-  ["#94601D", "#704611"],
-  ["#356F9C", "#254F77"],
-  ["#9D5139", "#763B29"],
-  ["#7850B1", "#52347F"],
-  ["#257778", "#195456"],
+  ["#A75463", "#9A4858"],
+  ["#86700A", "#786300"],
+  ["#4C8141", "#417437"],
+  ["#00866E", "#007762"],
+  ["#008295", "#007486"],
+  ["#3077AD", "#246A9E"],
+  ["#6669B0", "#5A5DA2"],
+  ["#8E5B99", "#814F8C"],
 ];
+
+/** Initials on the avatar tones above: all are dark enough for white (Lc ≥ 60). */
+export const ON_AVATAR = "#FFFFFF";
 
 export function avatarGradient(seed: string): readonly [string, string] {
   let hash = 0;

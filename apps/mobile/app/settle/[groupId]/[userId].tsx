@@ -101,7 +101,7 @@ export default function SettleScreen() {
     <Button label="Back to the money" onPress={() => router.replace(`/groups/${groupId}/money`)} />
   </View></Screen>;
   return <Screen><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
-    <View style={{ gap: 8 }}><Text style={s.title}>Pay someone back</Text><Text style={s.body}>To {payee.data?.display_name ?? "your group member"}</Text><Text style={s.body}>Selected balance: <Text style={{ color: t.text, fontWeight: "700" }}>{money(amountCents)}</Text></Text></View>
+    <View style={{ gap: 8 }}><Text style={s.title}>Pay someone back</Text><Text style={s.body}>To {payee.data?.display_name ?? "your group member"}</Text><Text style={s.body}>Selected balance: <Text style={{ color: t.text, fontWeight: "600" }}>{money(amountCents)}</Text></Text></View>
     <Button label={otherMethods ? "Hide other payment methods" : "Other payment methods · cash or foreign currency"} variant="ghost" disabled={locked} onPress={() => setOtherMethods(!otherMethods)} />
     {otherMethods && <View style={{ gap: 12 }}>
       <Text style={s.label}>Payment currency</Text>
@@ -153,7 +153,7 @@ const useStyles = makeStyles(t => ({
   label: { ...type.bodyMed, color: t.text },
   body: { ...type.body, color: t.muted, lineHeight: 24 },
   small: { color: t.muted, fontSize: 13, lineHeight: 20 },
-  conversion: { color: t.text, fontSize: 20, lineHeight: 28, fontWeight: "700", fontVariant: ["tabular-nums"] },
+  conversion: { color: t.text, fontSize: 20, lineHeight: 28, fontWeight: "600", fontVariant: ["tabular-nums"] },
   input: { minHeight: 52, padding: 14, color: t.text, backgroundColor: t.surfaceAlt, borderRadius: 16, fontSize: 16 },
   chip: { minHeight: 48, paddingHorizontal: 16, alignItems: "center", justifyContent: "center", borderRadius: 24, backgroundColor: t.surface },
 }));

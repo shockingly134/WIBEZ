@@ -15,7 +15,7 @@ export const CONFIRM_MS = 4000;
 export const COLLAPSE_MS = 180;
 
 /** A row's quiet link: it opens the chat at the plan's card, where times are picked. */
-export const PICK_TIMES_LABEL = "Pick times in the chat";
+export const PICK_TIMES_LABEL = "Pick times";
 export const STALE_ROW_NOTICE = "This plan changed. Open it to answer.";
 
 /* ── the time a row shows ───────────────────────────────────────────────── */
@@ -266,3 +266,15 @@ export function createChoice(groups: readonly GroupSummary[]): CreateChoice {
 }
 
 export const memberCountLabel = (n: number) => `${n} ${n === 1 ? "member" : "members"}`;
+
+/** How many waiting plans show under one chat in the list before "N more in this chat". */
+export const IN_CHAT_ROWS = 2;
+
+/** The plans waiting for this member's answer in one group, as shown under that chat in the list. */
+export function waitingInGroup(state: NeedsYouState, groupId: string): { shown: string[]; more: number } {
+  const ids = state.order.filter((id) => state.rows[id]?.plan.group_id === groupId);
+  return { shown: ids.slice(0, IN_CHAT_ROWS), more: Math.max(0, ids.length - IN_CHAT_ROWS) };
+}
+
+/** The collapsed line under a chat that opens its waiting plans. */
+export const waitingLabel = (count: number) => `${count} ${count === 1 ? "plan" : "plans"} waiting for you`;

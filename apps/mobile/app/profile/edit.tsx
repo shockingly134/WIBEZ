@@ -149,7 +149,7 @@ export default function EditProfileScreen() {
 const useStylesSheet = makeStyles((t) => ({
   content: { padding: space.lg, gap: space.lg, paddingBottom: space.xxl },
   preview: { alignItems: "center" },
-  label: { ...type.micro, color: t.dim, marginBottom: 8, textTransform: "uppercase" },
+  label: { ...type.micro, color: t.dim, marginBottom: 8 },
   hint: { ...type.micro, color: t.dim, letterSpacing: 0, marginTop: 6, lineHeight: 16 },
   input: {
     backgroundColor: t.surfaceAlt, borderRadius: radius.md,

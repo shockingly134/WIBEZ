@@ -164,7 +164,7 @@ const useStyles = makeStyles((t) => ({
   badge: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", backgroundColor: t.blueSoft, borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 4 },
   badgeText: { ...type.micro, color: t.blue },
   section: { gap: 6 },
-  sectionLabel: { ...type.micro, color: t.dim, textTransform: "uppercase" },
+  sectionLabel: { ...type.micro, color: t.dim },
   moneyRow: { flexDirection: "row", justifyContent: "space-between", gap: space.md },
   moneyLabel: { ...type.body, color: t.muted },
   moneyValue: { ...type.bodyMed, color: t.text, fontVariant: ["tabular-nums"] },

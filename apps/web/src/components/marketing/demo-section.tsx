@@ -7,7 +7,7 @@ export function DemoSection() {
         <div className="wz-grid wz-demo-head">
           <div className="wz-a">
             <h2 className="wz-h2" id="demo-title">
-              Open a card. <span className="wz-serif">The group can&rsquo;t.</span>
+              Open a card. The group can&rsquo;t.
             </h2>
           </div>
           <div className="wz-b">

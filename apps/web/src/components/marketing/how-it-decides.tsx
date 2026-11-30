@@ -2,9 +2,9 @@ function GlyphLimits() {
   return (
     <svg viewBox="0 0 88 88" aria-hidden="true" focusable="false">
       <rect x="6" y="6" width="76" height="76" rx="12" className="g-line-stroke" fill="none" strokeWidth="1.5" strokeDasharray="4 4" />
-      <rect x="18" y="22" width="52" height="9" rx="4.5" className="g-violet" />
-      <rect x="18" y="40" width="34" height="9" rx="4.5" className="g-violet" />
-      <rect x="18" y="58" width="44" height="9" rx="4.5" className="g-violet" />
+      <rect x="18" y="22" width="52" height="9" rx="4.5" className="g-accent" />
+      <rect x="18" y="40" width="34" height="9" rx="4.5" className="g-accent" />
+      <rect x="18" y="58" width="44" height="9" rx="4.5" className="g-accent" />
     </svg>
   );
 }
@@ -19,12 +19,12 @@ function GlyphSolver() {
       <polyline
         points="22,22 44,44 44,22 66,66"
         fill="none"
-        className="g-cyan-stroke"
+        className="g-text-stroke"
         strokeWidth="3"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle cx="66" cy="66" r="6" className="g-cyan" />
+      <circle cx="66" cy="66" r="6" className="g-text" />
     </svg>
   );
 }
@@ -34,8 +34,8 @@ function GlyphCheck() {
     <svg viewBox="0 0 88 88" aria-hidden="true" focusable="false">
       <rect x="12" y="30" width="64" height="12" rx="6" className="g-text" />
       <rect x="12" y="50" width="40" height="12" rx="6" className="g-line" />
-      <circle cx="58" cy="46" r="22" fill="none" className="g-cyan-stroke" strokeWidth="3" />
-      <path d="M48 46 l7 7 l13 -15" fill="none" className="g-cyan-stroke" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="58" cy="46" r="22" fill="none" className="g-text-stroke" strokeWidth="3" />
+      <path d="M48 46 l7 7 l13 -15" fill="none" className="g-text-stroke" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -43,8 +43,8 @@ function GlyphCheck() {
 function GlyphGroup() {
   return (
     <svg viewBox="0 0 88 88" aria-hidden="true" focusable="false">
-      <rect x="10" y="12" width="68" height="64" rx="12" fill="none" className="g-sun-stroke" strokeWidth="2.5" />
-      <rect x="22" y="26" width="44" height="8" rx="4" className="g-sun" />
+      <rect x="10" y="12" width="68" height="64" rx="12" fill="none" className="g-text-stroke" strokeWidth="2.5" />
+      <rect x="22" y="26" width="44" height="8" rx="4" className="g-text" />
       <rect x="22" y="42" width="30" height="8" rx="4" className="g-line" />
       <rect x="22" y="58" width="38" height="8" rx="4" className="g-line" />
     </svg>
@@ -61,7 +61,7 @@ export function HowItDecides() {
               In development
             </span>
             <h2 className="wz-h2" id="how-title">
-              Four steps. The last one <span className="wz-serif">never sees</span> the first.
+              Four steps. The last one never sees the first.
             </h2>
           </div>
         </div>

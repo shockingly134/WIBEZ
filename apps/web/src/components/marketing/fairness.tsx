@@ -39,10 +39,10 @@ export function Fairness() {
             </div>
             <figcaption className="wz-mono" aria-hidden="true">
               <span className="wz-key">
-                <i style={{ background: "var(--cyan)" }} /> a seat that gave way
+                <i style={{ background: "var(--accent)" }} /> a seat that gave way
               </span>
               <span className="wz-key">
-                <i style={{ background: "var(--sun)" }} /> the plan fits it
+                <i style={{ background: "var(--text)" }} /> the plan fits it
               </span>
               <span>Illustration of the design. The group would never see it.</span>
             </figcaption>
@@ -51,7 +51,7 @@ export function Fairness() {
           <div className="wz-txt">
             <span className="wz-tag wz-mono">In development</span>
             <h2 className="wz-h2" id="fair-title">
-              It remembers who <span className="wz-serif">gave way</span> last time.
+              It remembers who gave way last time
             </h2>
             <p>
               Someone takes the pricier option, or the long trip, so the plan works. The design is for

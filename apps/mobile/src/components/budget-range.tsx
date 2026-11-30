@@ -38,7 +38,7 @@ function AmountSlider({ label, value, max, onChange }: { label: string; value: n
 }
 const styles = makeStyles(t => ({
   root: { gap: 24 }, summary: { paddingVertical: 24, alignItems: "center", gap: 10, backgroundColor: t.violetSoft, borderRadius: 24 },
-  currency: { ...type.smallMed, color: t.violet }, amount: { fontSize: 48, fontWeight: "800", letterSpacing: -1.5, color: t.text, fontVariant: ["tabular-nums"] }, dash: { color: t.violet }, caption: { ...type.small, color: t.muted },
+  currency: { ...type.smallMed, color: t.violet }, amount: { fontSize: 48, fontWeight: "600", letterSpacing: -1.5, color: t.text, fontVariant: ["tabular-nums"] }, dash: { color: t.violet }, caption: { ...type.small, color: t.muted },
   slider: { gap: 4 }, row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16 }, label: { ...type.bodyMed, color: t.text }, value: { ...type.heading, color: t.violet, fontVariant: ["tabular-nums"] },
   trackTouch: { flex: 1, height: 48, justifyContent: "center" }, track: { height: 6, backgroundColor: t.border, borderRadius: 3, overflow: "hidden" }, fill: { height: 6, backgroundColor: t.violet }, thumb: { position: "absolute", marginLeft: -16, width: 32, height: 32, borderRadius: 16, backgroundColor: t.violet, alignItems: "center", justifyContent: "center" }, thumbDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: t.onViolet }, adjust: { width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 22, backgroundColor: t.surfaceAlt }, scale: { flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 60 }, note: { ...type.small, color: t.muted, lineHeight: 20 },
 }));

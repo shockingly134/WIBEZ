@@ -88,6 +88,26 @@ describe("GET /me/upcoming-plans", () => {
     expect(Date.parse(plans[1]!.end)).toBeGreaterThan(Date.parse(plans[1]!.start));
   });
 
+  it("says where it is, what it is and who is going", async () => {
+    const plans = await upcoming(owner);
+    const later_ = plans.find((p) => p.title === "Later badminton") as Record<string, unknown>;
+    expect(later_).toMatchObject({ activity_type: "badminton", location: VENUE, going_count: 2 });
+    const going = later_.going as { id: string; display_name: string }[];
+    expect(going.map((p) => p.id).sort()).toEqual([owner, m2].sort());
+    const picnic_ = plans.find((p) => p.title === "Picnic") as Record<string, unknown>;
+    expect(picnic_).toMatchObject({ location: null, going_count: 1 });
+  });
+
+  it("counts only current members as going", async () => {
+    await sql`UPDATE group_members SET left_at = NOW() WHERE group_id = ${groupId} AND user_id = ${m2}`;
+    try {
+      const later_ = (await upcoming(owner)).find((p) => p.title === "Later badminton") as Record<string, unknown>;
+      expect(later_.going_count).toBe(1);
+    } finally {
+      await sql`UPDATE group_members SET left_at = NULL WHERE group_id = ${groupId} AND user_id = ${m2}`;
+    }
+  });
+
   it("leaves out plans still being organised and plans whose time has ended", async () => {
     const ids = (await upcoming(owner)).map((p) => p.id);
     expect(ids).not.toContain(voting);

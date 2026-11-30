@@ -263,7 +263,7 @@ const useStyles = makeStyles((t) => ({
   limitInput: { width: 64, ...type.bodyMed, color: t.text, paddingVertical: 6, paddingLeft: 2, outlineWidth: 0 } as never,
   wRow: { flexDirection: "row", gap: space.sm, alignItems: "flex-start" },
   wMark: { width: 34, height: 34, borderRadius: 17, borderWidth: 1.5, borderColor: t.blue, alignItems: "center", justifyContent: "center" },
-  wText: { fontWeight: "800", color: t.blue },
+  wText: { fontWeight: "600", color: t.blue },
   wBubble: { flex: 1, backgroundColor: t.surfaceAlt, borderRadius: 18, borderTopLeftRadius: 6, padding: space.md },
   wBubbleText: { ...type.body, color: t.text },
   youBubble: {

@@ -287,7 +287,7 @@ const useStyles = makeStyles((t) => ({
 
   stepBody: { gap: space.lg },
   question: { ...type.title, color: t.text },
-  label: { ...type.micro, color: t.dim, marginBottom: 8, textTransform: "uppercase" },
+  label: { ...type.micro, color: t.dim, marginBottom: 8 },
   hint: { ...type.small, color: t.muted, marginTop: -space.sm },
   field: { gap: 0 },
 

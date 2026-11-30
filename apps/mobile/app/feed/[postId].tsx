@@ -438,7 +438,6 @@ const useStylesSheet = makeStyles((t) => ({
   eventKicker: {
     ...type.micro,
     color: t.violet,
-    textTransform: "uppercase",
     letterSpacing: 1.5,
   },
   eventTitle: {
@@ -458,7 +457,7 @@ const useStylesSheet = makeStyles((t) => ({
     justifyContent: "center",
     gap: 2,
   },
-  calendarMonth: { ...type.micro, color: t.muted, textTransform: "uppercase" },
+  calendarMonth: { ...type.micro, color: t.muted },
   calendarDay: { ...type.title, fontSize: 28, color: t.text },
   locationCard: {
     borderRadius: 24,

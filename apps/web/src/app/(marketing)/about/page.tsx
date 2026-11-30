@@ -48,7 +48,7 @@ export default function AboutPage() {
             <div className="wz-grid">
               <div className="wz-main">
                 <h1 id="about-title">
-                  Plans that nobody has to <span className="wz-serif">apologise</span> for.
+                  Plans that nobody has to apologise for
                 </h1>
                 <p className="wz-hero-copy">
                   WIBEZ is group chat and activity planning for friend groups that already exist. You keep
@@ -65,7 +65,7 @@ export default function AboutPage() {
             <div className="wz-grid wz-split">
               <div className="wz-split-a">
                 <h2 className="wz-h2" id="for-title">
-                  One chat, <span className="wz-serif">one plan.</span>
+                  One chat, one plan
                 </h2>
               </div>
               <div className="wz-split-b wz-prose-stack">
@@ -90,7 +90,7 @@ export default function AboutPage() {
         <section className="wz-section wz-whofor" aria-labelledby="who-title">
           <div className="wz-wrap">
             <p className="wz-who-line" id="who-title">
-              Existing friend groups in <span className="wz-serif">Singapore.</span>
+              Existing friend groups in Singapore
             </p>
             <p className="wz-prose wz-who-note">
               A group is private and is joined by invite link. The beta is invite-only.
@@ -101,7 +101,7 @@ export default function AboutPage() {
         <section className="wz-section" aria-labelledby="principles-title">
           <div className="wz-wrap">
             <h2 className="wz-h2 wz-principles-head" id="principles-title">
-              Four rules <span className="wz-serif">we hold to.</span>
+              Four rules we hold to
             </h2>
             <ol className="wz-principles">
               {PRINCIPLES.map((p, i) => (

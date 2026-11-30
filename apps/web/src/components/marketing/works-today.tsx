@@ -35,7 +35,7 @@ export function WorksToday() {
         <div className="wz-grid wz-ledger-head">
           <div className="wz-a">
             <h2 className="wz-h2" id="today-title">
-              What is live, and what is <span className="wz-serif">still in the lab.</span>
+              What is live, and what is still in the lab
             </h2>
           </div>
         </div>
@@ -43,7 +43,7 @@ export function WorksToday() {
         <div className="wz-ledger">
           <div className="wz-col wz-col--live">
             <h3>
-              In the beta <span className="wz-tag wz-mono" style={{ borderStyle: "solid", color: "var(--violet)", borderColor: "var(--violet)" }}>Live</span>
+              In the beta <span className="wz-tag wz-tag--live wz-mono">Live</span>
             </h3>
             <ul>
               {LIVE.map((r) => (
