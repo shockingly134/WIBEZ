@@ -16,6 +16,7 @@
  * they are relative to now — a plan has to be in the future to be plannable.
  */
 
+import { randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { requireRootEnv } from "@wibez/core/node";
 import { recomputeAllRequests } from "./priority-store";
@@ -109,6 +110,47 @@ const sample = <T>(a: readonly T[], n: number): T[] => {
 };
 const hoursFromNow = (h: number) => new Date(Date.now() + h * 3_600_000);
 const daysFromNow = (d: number) => hoursFromNow(d * 24);
+
+type SeedPlan = {
+  id: string; organiser: string; admin: string; activity: string; venue: string;
+  headcount: number; window: { start: Date; end: Date };
+};
+
+/**
+ * What a plan needs before Postgres lets it move to `quoted` (migration 0041,
+ * P0041): confirmed details and an admin-approved quote request whose snapshot
+ * matches the plan, with the quote it produced. Returns that quote's id.
+ */
+async function approvedQuote(plan: SeedPlan, quote: {
+  line_items: { label: string; qty: number; unit_cents: number }[];
+  venue_total_cents: number; platform_fee_cents: number; total_cents: number; per_head_cents: number;
+}): Promise<string> {
+  await sql`UPDATE activity_requests SET decided_at = NOW(), decided_by = ${plan.organiser}, selected_window_index = 0
+    WHERE id = ${plan.id}`;
+  const window = { start: plan.window.start.toISOString(), end: plan.window.end.toISOString() };
+  const [qr] = await sql`
+    INSERT INTO quote_requests ${sql({
+      request_id: plan.id, requested_by: plan.organiser, idempotency_key: randomUUID(),
+      revision_number: 0, status: "approved",
+      snapshot: { venue_name: plan.venue, activity_type: plan.activity, chosen_window: window, headcount: plan.headcount, source_url: null },
+    })} RETURNING id`;
+  const [q] = await sql`
+    INSERT INTO quotes ${sql({
+      request_id: plan.id, admin_id: plan.admin, quote_request_id: qr!.id, ...quote,
+      chosen_window: window, expires_at: daysFromNow(2), status: "sent",
+    })} RETURNING id`;
+  await sql`UPDATE quote_requests SET quote_id = ${q!.id} WHERE id = ${qr!.id}`;
+  return q!.id as string;
+}
+
+/** Booking needs the accepted quote paid in full (P0042): one captured PayNow transfer. */
+async function paidInFull(plan: SeedPlan, quoteId: string) {
+  const [q] = await sql`UPDATE quotes SET status = 'accepted' WHERE id = ${quoteId} RETURNING total_cents`;
+  await sql`INSERT INTO payments ${sql({
+    user_id: plan.organiser, request_id: plan.id, kind: "activity", rail: "paynow",
+    amount_cents: q!.total_cents as number, status: "captured", confirmed_by: plan.admin,
+  })}`;
+}
 
 const token = () => random().toString(36).slice(2, 12);
 
@@ -263,9 +305,12 @@ async function main() {
     const author = memberIds[0]!;
     const activity = rand(ACTIVITIES);
     const requested = randInt(4, 8);
+    const venue = rand(NEIGHBOURHOODS);
 
     // `expired` needs a window in the past; everything else looks forward.
     const startsIn = target === "expired" ? -48 : randInt(48, 24 * 20);
+    // One instant each: the quote snapshot must equal the plan's time to the millisecond.
+    const firstStart = hoursFromNow(startsIn), firstEnd = hoursFromNow(startsIn + 2);
 
     const [req] = await sql`
       INSERT INTO activity_requests ${sql({
@@ -278,14 +323,14 @@ async function main() {
         // Passed as real values — postgres.js serialises them into jsonb.
         // JSON.stringify here would store a jsonb *string*, not an array.
         preferred_windows: [
-          { start: hoursFromNow(startsIn), end: hoursFromNow(startsIn + 2), preference: 0 },
+          { start: firstStart, end: firstEnd, preference: 0 },
           { start: hoursFromNow(startsIn + 24), end: hoursFromNow(startsIn + 26), preference: 1 },
         ],
         headcount_requested: requested,
         headcount_confirmed: target === "draft" ? 0 : requested,
         budget_per_head_cents: randInt(8, 40) * 100,
         needs_booking: target !== "self_serve",
-        venue_preference: rand(NEIGHBOURHOODS),
+        venue_preference: venue,
       })} RETURNING id`;
     const reqId = req!.id as string;
 
@@ -297,44 +342,48 @@ async function main() {
       })),
     )}`;
 
+    const plan: SeedPlan = {
+      id: reqId, organiser: author, admin: admin.id, activity, venue,
+      headcount: requested, window: { start: firstStart, end: firstEnd },
+    };
+    let quoteId: string | null = null;
     const steps = STATUS_STEPS[target]!;
     const scopes = PATHS[target]!;
     for (let s = 0; s < steps.length; s++) {
       const scope = scopes[s]!;
       const actor =
         scope === "member" ? author : scope === "admin" ? admin.id : null;
-      await sql`SELECT transition_request(
-        ${reqId}::uuid, ${steps[s]!}::request_status, ${actor}::uuid, ${REASONS[steps[s]!] ?? null})`;
-    }
-
-    // Quotes exist from `quoted` onward; a booking and receipt once booked.
-    if (["quoted", "accepted", "booked"].includes(target)) {
-      const perHead = randInt(10, 30) * 100;
-      const venueTotal = perHead * requested;
-      const fee = 200 * requested;
-      const [q] = await sql`
-        INSERT INTO quotes ${sql({
-          request_id: reqId, admin_id: admin.id,
+      // Quotes exist from `quoted` onward, made the way the admin makes them.
+      if (steps[s] === "quoted") {
+        const perHead = randInt(10, 30) * 100;
+        const venueTotal = perHead * requested;
+        const fee = 200 * requested;
+        quoteId = await approvedQuote(plan, {
           // Venue cost only. The platform fee is its own column and its own
           // line on the receipt — folding it in here is exactly the hidden
           // margin PRODUCT §7 forbids.
-          line_items: [
-            { label: `${activity} — 2 hours`, qty: 1, unit_cents: venueTotal },
-          ],
+          line_items: [{ label: `${activity} — 2 hours`, qty: 1, unit_cents: venueTotal }],
           venue_total_cents: venueTotal,
           platform_fee_cents: fee,
           total_cents: venueTotal + fee,
           per_head_cents: Math.round((venueTotal + fee) / requested),
-          chosen_window: { start: hoursFromNow(startsIn), end: hoursFromNow(startsIn + 2) },
-          expires_at: daysFromNow(2),
-          status: target === "quoted" ? "sent" : "accepted",
-        })} RETURNING id`;
+        });
+      }
+      if (steps[s] === "booked") await paidInFull(plan, quoteId!);
+      await sql`SELECT transition_request(
+        ${reqId}::uuid, ${steps[s]!}::request_status, ${actor}::uuid, ${REASONS[steps[s]!] ?? null})`;
+    }
+    if (target === "accepted") await sql`UPDATE quotes SET status = 'accepted' WHERE id = ${quoteId}`;
+
+    // A booking and receipt once booked.
+    if (quoteId) {
+      const q = { id: quoteId };
       quoted++;
 
       if (target === "booked") {
         const venue = venues.find((v) => v.activity_type === activity) ?? venues[0]!;
         await sql`INSERT INTO bookings ${sql({
-          request_id: reqId, quote_id: q!.id, venue_id: venue.id,
+          request_id: reqId, quote_id: q.id, venue_id: venue.id,
           vendor: "Seeded Vendor", external_ref: `SEED-${token().toUpperCase()}`,
           booked_by: admin.id, booked_at: new Date(), status: "confirmed" as const,
         })}`;
@@ -355,6 +404,8 @@ async function main() {
     for (let k = 0; k < randInt(2, 6); k++) {
       const daysAgo = randInt(7, 120);
       const activity = rand(ACTIVITIES);
+      const pastVenue = rand(NEIGHBOURHOODS);
+      const pastStart = hoursFromNow(-daysAgo * 24), pastEnd = hoursFromNow(-daysAgo * 24 + 2);
       const [past] = await sql`
         INSERT INTO activity_requests ${sql({
           group_id: group.id,
@@ -363,20 +414,37 @@ async function main() {
           activity_type: activity,
           title: `${activity}, ${daysAgo} days ago`,
           preferred_windows: [{
-            start: hoursFromNow(-daysAgo * 24),
-            end: hoursFromNow(-daysAgo * 24 + 2),
+            start: pastStart,
+            end: pastEnd,
             preference: 0,
           }],
           headcount_requested: memberIds.length,
           headcount_confirmed: memberIds.length,
           budget_per_head_cents: randInt(8, 40) * 100,
+          venue_preference: pastVenue,
         })} RETURNING id`;
+      const pastPlan: SeedPlan = {
+        id: past!.id as string, organiser: memberIds[0]!, admin: admin.id, activity, venue: pastVenue,
+        headcount: memberIds.length,
+        window: { start: pastStart, end: pastEnd },
+      };
+      let pastQuote = "";
 
       // Walked through the real machine, like every other seeded request.
       for (const [status, actor] of [
         ["queued", memberIds[0]!], ["under_review", admin.id], ["quoted", admin.id],
         ["accepted", memberIds[0]!], ["booked", admin.id],
       ] as [string, string][]) {
+        if (status === "quoted") {
+          const venueTotal = randInt(10, 30) * 100 * memberIds.length;
+          const fee = 200 * memberIds.length;
+          pastQuote = await approvedQuote(pastPlan, {
+            line_items: [{ label: `${activity} — 2 hours`, qty: 1, unit_cents: venueTotal }],
+            venue_total_cents: venueTotal, platform_fee_cents: fee, total_cents: venueTotal + fee,
+            per_head_cents: Math.round((venueTotal + fee) / memberIds.length),
+          });
+        }
+        if (status === "booked") await paidInFull(pastPlan, pastQuote);
         await sql`SELECT transition_request(
           ${past!.id}::uuid, ${status}::request_status, ${actor}::uuid, NULL)`;
       }
