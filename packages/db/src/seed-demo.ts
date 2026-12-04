@@ -10,6 +10,12 @@
  * one, a random password is generated and printed once to this terminal. It is
  * never written to the repository.
  *
+ * `--organiser=you@example.com` (or DEMO_ORGANISER_EMAIL) puts a real test
+ * account in Priya's place, so it owns both demo groups with four fictional
+ * friends. An existing account keeps its password, name and everything else
+ * it has; only the demo groups it owns are replaced on each run. A new account
+ * is created verified, with DEMO_PASSWORD.
+ *
  * A database that is not on this machine needs `--allow-remote`, so a demo is
  * never written into the wrong database by accident. It refuses outright when
  * NODE_ENV is production unless `--allow-remote` is also given.
@@ -25,6 +31,9 @@ requireRootEnv("DATABASE_URL");
 const DATABASE_URL = process.env.DATABASE_URL!;
 const allowRemote = process.argv.includes("--allow-remote");
 const DOMAIN = (process.env.DEMO_EMAIL_DOMAIN || "demo.wibez.test").toLowerCase();
+const ORGANISER_EMAIL = (process.argv.find((a) => a.startsWith("--organiser="))?.slice("--organiser=".length)
+  ?? process.env.DEMO_ORGANISER_EMAIL ?? "").trim().toLowerCase();
+const DEMO_GROUP_NAMES = GROUPS.map((g) => g.name);
 
 function refuse(why: string): never {
   console.error(`db:seed:demo refused: ${why}`);
@@ -36,6 +45,7 @@ const isLocal = host === "localhost" || host === "127.0.0.1" || host === "::1" |
 if (!isLocal && !allowRemote) refuse(`DATABASE_URL points at ${host}, which is not local. Pass --allow-remote to seed the demo there.`);
 if (process.env.NODE_ENV === "production" && !allowRemote) refuse("NODE_ENV is production. Pass --allow-remote if you really mean it.");
 if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(DOMAIN)) refuse("DEMO_EMAIL_DOMAIN is not a domain name.");
+if (ORGANISER_EMAIL && !/^[^\s@]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(ORGANISER_EMAIL)) refuse("--organiser is not an email address.");
 
 let password = process.env.DEMO_PASSWORD ?? "";
 let generated = false;
@@ -47,21 +57,43 @@ const sql = postgres(DATABASE_URL, { max: 1 });
 
 async function main() {
   const now = new Date();
-  const emails = MEMBERS.map((m) => `${m.emailLocal}@${DOMAIN}`);
+  const demoEmails = MEMBERS.map((m) => `${m.emailLocal}@${DOMAIN}`);
+  const organiserKey = MEMBERS[0]!.key;
+  const emails = demoEmails.map((e, i) => (i === 0 && ORGANISER_EMAIL ? ORGANISER_EMAIL : e));
   const hashes = await Promise.all(MEMBERS.map(() => hashDemoPassword(password)));
+  let organiserReused = false;
 
   await sql.begin(async (tx) => {
     // ── clear the previous demo, and nothing else ───────────────────────────
-    const old = await tx`SELECT id FROM users WHERE lower(email) = ANY(${emails})`;
+    // The fictional accounts on the demo domain are replaced. A real organiser
+    // account is never deleted: only the demo groups it owns are.
+    const fictional = demoEmails.filter((e) => e !== ORGANISER_EMAIL);
+    const old = await tx`SELECT id FROM users WHERE lower(email) = ANY(${fictional})`;
     const oldIds = old.map((u) => u.id as string);
     if (oldIds.length) {
       await tx`DELETE FROM groups WHERE created_by = ANY(${oldIds}::uuid[])`;
       await tx`DELETE FROM users WHERE id = ANY(${oldIds}::uuid[])`;
     }
+    let organiserId: string | null = null;
+    if (ORGANISER_EMAIL) {
+      const [existing] = await tx`SELECT id FROM users WHERE lower(email) = ${ORGANISER_EMAIL} AND deleted_at IS NULL`;
+      if (existing) {
+        organiserId = existing.id as string;
+        organiserReused = true;
+        await tx`DELETE FROM groups WHERE created_by = ${organiserId} AND name = ANY(${DEMO_GROUP_NAMES})`;
+      }
+    }
 
     // ── people ──────────────────────────────────────────────────────────────
     const ids = {} as Record<DemoMemberKey, string>;
     for (const [i, m] of MEMBERS.entries()) {
+      if (m.key === organiserKey && organiserId) {
+        ids[m.key] = organiserId;
+        await tx`INSERT INTO profiles (user_id, bio, neighbourhood, languages, interests, availability)
+          VALUES (${organiserId}, ${m.bio}, ${m.neighbourhood}, ${["en"]}, ${["climbing", "karaoke", "food"]}, ${tx.json({ weekends: true })})
+          ON CONFLICT (user_id) DO NOTHING`;
+        continue;
+      }
       const [u] = await tx`INSERT INTO users (email, email_verified_at, display_name, password_hash, password_changed_at)
         VALUES (${emails[i]!}, now(), ${m.displayName}, ${hashes[i]!}, now()) RETURNING id`;
       ids[m.key] = u!.id as string;
@@ -84,6 +116,7 @@ async function main() {
   console.log("Sign in as any of:");
   for (const e of emails) console.log(`  ${e}`);
   console.log(`Judge account: ${emails[0]} (has no planning profile yet, so it sees the first-run questions).`);
+  if (organiserReused) console.log(`${emails[0]} already existed: it keeps its own password. The other accounts use the password below.`);
   console.log(generated
     ? `Password (generated, shown once; set DEMO_PASSWORD in .env to choose your own): ${password}`
     : "Password: the DEMO_PASSWORD value in your .env.");
