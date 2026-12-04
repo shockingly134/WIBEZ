@@ -267,6 +267,13 @@ export function createClient(opts: ClientOptions) {
     },
     health: () => request<{ status: string; timestamp: string }>("GET", "/health"),
 
+    /** Singapore address suggestions for onboarding. The Maps key stays on the server. */
+    placeSuggestions: (q: string, session?: string) => {
+      const params = new URLSearchParams({ q });
+      if (session) params.set("session", session);
+      return request<{ suggestions: string[] }>("GET", `/places/suggestions?${params}`);
+    },
+
     // ── identity ──────────────────────────────────────────────────────────
     register: (body: RegisterUser & { signup_ticket: string }) => request<{
       user: PrivateUser; token: string; expires_at: string;

@@ -20,6 +20,7 @@ import { socialRoutes, socialImageRoutes } from "./routes/social";
 import { feedRoutes } from "./routes/feed";
 import { chatRoutes } from "./routes/chat";
 import { searchRoutes } from "./routes/search";
+import { placesRoutes } from "./routes/places";
 import { matchingRoutes } from "./routes/matching";
 import { paymentRoutes } from "./routes/payments";
 import { expenseRoutes } from "./routes/expenses";
@@ -91,6 +92,7 @@ export function createApp() {
   app.route("/", socialRoutes);
   app.route("/", chatRoutes);
   app.route("/", searchRoutes);
+  app.route("/", placesRoutes);
   app.route("/", matchingRoutes);
   app.route("/", paymentMethodRoutes);
   app.route("/", paymentRoutes);
